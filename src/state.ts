@@ -1,0 +1,335 @@
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import {
+  achievementPageUrl,
+  gamePageUrl,
+  mediaUrl,
+  type CompletionProgress,
+  type GameProgress,
+  type UserSummary,
+} from "./ra-api.ts";
+import type { Config } from "./config.ts";
+
+/**
+ * The contract between the daemon and the QML panel.
+ *
+ * Keep it flat and pre-computed: the panel should render fields, not derive
+ * them. `schemaVersion` exists so an older running panel can refuse a payload
+ * it does not understand rather than draw nonsense.
+ */
+export const SCHEMA_VERSION = 3;
+
+export type HudAchievement = {
+  id: number | null;
+  title: string;
+  description: string;
+  points: number;
+  badgeUrl: string | null;
+  unlockedAt: string | null;
+  hardcore: boolean;
+};
+
+/** One achievement of the current game, unlocked or not. */
+export type HudGameAchievement = {
+  id: number;
+  title: string;
+  description: string;
+  points: number;
+  trueRatio: number;
+  /** "missable" | "progression" | "win_condition" | "" */
+  type: string;
+  badgeUrl: string | null;
+  url: string;
+  unlocked: boolean;
+  unlockedAt: string | null;
+  hardcore: boolean;
+  /** Share of players who own it, 0-100. Lower = rarer. Null if unknown. */
+  rarityPct: number | null;
+  displayOrder: number;
+};
+
+/** RA's "Progression Status": one row per console. */
+export type HudConsole = {
+  id: number;
+  /** Short label for a narrow bar, e.g. "SNES" from "SNES/Super Famicom". */
+  name: string;
+  fullName: string;
+  iconUrl: string | null;
+  unfinished: number;
+  beaten: number;
+  mastered: number;
+  total: number;
+};
+
+export type HudState = {
+  schemaVersion: number;
+  updatedAt: string;
+  retroarchRunning: boolean;
+  /**
+   * True only when a game is actually loaded. The panel keys its visibility off
+   * this, not off `retroarchRunning`: sitting in the RetroArch menus must not
+   * put a HUD on screen.
+   */
+  contentLoaded: boolean;
+  /** How contentLoaded was determined, for debugging. */
+  detection: "command-interface" | "rich-presence-freshness" | "none";
+  /**
+   * What RetroArch itself reports for the current session. Known instantly,
+   * unlike the RA payload which lags by up to ~2 minutes.
+   */
+  session: { system: string; game: string; startedAt: string } | null;
+  /**
+   * True while RA still describes the *previous* game: content is loaded but
+   * the server has not seen a rich presence update for this session yet.
+   * The panel warns instead of confidently showing the wrong game.
+   */
+  syncing: boolean;
+  /** True when the last poll failed and these values are the previous good ones. */
+  stale: boolean;
+  profile: {
+    user: string;
+    totalPoints: number;
+    rank: number | null;
+    /** Total ranked users, so the panel can render "#153,970 of 159,033". */
+    rankTotal: number | null;
+    /** rank / rankTotal as a percentage, matching RA's "Top 96.82%". */
+    topPct: number | null;
+    avatarUrl: string | null;
+    url: string;
+  };
+  game: {
+    id: number | null;
+    title: string;
+    console: string;
+    boxArtUrl: string | null;
+    iconUrl: string | null;
+    richPresence: string;
+    richPresenceAt: string | null;
+    url: string | null;
+  } | null;
+  progress: {
+    earned: number;
+    total: number;
+    points: number;
+    possiblePoints: number;
+    earnedHardcore: number;
+    hardcore: boolean;
+  } | null;
+  recent: HudAchievement[];
+  /** Full achievement set for the current game; empty until it is fetched. */
+  achievements: HudGameAchievement[];
+  /** Per-console completion breakdown; empty until fetched. */
+  consoles: HudConsole[];
+};
+
+/** RA only ships a badge id; the CDN path is derived from it. */
+function badgeUrl(badgeName: string | null | undefined): string | null {
+  if (!badgeName) return null;
+  return mediaUrl(`/Badge/${badgeName}.png`) ?? null;
+}
+
+export function toHudState(
+  summary: UserSummary,
+  config: Config,
+  presence: {
+    retroarchRunning: boolean;
+    contentLoaded: boolean;
+    detection: HudState["detection"];
+    session: HudState["session"];
+    syncing: boolean;
+  },
+): HudState {
+  const gameId = summary.LastGameID;
+  const gameKey = gameId === undefined || gameId === null ? undefined : String(gameId);
+
+  const awarded = gameKey ? summary.Awarded?.[gameKey] : undefined;
+  const recentForGame = gameKey ? summary.RecentAchievements?.[gameKey] : undefined;
+
+  const recent: HudAchievement[] = Object.values(recentForGame ?? {})
+    .map((entry) => ({
+      id: entry.ID ?? null,
+      title: entry.Title ?? "",
+      description: entry.Description ?? "",
+      points: entry.Points ?? 0,
+      badgeUrl: badgeUrl(entry.BadgeName),
+      unlockedAt: entry.DateAwarded ?? null,
+      hardcore: (entry.HardcoreAchieved ?? 0) === 1,
+    }))
+    // Most recent first; entries without a date sink to the bottom.
+    .sort((a, b) => (b.unlockedAt ?? "").localeCompare(a.unlockedAt ?? ""))
+    .slice(0, config.recentCount);
+
+  const game = summary.LastGame;
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: new Date().toISOString(),
+    retroarchRunning: presence.retroarchRunning,
+    contentLoaded: presence.contentLoaded,
+    detection: presence.detection,
+    session: presence.session,
+    syncing: presence.syncing,
+    stale: false,
+    profile: {
+      user: summary.User ?? config.username,
+      totalPoints: summary.TotalPoints ?? 0,
+      rank: summary.Rank ?? null,
+      rankTotal: summary.TotalRanked ?? null,
+      topPct:
+        summary.Rank && summary.TotalRanked
+          ? Math.round((summary.Rank / summary.TotalRanked) * 10_000) / 100
+          : null,
+      avatarUrl: mediaUrl(summary.UserPic) ?? null,
+      url: `https://retroachievements.org/user/${summary.User ?? config.username}`,
+    },
+    game: game
+      ? {
+          id: game.ID ?? gameId ?? null,
+          title: game.Title ?? "",
+          console: game.ConsoleName ?? "",
+          boxArtUrl: mediaUrl(game.ImageBoxArt) ?? null,
+          iconUrl: mediaUrl(game.ImageIcon) ?? null,
+          richPresence: summary.RichPresenceMsg ?? "",
+          richPresenceAt: summary.RichPresenceMsgDate ?? null,
+          url: (game.ID ?? gameId) ? gamePageUrl((game.ID ?? gameId)!) : null,
+        }
+      : null,
+    progress: awarded
+      ? {
+          earned: awarded.NumAchieved ?? 0,
+          total: awarded.NumPossibleAchievements ?? 0,
+          points: awarded.ScoreAchieved ?? 0,
+          possiblePoints: awarded.PossibleScore ?? 0,
+          earnedHardcore: awarded.NumAchievedHardcore ?? 0,
+          // Heuristic: RA does not flag the *session* mode here, only counts.
+          hardcore: (awarded.NumAchievedHardcore ?? 0) > 0,
+        }
+      : null,
+    recent,
+    achievements: [],
+    consoles: [],
+  };
+}
+
+/**
+ * Aggregate the library into RA's three progression buckets, per console.
+ *
+ * RA distinguishes softcore "completed" from hardcore "mastered", and likewise
+ * for beaten; the panel only has room for the same three columns the website
+ * shows, so both completion kinds collapse into "mastered" and both beaten
+ * kinds into "beaten".
+ */
+/**
+ * A label that fits a ~46 px column.
+ *
+ * RA's own icon filenames are already the canonical abbreviations
+ * ("gba.png", "snes.png", "md.png"), so reuse them rather than inventing a
+ * mapping that would drift from the site.
+ */
+function shortConsoleName(fullName: string, iconUrl: string | null): string {
+  const slug = iconUrl?.match(/\/system\/([a-z0-9-]+)\.png$/i)?.[1];
+  if (slug) return slug.toUpperCase();
+  return fullName.split("/")[0]!.trim();
+}
+
+export function toHudConsoles(
+  progress: CompletionProgress,
+  icons: Map<number, string>,
+): HudConsole[] {
+  const byConsole = new Map<number, HudConsole>();
+
+  for (const entry of progress.Results ?? []) {
+    const id = entry.ConsoleID ?? 0;
+    const fullName = entry.ConsoleName ?? "?";
+    const iconUrl = icons.get(id) ?? null;
+    let row = byConsole.get(id);
+    if (!row) {
+      row = {
+        id,
+        name: shortConsoleName(fullName, iconUrl),
+        fullName,
+        iconUrl,
+        unfinished: 0,
+        beaten: 0,
+        mastered: 0,
+        total: 0,
+      };
+      byConsole.set(id, row);
+    }
+
+    const kind = entry.HighestAwardKind ?? null;
+    if (kind === "mastered" || kind === "completed") row.mastered += 1;
+    else if (kind === "beaten-hardcore" || kind === "beaten-softcore") row.beaten += 1;
+    else row.unfinished += 1;
+    row.total += 1;
+  }
+
+  return [...byConsole.values()].sort((a, b) => b.total - a.total);
+}
+
+/**
+ * Flatten the per-game achievement payload into what the panel needs.
+ *
+ * Rarity is computed here rather than in QML: the panel renders fields, it does
+ * not derive them, and this keeps the sort comparators trivial on the QML side.
+ */
+export function toHudAchievements(progress: GameProgress): HudGameAchievement[] {
+  const players = progress.NumDistinctPlayers ?? 0;
+
+  return Object.values(progress.Achievements ?? {})
+    .filter((entry): entry is typeof entry & { ID: number } => typeof entry.ID === "number")
+    .map((entry) => {
+      const unlockedAt = entry.DateEarnedHardcore ?? entry.DateEarned ?? null;
+      const awarded = entry.NumAwarded ?? 0;
+      return {
+        id: entry.ID,
+        title: entry.Title ?? "",
+        description: entry.Description ?? "",
+        points: entry.Points ?? 0,
+        trueRatio: entry.TrueRatio ?? 0,
+        type: entry.Type ?? "",
+        badgeUrl: badgeUrl(entry.BadgeName),
+        url: achievementPageUrl(entry.ID),
+        unlocked: unlockedAt !== null,
+        unlockedAt,
+        hardcore: entry.DateEarnedHardcore != null,
+        rarityPct: players > 0 ? Math.round((awarded / players) * 1000) / 10 : null,
+        displayOrder: entry.DisplayOrder ?? 0,
+      };
+    })
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+}
+
+/**
+ * Atomic write: the QML panel watches this file. A plain writeFile can be read
+ * half-written, and Quickshell would choke on truncated JSON. Writing to a temp
+ * file in the same directory and renaming makes the swap atomic on the same
+ * filesystem.
+ */
+export async function writeState(path: string, state: HudState): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+  await rename(tmp, path);
+}
+
+/** Cheap change detection so we do not trigger a QML repaint for nothing. */
+export function stateFingerprint(state: HudState): string {
+  return JSON.stringify({
+    running: state.retroarchRunning,
+    content: state.contentLoaded,
+    session: state.session?.game ?? null,
+    syncing: state.syncing,
+    game: state.game?.id ?? null,
+    rp: state.game?.richPresence ?? "",
+    rpAt: state.game?.richPresenceAt ?? "",
+    progress: state.progress,
+    recent: state.recent.map((a) => `${a.id}:${a.unlockedAt}`),
+    achievements: state.achievements.length,
+    unlocked: state.achievements.filter((a) => a.unlocked).length,
+    consoles: state.consoles.map((c) => `${c.id}:${c.unfinished}/${c.beaten}/${c.mastered}`),
+    rank: state.profile.rank,
+    points: state.profile.totalPoints,
+    stale: state.stale,
+  });
+}

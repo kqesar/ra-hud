@@ -1,0 +1,24 @@
+[Unit]
+Description=ra-hud - RetroAchievements pillarbox HUD daemon
+Documentation=file://@PROJECT@/docs/architecture.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT@
+# Node 24 strips TypeScript natively, so production needs no tsx/build step.
+ExecStart=@NODE@ @PROJECT@/src/main.ts
+# The API key lives here, outside the repo, mode 600.
+EnvironmentFile=%h/.config/ra-hud/env
+Restart=on-failure
+RestartSec=10
+# The daemon only ever writes its state file; deny it everything else.
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%S/ra-hud
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

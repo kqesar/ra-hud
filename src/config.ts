@@ -1,0 +1,63 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+
+/**
+ * Boundary #1: the process environment.
+ *
+ * TypeScript says nothing about what is actually in process.env at runtime --
+ * every value is `string | undefined` and the compiler is gone by then. Parsing
+ * here means an invalid or missing key fails loudly at boot, instead of the
+ * daemon starting happily and producing an empty panel two hours into a session.
+ */
+const envSchema = z.object({
+  RA_USERNAME: z.string().min(1, "RA_USERNAME is required"),
+  RA_API_KEY: z.string().min(8, "RA_API_KEY looks too short to be a web API key"),
+  RA_POLL_INTERVAL_MS: z.coerce.number().int().min(30_000).default(60_000),
+  RA_RECENT_COUNT: z.coerce.number().int().min(0).max(50).default(5),
+  RA_STATE_PATH: z.string().min(1).optional(),
+  // RetroArch's UDP command interface (network_cmd_port in retroarch.cfg).
+  RA_COMMAND_PORT: z.coerce.number().int().min(1).max(65535).default(55355),
+  // Fallback only: how recent RichPresenceMsgDate must be for us to believe a
+  // game is actually loaded, when the command interface is unavailable.
+  RA_RP_FRESHNESS_MS: z.coerce.number().int().min(60_000).default(300_000),
+});
+
+function defaultStatePath(): string {
+  const stateHome = process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state");
+  return join(stateHome, "ra-hud", "state.json");
+}
+
+export type Config = {
+  username: string;
+  apiKey: string;
+  pollIntervalMs: number;
+  recentCount: number;
+  statePath: string;
+  commandPort: number;
+  richPresenceFreshnessMs: number;
+};
+
+export function loadConfig(): Config {
+  const result = envSchema.safeParse(process.env);
+
+  if (!result.success) {
+    // Print the failing keys, never the values -- one of them is the API key.
+    const problems = result.error.issues
+      .map((issue) => `  ${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("\n");
+    console.error(`Invalid configuration:\n${problems}\n\nSee .env.example.`);
+    process.exit(1);
+  }
+
+  const env = result.data;
+  return {
+    username: env.RA_USERNAME,
+    apiKey: env.RA_API_KEY,
+    pollIntervalMs: env.RA_POLL_INTERVAL_MS,
+    recentCount: env.RA_RECENT_COUNT,
+    statePath: env.RA_STATE_PATH ?? defaultStatePath(),
+    commandPort: env.RA_COMMAND_PORT,
+    richPresenceFreshnessMs: env.RA_RP_FRESHNESS_MS,
+  };
+}

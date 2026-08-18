@@ -1,0 +1,86 @@
+pragma Singleton
+import Quickshell
+import Quickshell.Io
+import QtQuick
+
+/**
+ * Reads the state file the daemon writes and exposes it to the panels.
+ *
+ * This is the only place that touches disk. The panel components stay pure
+ * rendering: if a field is missing they show a fallback, never a crash.
+ */
+Singleton {
+  id: root
+
+  readonly property string statePath: {
+    const explicit = Quickshell.env("RA_HUD_STATE_PATH");
+    if (explicit) return explicit;
+    const stateHome = Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state");
+    return stateHome + "/ra-hud/state.json";
+  }
+
+  // Aspect ratio of the emulated content. 4:3 by default; override for other
+  // cores (e.g. 8/7 for some Mega Drive setups) without touching the code.
+  readonly property real contentAspect: {
+    const raw = Quickshell.env("RA_HUD_ASPECT");
+    const parsed = raw ? Number(raw) : NaN;
+    return isNaN(parsed) || parsed <= 0 ? 4 / 3 : parsed;
+  }
+
+  // Restrict the HUD to one output, e.g. RA_HUD_SCREEN=DP-1. Empty = all screens.
+  readonly property string screenName: Quickshell.env("RA_HUD_SCREEN") || ""
+
+  property var data: null
+
+  readonly property bool hasData: data !== null
+  // Visibility is keyed off contentLoaded, not retroarchRunning: no HUD while
+  // the user is sitting in the RetroArch menus.
+  readonly property bool active: hasData && data.contentLoaded === true
+  readonly property bool stale: hasData && data.stale === true
+
+  readonly property var game: hasData && data.game ? data.game : null
+  readonly property var progress: hasData && data.progress ? data.progress : null
+  readonly property var profile: hasData && data.profile ? data.profile : null
+  readonly property var recent: hasData && data.recent ? data.recent : []
+  /** Full achievement set of the current game, unlocked and missing alike. */
+  readonly property var achievements: hasData && data.achievements ? data.achievements : []
+  /** Per-console completion breakdown, RA's "Progression Status". */
+  readonly property var consoles: hasData && data.consoles ? data.consoles : []
+  readonly property var session: hasData && data.session ? data.session : null
+  // RA still describes the previous game: show what RetroArch reports, and say
+  // we are waiting, rather than confidently displaying the wrong game.
+  readonly property bool syncing: hasData && data.syncing === true
+
+  readonly property string displayTitle: {
+    if (syncing) return session ? session.game : "";
+    return game ? game.title : "";
+  }
+  readonly property string displaySubtitle: {
+    if (syncing) return session ? session.system : "";
+    return game ? game.console : "";
+  }
+
+  function parseText(txt) {
+    try {
+      const parsed = JSON.parse(txt);
+      if (parsed && parsed.schemaVersion === 3) {
+        root.data = parsed;
+      } else {
+        console.warn("ra-hud: unsupported state schemaVersion, ignoring");
+      }
+    } catch (e) {
+      console.warn("ra-hud: state file is not valid JSON:", e);
+    }
+  }
+
+  FileView {
+    id: stateFile
+    path: root.statePath
+    watchChanges: true
+    printErrors: false
+
+    onFileChanged: stateFile.reload()
+    onLoaded: root.parseText(stateFile.text())
+    onLoadFailed: root.data = null
+  }
+}

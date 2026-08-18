@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+
+# Secrets: the RA web API key must never be committed.
+# The real value lives in ~/.config/ra-hud/env (chmod 600), read by systemd.
+.env
+env

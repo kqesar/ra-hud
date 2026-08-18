@@ -1,0 +1,309 @@
+import { z } from "zod";
+import type { Config } from "./config.ts";
+
+const API_BASE = "https://retroachievements.org/API";
+export const MEDIA_BASE = "https://media.retroachievements.org";
+
+/**
+ * The API key travels as the `y` query parameter. Any log line that echoes a
+ * request URL would leak it into journalctl, so every URL must go through this
+ * before being printed.
+ */
+export function redactUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.searchParams.has("y")) parsed.searchParams.set("y", "REDACTED");
+    return parsed.toString();
+  } catch {
+    return "<unparseable url>";
+  }
+}
+
+/**
+ * Boundary #2: a third-party HTTP API.
+ *
+ * RA can rename or retype a field without warning, and TypeScript would never
+ * notice -- an `as UserSummary` cast is an assertion, not a check. Without this
+ * schema a renamed `NumAchieved` silently becomes `undefined` and the panel
+ * renders "NaN/40". With it, we get a precise error and keep the last good state.
+ *
+ * Everything is `.loose()` so that *added* fields never break us, and numeric
+ * fields are coerced because RA returns some of them as strings.
+ */
+// RA returns some numbers as strings, and freely sends `null` for fields it has
+// no value for (achievement `Type`, `Motto`, ...). Being permissive about null
+// while still checking *shape* is the point: a renamed field still fails loudly.
+const numeric = z.coerce.number().nullish();
+const text = z.string().nullish();
+
+/**
+ * RA's backend is PHP, and `json_encode` serialises an empty associative array
+ * as `[]`, not `{}`. So `Awarded` and `RecentAchievements` are objects keyed by
+ * id when populated and an empty *array* when not. Accept both, normalising to
+ * an object -- this bit the daemon the first time a game had no unlocks.
+ */
+function phpMap<T extends z.ZodTypeAny>(value: T) {
+  return z.preprocess(
+    (input) => (Array.isArray(input) && input.length === 0 ? {} : input),
+    z.record(z.string(), value),
+  );
+}
+
+const awardedEntrySchema = z
+  .object({
+    NumPossibleAchievements: numeric,
+    PossibleScore: numeric,
+    NumAchieved: numeric,
+    ScoreAchieved: numeric,
+    NumAchievedHardcore: numeric,
+    ScoreAchievedHardcore: numeric,
+  })
+  .loose();
+
+const recentAchievementSchema = z
+  .object({
+    ID: numeric,
+    Title: text,
+    Description: text,
+    Points: numeric,
+    BadgeName: text,
+    DateAwarded: text,
+    // Confirmed against a live payload: the field is HardcoreAchieved (0|1).
+    // The docs' "HardcoreMode" does not exist here.
+    HardcoreAchieved: numeric,
+    Type: text,
+  })
+  .loose();
+
+const lastGameSchema = z
+  .object({
+    ID: numeric,
+    Title: text,
+    ConsoleID: numeric,
+    ConsoleName: text,
+    ImageIcon: text,
+    ImageBoxArt: text,
+  })
+  .loose();
+
+export const userSummarySchema = z
+  .object({
+    User: text,
+    TotalPoints: numeric,
+    TotalTruePoints: numeric,
+    Rank: numeric,
+    UserPic: text,
+    RichPresenceMsg: text,
+    RichPresenceMsgDate: text,
+    /** Number of ranked users, for the "#153,970 of 159,033" line. */
+    TotalRanked: numeric,
+    LastGameID: numeric,
+    LastGame: lastGameSchema.nullish(),
+    Awarded: phpMap(awardedEntrySchema).nullish(),
+    RecentAchievements: phpMap(phpMap(recentAchievementSchema)).nullish(),
+  })
+  .loose();
+
+export type UserSummary = z.infer<typeof userSummarySchema>;
+
+/**
+ * Full achievement set for one game, with this user's unlock state.
+ *
+ * The summary endpoint only carries counts and the few most recent unlocks;
+ * this one is what makes a "what am I still missing?" list possible.
+ */
+const gameAchievementSchema = z
+  .object({
+    ID: numeric,
+    Title: text,
+    Description: text,
+    Points: numeric,
+    TrueRatio: numeric,
+    // "missable" | "progression" | "win_condition" | null
+    Type: text,
+    BadgeName: text,
+    NumAwarded: numeric,
+    NumAwardedHardcore: numeric,
+    DisplayOrder: numeric,
+    DateEarned: text,
+    DateEarnedHardcore: text,
+  })
+  .loose();
+
+export const gameProgressSchema = z
+  .object({
+    ID: numeric,
+    Title: text,
+    ConsoleName: text,
+    ImageBoxArt: text,
+    ImageIcon: text,
+    NumAchievements: numeric,
+    NumAwardedToUser: numeric,
+    NumAwardedToUserHardcore: numeric,
+    NumDistinctPlayers: numeric,
+    UserCompletion: text,
+    UserCompletionHardcore: text,
+    Achievements: phpMap(gameAchievementSchema).nullish(),
+  })
+  .loose();
+
+export type GameProgress = z.infer<typeof gameProgressSchema>;
+
+/**
+ * Per-game completion across the whole library, used to build the per-console
+ * "Progression Status" breakdown that RA shows on a user profile.
+ */
+const completionEntrySchema = z
+  .object({
+    GameID: numeric,
+    Title: text,
+    ConsoleID: numeric,
+    ConsoleName: text,
+    MaxPossible: numeric,
+    NumAwarded: numeric,
+    NumAwardedHardcore: numeric,
+    /** null | "beaten-softcore" | "beaten-hardcore" | "completed" | "mastered" */
+    HighestAwardKind: text,
+  })
+  .loose();
+
+export const completionProgressSchema = z
+  .object({
+    Count: numeric,
+    Total: numeric,
+    Results: z.array(completionEntrySchema).nullish(),
+  })
+  .loose();
+
+export type CompletionProgress = z.infer<typeof completionProgressSchema>;
+
+const consoleSchema = z
+  .object({
+    ID: numeric,
+    Name: text,
+    IconURL: text,
+  })
+  .loose();
+
+export const consoleListSchema = z.array(consoleSchema);
+
+export class RaApiError extends Error {}
+
+export function buildSummaryUrl(config: Config): string {
+  const url = new URL(`${API_BASE}/API_GetUserSummary.php`);
+  url.searchParams.set("u", config.username);
+  url.searchParams.set("y", config.apiKey);
+  url.searchParams.set("g", "1");
+  url.searchParams.set("a", String(Math.max(config.recentCount, 1)));
+  return url.toString();
+}
+
+export function buildGameProgressUrl(config: Config, gameId: number): string {
+  const url = new URL(`${API_BASE}/API_GetGameInfoAndUserProgress.php`);
+  url.searchParams.set("u", config.username);
+  url.searchParams.set("y", config.apiKey);
+  url.searchParams.set("g", String(gameId));
+  url.searchParams.set("a", "1");
+  return url.toString();
+}
+
+async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  const response = await fetch(url, {
+    headers: { "User-Agent": "ra-hud/0.1 (personal pillarbox HUD)" },
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!response.ok) {
+    throw new RaApiError(
+      `HTTP ${response.status} ${response.statusText} for ${redactUrl(url)}`,
+    );
+  }
+
+  return response.json();
+}
+
+function parseOrThrow<T>(schema: z.ZodType<T>, body: unknown, what: string): T {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    const problems = parsed.error.issues
+      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+      .join("; ");
+    throw new RaApiError(`Unexpected ${what} payload shape: ${problems}`);
+  }
+  return parsed.data;
+}
+
+export async function fetchGameProgress(
+  config: Config,
+  gameId: number,
+  signal?: AbortSignal,
+): Promise<GameProgress> {
+  const body = await getJson(buildGameProgressUrl(config, gameId), signal);
+  return parseOrThrow(gameProgressSchema, body, "game progress");
+}
+
+/**
+ * One page of the user's whole library. 500 is the API maximum; beyond that the
+ * breakdown would under-count, which is called out in the docs rather than
+ * silently paginated -- this is a HUD, not a library browser.
+ */
+export async function fetchCompletionProgress(
+  config: Config,
+  signal?: AbortSignal,
+): Promise<CompletionProgress> {
+  const url = new URL(`${API_BASE}/API_GetUserCompletionProgress.php`);
+  url.searchParams.set("u", config.username);
+  url.searchParams.set("y", config.apiKey);
+  url.searchParams.set("c", "500");
+  const body = await getJson(url.toString(), signal);
+  return parseOrThrow(completionProgressSchema, body, "completion progress");
+}
+
+/**
+ * Console id -> icon URL. RA serves these itself, so the icons match the site
+ * exactly instead of us guessing a slug-based URL pattern.
+ *
+ * Effectively static data: fetched once and cached for a day.
+ */
+export async function fetchConsoleIcons(
+  config: Config,
+  signal?: AbortSignal,
+): Promise<Map<number, string>> {
+  const url = new URL(`${API_BASE}/API_GetConsoleIDs.php`);
+  url.searchParams.set("y", config.apiKey);
+  url.searchParams.set("g", "1");
+  url.searchParams.set("a", "1");
+
+  const body = await getJson(url.toString(), signal);
+  const list = parseOrThrow(consoleListSchema, body, "console list");
+
+  const icons = new Map<number, string>();
+  for (const entry of list) {
+    if (typeof entry.ID === "number" && entry.IconURL) icons.set(entry.ID, entry.IconURL);
+  }
+  return icons;
+}
+
+export async function fetchUserSummary(
+  config: Config,
+  signal?: AbortSignal,
+): Promise<UserSummary> {
+  const body = await getJson(buildSummaryUrl(config), signal);
+  return parseOrThrow(userSummarySchema, body, "user summary");
+}
+
+/** Public RA pages, for the panel's click targets. */
+export function gamePageUrl(gameId: number): string {
+  return `https://retroachievements.org/game/${gameId}`;
+}
+
+export function achievementPageUrl(achievementId: number): string {
+  return `https://retroachievements.org/achievement/${achievementId}`;
+}
+
+/** Turn a relative RA media path ("/Images/012345.png") into an absolute URL. */
+export function mediaUrl(path: string | null | undefined): string | undefined {
+  if (!path) return undefined;
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  return `${MEDIA_BASE}${path.startsWith("/") ? "" : "/"}${path}`;
+}

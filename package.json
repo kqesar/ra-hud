@@ -1,0 +1,24 @@
+{
+  "name": "ra-hud",
+  "version": "0.1.0",
+  "description": "Persistent RetroAchievements HUD rendered in the pillarbox bars next to a 4:3 RetroArch game",
+  "type": "module",
+  "private": true,
+  "packageManager": "pnpm@11.22.0+sha512.1ff870c4c6133dfd88fb2afc46dd13d47f09c9794b438c6fdb47ca98caf3bc16381ee0be93a091b8e3824cf01f889f46d7d9e20910fb0be1ab0fb5baa80dd621",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "probe": "tsx src/probe.ts",
+    "test": "node --test src/*.test.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "tsx": "^4.23.12",
+    "typescript": "^7.0.2"
+  }
+}

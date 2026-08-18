@@ -1,0 +1,16 @@
+[Unit]
+Description=ra-hud - Quickshell pillarbox panel
+PartOf=graphical-session.target
+After=graphical-session.target ra-hud.service
+
+[Service]
+Type=simple
+ExecStart=@QS@ -p @PROJECT@/shell/shell.qml
+Restart=on-failure
+RestartSec=5
+# Panel-side settings only -- deliberately NOT the daemon's env file: the QML
+# process must never receive the RA API key. Optional, hence the leading "-".
+EnvironmentFile=-%h/.config/ra-hud/panel.env
+
+[Install]
+WantedBy=graphical-session.target
