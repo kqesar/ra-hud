@@ -17,7 +17,7 @@ import type { Config } from "./config.ts";
  * them. `schemaVersion` exists so an older running panel can refuse a payload
  * it does not understand rather than draw nonsense.
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export type HudAchievement = {
   id: number | null;
@@ -55,6 +55,50 @@ export type HudGameAchievement = {
   rarityPct: number | null;
   rarityHardcorePct: number | null;
   displayOrder: number;
+};
+
+/**
+ * One measured achievement in progress -- RetroArch's "Progress Indicator",
+ * recomputed locally from emulated RAM. See `src/trackers.ts`.
+ */
+export type HudTracker = {
+  id: number;
+  title: string;
+  description: string;
+  badgeUrl: string | null;
+  url: string;
+  /** "missable" | "progression" | "win_condition" | "" */
+  type: string;
+  current: number;
+  target: number;
+  /** current/target as a percentage, pre-computed for the bar. */
+  pct: number;
+};
+
+/**
+ * One leaderboard attempt in progress.
+ *
+ * The clock is published as an anchor rather than a value so the panel can tick
+ * it locally: rewriting `state.json` four times a second purely to advance a
+ * timer would defeat the fingerprint that keeps repaints rare.
+ *
+ * `exact` is false for a wall-clock timer and true when the value is read
+ * straight out of RAM or taken from RetroArch's own submit line.
+ */
+export type HudLeaderboard = {
+  id: number;
+  title: string;
+  description: string;
+  /** RA format name, so the panel can label the unit. */
+  format: string;
+  /** Elapsed time is `now - anchorAt` while `running`. */
+  anchorAt: string | null;
+  running: boolean;
+  /** Frozen elapsed milliseconds, authoritative while `running` is false. */
+  elapsedMs: number;
+  /** Pre-formatted value for a RAM-backed leaderboard, else null. */
+  value: string | null;
+  exact: boolean;
 };
 
 /** RA's "Progression Status": one row per console. */
@@ -122,6 +166,11 @@ export type HudState = {
     iconUrl: string | null;
     richPresence: string;
     richPresenceAt: string | null;
+    /**
+     * Where the string came from. "local" means it was computed from emulated
+     * RAM this instant; "server" means it is RA's copy, up to ~3 minutes old.
+     */
+    richPresenceSource: "local" | "server";
     url: string | null;
   } | null;
   progress: {
@@ -139,6 +188,16 @@ export type HudState = {
   achievements: HudGameAchievement[];
   /** Per-console completion breakdown; empty until fetched. */
   consoles: HudConsole[];
+  /** Measured achievements currently in progress. */
+  trackers: HudTracker[];
+  /** Leaderboard attempts currently running. */
+  leaderboards: HudLeaderboard[];
+  /**
+   * Whether emulated RAM is readable, and why not when it is not. Trackers and
+   * local rich presence both depend on it, so a panel showing neither can be
+   * diagnosed from the state file alone.
+   */
+  memory: { available: boolean; reason: string | null };
 };
 
 /** RA only ships a badge id; the CDN path is derived from it. */
@@ -214,6 +273,8 @@ export function toHudState(
           iconUrl: mediaUrl(game.ImageIcon) ?? null,
           richPresence: summary.RichPresenceMsg ?? "",
           richPresenceAt: summary.RichPresenceMsgDate ?? null,
+          // Overridden in main.ts when the local evaluator has a fresher answer.
+          richPresenceSource: "server",
           url: (game.ID ?? gameId) ? gamePageUrl((game.ID ?? gameId)!) : null,
         }
       : null,
@@ -229,6 +290,9 @@ export function toHudState(
       : null,
     recent,
     achievements: [],
+    trackers: [],
+    leaderboards: [],
+    memory: { available: false, reason: null },
     consoles: [],
   };
 }
@@ -472,6 +536,15 @@ export function stateFingerprint(state: HudState): string {
     achievements: state.achievements.length,
     unlocked: state.achievements.filter((a) => a.unlocked).length,
     consoles: state.consoles.map((c) => `${c.id}:${c.unfinished}/${c.beaten}/${c.mastered}`),
+    // Trackers move constantly while playing; the value is the whole point, so
+    // it belongs in the fingerprint. The leaderboard clock deliberately does
+    // not: `anchorAt` only moves on a pause or a new attempt, and the panel
+    // advances the display itself.
+    trackers: state.trackers.map((t) => `${t.id}:${t.current}/${t.target}`),
+    leaderboards: state.leaderboards.map(
+      (l) => `${l.id}:${l.anchorAt}:${l.running}:${l.value ?? ""}`,
+    ),
+    memory: state.memory.available,
     rank: state.profile.rank,
     points: state.profile.totalPoints,
     stale: state.stale,

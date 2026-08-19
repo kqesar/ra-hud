@@ -4,6 +4,8 @@ import {
   applyPendingUnlocks,
   pendingUnlockFrom,
   raTimestamp,
+  stateFingerprint,
+  SCHEMA_VERSION,
   type HudAchievement,
   type HudGameAchievement,
   type HudState,
@@ -162,4 +164,98 @@ test("nothing pending is a pass-through, identical references included", () => {
 
   strictEqual(merged.achievements, list);
   strictEqual(merged.progress, progress);
+});
+
+
+// ---------------------------------------------------------------------------
+// Fingerprint
+// ---------------------------------------------------------------------------
+
+/**
+ * The fingerprint is what keeps `state.json` from being rewritten on every tick.
+ * That is not a micro-optimisation: the panel watches the file, so a needless
+ * write rebuilds the achievement ListView, resets its scroll position and makes
+ * a live list look broken. These cases pin both directions.
+ */
+function hudState(overrides: Partial<HudState> = {}): HudState {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: "2026-08-19T12:00:00.000Z",
+    retroarchRunning: true,
+    contentLoaded: true,
+    detection: "command-interface",
+    session: { system: "super_nes", game: "Vault Quest", startedAt: "2026-08-19T11:00:00.000Z" },
+    syncing: false,
+    stale: false,
+    hardcore: true,
+    hardcoreSource: "retroarch-config",
+    profile: {
+      user: "player", totalPoints: 270, rank: 1, rankTotal: 2, topPct: 50,
+      avatarUrl: null, url: "https://retroachievements.org/user/player",
+    },
+    game: {
+      id: 355, title: "Zelda", console: "SNES", boxArtUrl: null, iconUrl: null,
+      richPresence: "In the crystal vault", richPresenceAt: "2026-08-19T11:59:00.000Z",
+      richPresenceSource: "local", url: "https://retroachievements.org/game/355",
+    },
+    progress: { ...progress },
+    recent: [],
+    achievements: [],
+    consoles: [],
+    trackers: [],
+    leaderboards: [],
+    memory: { available: true, reason: null },
+    ...overrides,
+  };
+}
+
+test("a tick that changed nothing produces the same fingerprint", () => {
+  // `updatedAt` moves every tick by construction and must never count.
+  strictEqual(
+    stateFingerprint(hudState()),
+    stateFingerprint(hudState({ updatedAt: "2026-08-19T12:00:00.250Z" })),
+  );
+});
+
+test("recomputing the same rich presence does not republish", () => {
+  const before = hudState();
+  const after = hudState({
+    game: { ...before.game!, richPresenceAt: "2026-08-19T11:59:00.000Z" },
+  });
+  strictEqual(stateFingerprint(before), stateFingerprint(after));
+});
+
+test("a rich presence that actually changed does republish", () => {
+  const before = hudState();
+  const after = hudState({
+    game: {
+      ...before.game!,
+      richPresence: "In the sunken library",
+      richPresenceAt: "2026-08-19T12:00:00.000Z",
+    },
+  });
+  strictEqual(stateFingerprint(before) === stateFingerprint(after), false);
+});
+
+test("a tracker counter moving republishes", () => {
+  const tracker = {
+    id: 9001, title: "Vault Plunderer", description: "", badgeUrl: null,
+    url: "", type: "missable", current: 3, target: 4, pct: 75,
+  };
+  const before = hudState({ trackers: [tracker] });
+  const after = hudState({ trackers: [{ ...tracker, current: 4, pct: 100 }] });
+  strictEqual(stateFingerprint(before) === stateFingerprint(after), false);
+});
+
+test("a running leaderboard clock does not republish on its own", () => {
+  // The panel advances the timer from `anchorAt`; the daemon must stay quiet.
+  const leaderboard = {
+    id: 65174, title: "Boss Rush Speedrun", description: "", format: "FRAMES",
+    anchorAt: "2026-08-19T11:59:00.000Z", running: true, elapsedMs: 0,
+    value: null, exact: false,
+  };
+  strictEqual(
+    stateFingerprint(hudState({ leaderboards: [leaderboard] })),
+    stateFingerprint(hudState({ leaderboards: [{ ...leaderboard }] })),
+  );
 });

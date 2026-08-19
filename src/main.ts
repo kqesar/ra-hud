@@ -18,6 +18,7 @@ import {
   type RetroArchStatus,
 } from "./retroarch.ts";
 import { createLogTail, resolveLogPath } from "./retroarch-log.ts";
+import { LiveLayer } from "./live.ts";
 import { titlesLikelyMatch } from "./titles.ts";
 import {
   applyPendingUnlocks,
@@ -43,15 +44,17 @@ const config = loadConfig();
  * whether it is due. Coupling them -- an earlier mistake -- left the overlay on
  * screen for up to a full minute after RetroArch closed.
  *
- *   loop      500 ms  one Date.now() comparison per job, plus one stat when the
- *                     log tap is on. This is the resolution of "instant".
+ *   loop      250 ms  one Date.now() comparison per job, plus one stat when the
+ *                     log tap is on. This is the resolution of "instant", and
+ *                     it also bounds how late a leaderboard timer can start.
+ *   memory    250 ms  emulated RAM, for rich presence and progress trackers.
  *   presence    2 s   is a game loaded? The panel must vanish promptly.
  *   sentinel   15 s   cheap RA counters, only while actually playing.
  *   summary    60 s   rich presence, rank, points. RA itself only refreshes
  *                     rich presence every ~2 min, so faster buys nothing.
  *   game set   on demand -- the expensive call, spent only when something moved.
  */
-const LOOP_MS = 500;
+const LOOP_MS = 250;
 const PRESENCE_POLL_MS = 2_000;
 const MAX_BACKOFF_MS = 10 * 60_000;
 /**
@@ -112,6 +115,19 @@ let nextLogPathCheckAt = 0;
 let loggedLogTapState = false;
 /** Unlocks RetroArch announced but RA has not confirmed yet. */
 let pendingUnlocks: PendingUnlock[] = [];
+
+/**
+ * Everything derived from emulated RAM: live rich presence, measured progress
+ * trackers, leaderboard timers. Inert until a game is loaded and its definitions
+ * have been fetched, and inert forever if RetroArch will not answer a memory
+ * read -- the panel then shows exactly what it showed before this existed.
+ */
+const live = new LiveLayer(config);
+let nextMemoryAt = 0;
+/** RetroArch's own RA credentials, needed for the Connect API. Never logged. */
+let connectCredentials: { username: string; token: string } | null = null;
+let liveGameId: number | null = null;
+let lastPausedState = false;
 /**
  * Hardcore per retroarch.cfg, or null when the file could not be read -- the
  * signal `toHudState` needs to decide whether to fall back to the heuristic.
@@ -189,6 +205,9 @@ function emptyState(retroarchRunning: boolean): HudState {
     recent: [],
     achievements: [],
     consoles: lastConsoles,
+    trackers: [],
+    leaderboards: [],
+    memory: { available: false, reason: null },
   };
 }
 
@@ -201,6 +220,12 @@ function hiddenState(retroarchRunning: boolean): HudState {
       contentLoaded: false,
       session: null,
       syncing: false,
+      // Everything below is read from emulated RAM that no longer exists.
+      // Carrying it over would leave the state file asserting a chest counter
+      // and a running boss timer for a game that has been closed.
+      trackers: [],
+      leaderboards: [],
+      memory: { available: false, reason: "no game loaded" },
     };
   }
   return emptyState(retroarchRunning);
@@ -288,12 +313,33 @@ function buildState(status: RetroArchStatus): HudState {
       )
     : { achievements, recent: state.recent, progress: state.progress };
 
+  // Everything computed from emulated RAM. Rich presence only replaces the
+  // server's copy when the local evaluator actually produced one, so a game with
+  // no script, an unreadable core or a distrusted address space all degrade to
+  // exactly the behaviour that existed before this layer.
+  const reading = live.reading(merged.achievements, state.hardcore);
+
   const withList: HudState = {
     ...state,
     achievements: merged.achievements,
     recent: merged.recent,
     progress: merged.progress,
     consoles: lastConsoles,
+    trackers: reading.trackers,
+    leaderboards: reading.leaderboards,
+    memory: reading.memory,
+    game:
+      state.game && reading.richPresence !== null
+        ? {
+            ...state.game,
+            richPresence: reading.richPresence,
+            // When the string changed, not when it was last recomputed: this
+            // field is fingerprinted, and a moving timestamp would republish
+            // the whole state four times a second.
+            richPresenceAt: new Date(reading.richPresenceAt ?? Date.now()).toISOString(),
+            richPresenceSource: "local",
+          }
+        : state.game,
   };
   return apiFailing ? { ...withList, stale: true } : withList;
 }
@@ -372,10 +418,21 @@ async function drainLogTail(): Promise<void> {
     // The log tap is best-effort by design; polling carries on regardless.
     return;
   }
-  if (events.length === 0) return;
+  if (events.leaderboards.length > 0) {
+    // Exact brackets for a leaderboard attempt. Nothing else exposes these --
+    // the value itself is a per-frame counter inside rcheevos.
+    live.applyLeaderboardEvents(events.leaderboards);
+    for (const event of events.leaderboards) {
+      if (event.kind === "submitted") {
+        log(`leaderboard #${event.leaderboardId} submitted ${event.formatted}`);
+      }
+    }
+  }
+
+  if (events.unlocks.length === 0) return;
 
   let detected = false;
-  for (const event of events) {
+  for (const event of events.unlocks) {
     const known = lastAchievements.find((a) => a.id === event.achievementId);
     if (!known) {
       // An id we do not hold: a different game, or a set we have yet to fetch.
@@ -413,6 +470,42 @@ function reconcilePending(): void {
   });
 }
 
+/**
+ * The RAM-driven half: live rich presence, progress trackers, leaderboard clocks.
+ *
+ * Gated exactly like the sentinel -- nothing in emulated RAM can move while the
+ * game is paused or absent, so asking is pure cost. The definitions are loaded
+ * once per game (from a disk cache after the first time), and a failure to load
+ * them leaves the layer inert rather than retrying on the poll loop: the usual
+ * causes (no credentials, a game RA does not know) do not fix themselves.
+ */
+async function refreshLive(
+  status: RetroArchStatus,
+  now: number,
+  signal: AbortSignal,
+): Promise<void> {
+  if (status.kind !== "playing") return;
+
+  // Which game the definitions must describe. The RA id only becomes known once
+  // the summary has caught up with the session, which is why this is not done at
+  // session start.
+  const gameId = lastPublished?.syncing === false ? (lastSummary?.LastGameID ?? null) : null;
+  if (gameId !== null && gameId !== liveGameId) {
+    liveGameId = gameId;
+    await live.setGame(gameId, connectCredentials, signal);
+  }
+
+  if (status.paused !== lastPausedState) {
+    lastPausedState = status.paused;
+    live.setPaused(status.paused, now);
+  }
+  if (status.paused) return;
+
+  if (now < nextMemoryAt) return;
+  nextMemoryAt = now + config.memoryIntervalMs;
+  await live.poll(now);
+}
+
 /** The three RA calls, each on its own schedule. */
 async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promise<void> {
   const now = Date.now();
@@ -431,6 +524,10 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
       ]);
 
       lastSummary = summary;
+      // RA is a free oracle for the local evaluator: it publishes the string
+      // real rcheevos computed, a couple of minutes late. Persistent
+      // disagreement means our address space is wrong for this console.
+      live.noteServerRichPresence(summary.RichPresenceMsg);
 
       if (icons) {
         consoleIcons = icons;
@@ -507,6 +604,10 @@ async function tick(signal: AbortSignal): Promise<void> {
     // One stat() in the steady state; only re-parsed when the file moves.
     const settings = await readRetroarchSettings(config.retroarchConfigPaths);
     hardcoreMode = settings.hardcore;
+    connectCredentials =
+      settings.cheevosUsername && settings.cheevosToken
+        ? { username: settings.cheevosUsername, token: settings.cheevosToken }
+        : null;
     await refreshLogPath(settings, now);
   }
 
@@ -517,6 +618,10 @@ async function tick(signal: AbortSignal): Promise<void> {
     sessionStartedAt = null;
     sessionKey = "";
     gameIdBeforeSession = null;
+    if (liveGameId !== null) {
+      live.clear();
+      liveGameId = null;
+    }
     await publish(hiddenState(status.kind !== "absent"));
     return;
   }
@@ -542,6 +647,9 @@ async function tick(signal: AbortSignal): Promise<void> {
       pendingUnlocks = [];
       lastCounters = null;
       burstUntil = 0;
+      // The previous game's definitions describe different memory entirely.
+      live.clear();
+      liveGameId = null;
       // A timestamped log is created fresh at every RetroArch launch. Waiting
       // out the recheck interval would leave the tap blind for up to 30 s at the
       // exact moment a session starts, so re-resolve on the next tick.
@@ -558,6 +666,8 @@ async function tick(signal: AbortSignal): Promise<void> {
   await drainLogTail();
 
   await runApiTasks(status, signal);
+
+  await refreshLive(status, now, signal);
 
   const state = buildState(status);
 
@@ -594,7 +704,9 @@ async function main(): Promise<void> {
     `ra-hud started: user=${config.username} summaryInterval=${config.pollIntervalMs}ms ` +
       `sentinelInterval=${config.sentinelIntervalMs}ms ` +
       `presenceInterval=${PRESENCE_POLL_MS}ms cmdPort=${config.commandPort} ` +
-      `logTail=${config.logTail} state=${config.statePath}`,
+      `logTail=${config.logTail} memoryInterval=${config.memoryIntervalMs}ms ` +
+      `localRichPresence=${config.localRichPresence} trackers=${config.trackers} ` +
+      `leaderboards=${config.leaderboards} state=${config.statePath}`,
   );
 
   while (running) {
@@ -603,6 +715,7 @@ async function main(): Promise<void> {
     await sleep(LOOP_MS, controller.signal);
   }
 
+  live.close();
   releaseLock();
   log("stopped");
 }

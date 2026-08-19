@@ -12,7 +12,12 @@ export const MEDIA_BASE = "https://media.retroachievements.org";
 export function redactUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    if (parsed.searchParams.has("y")) parsed.searchParams.set("y", "REDACTED");
+    // `y` is the web API key; `t` and `p` are the Connect token and password,
+    // which `src/ra-connect.ts` keeps out of URLs entirely -- this is the second
+    // line of defence for anything that ever builds one by hand.
+    for (const secret of ["y", "t", "p"]) {
+      if (parsed.searchParams.has(secret)) parsed.searchParams.set(secret, "REDACTED");
+    }
     return parsed.toString();
   } catch {
     return "<unparseable url>";

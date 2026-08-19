@@ -213,6 +213,11 @@ const WANTED_KEYS = [
   "log_to_file",
   "log_to_file_timestamp",
   "log_dir",
+  // RetroArch's own RetroAchievements credentials. The token is what lets us ask
+  // the Connect API for the achievement logic the public web API only hashes.
+  // It is a credential: it must never be logged, echoed or written to state.
+  "cheevos_username",
+  "cheevos_token",
 ] as const;
 
 export type RetroarchSettings = {
@@ -224,6 +229,13 @@ export type RetroarchSettings = {
   logTimestamped: boolean;
   /** Directory the log lands in, `~` already expanded. Null if undeterminable. */
   logDir: string | null;
+  /** RetroArch's RA account name, when it is logged in. */
+  cheevosUsername: string | null;
+  /**
+   * RetroArch's Connect token. SECRET -- never log it, never publish it in
+   * `state.json`, never put it in a URL. See `src/ra-connect.ts`.
+   */
+  cheevosToken: string | null;
 };
 
 const UNKNOWN_SETTINGS: RetroarchSettings = {
@@ -231,6 +243,8 @@ const UNKNOWN_SETTINGS: RetroarchSettings = {
   logToFile: false,
   logTimestamped: false,
   logDir: null,
+  cheevosUsername: null,
+  cheevosToken: null,
 };
 
 let resolvedConfigPath: string | null = null;
@@ -291,6 +305,8 @@ function parseSettings(content: string, configPath: string): RetroarchSettings {
     logToFile: asBool(values.get("log_to_file")),
     logTimestamped: asBool(values.get("log_to_file_timestamp")),
     logDir,
+    cheevosUsername: values.get("cheevos_username")?.trim() || null,
+    cheevosToken: values.get("cheevos_token")?.trim() || null,
   };
 }
 

@@ -1,0 +1,25 @@
+Format:Number
+FormatType=VALUE
+
+Lookup:Area
+0x00=In the entrance hall
+0x03=In the crystal vault
+0x07=In the sunken library
+*=Wandering the overworld
+
+Lookup:Blade
+0x00=
+0x01= • bronze blade
+0x02= • silver blade
+
+Lookup:Flasks
+0= • no flasks
+1= • 1 flask
+2= • 2 flasks
+
+Display:
+?O:0xH0010=1_O:0xH0010=2_0xH0010=9?Choosing a save slot
+?0xH0100=85_0x 0102=300?Watching the intro
+@Area(0xH0101)@Blade(0xH0203) • @Number(0xH0204*0.125) hearts@Flasks(A:0xH0205/0xH0205_A:0xH0206/0xH0206_M:0) • @Number(0xK0207) sigils
+
+// Invented for tests. See README.md in this directory.

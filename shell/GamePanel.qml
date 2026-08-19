@@ -88,6 +88,79 @@ Item {
       }
     }
 
+    // ---- what is in progress right now -----------------------------------
+    // RetroArch draws its own progress indicator and leaderboard trackers in a
+    // screen corner the right bar now covers, so the HUD has to carry them. The
+    // daemon recomputes both from emulated RAM; see docs/architecture.md.
+    Column {
+      id: liveBlock
+      width: parent.width
+      spacing: 6
+      visible: !HudState.syncing
+        && (HudState.leaderboards.length > 0 || HudState.trackers.length > 0)
+
+      Item { width: 1; height: 2 }
+
+      Text {
+        text: "EN COURS"
+        color: Theme.textDim
+        font.pixelSize: Theme.fontTiny
+        font.letterSpacing: 1.2
+      }
+
+      /**
+       * Advances the running timers.
+       *
+       * The daemon publishes an anchor timestamp rather than a value precisely
+       * so this can happen here: rewriting state.json four times a second just
+       * to move a clock would defeat the fingerprint that keeps repaints rare.
+       * It only runs while something is actually being timed.
+       */
+      Timer {
+        id: ticker
+        interval: 100
+        repeat: true
+        running: liveBlock.visible && HudState.leaderboards.length > 0
+        onTriggered: liveBlock.now = Date.now()
+      }
+      property double now: Date.now()
+
+      Repeater {
+        model: HudState.leaderboards
+
+        TrackerRow {
+          width: liveBlock.width
+          title: modelData.title
+          subtitle: modelData.description
+          accent: Theme.raBarHardcoreEnd
+          // A RAM-backed leaderboard reports a real value; a frame-counted one
+          // is a wall clock anchored on RetroArch's own "started" log line.
+          exact: modelData.value !== null
+          figure: modelData.value !== null
+            ? modelData.value
+            : Fmt.clock(modelData.running
+                ? liveBlock.now - Date.parse(modelData.anchorAt)
+                : modelData.elapsedMs)
+          fraction: -1
+        }
+      }
+
+      Repeater {
+        model: HudState.trackers
+
+        TrackerRow {
+          width: liveBlock.width
+          badgeUrl: modelData.badgeUrl || ""
+          title: modelData.title
+          subtitle: modelData.description
+          url: modelData.url || ""
+          accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
+          figure: modelData.current + "/" + modelData.target
+          fraction: modelData.target > 0 ? modelData.current / modelData.target : -1
+        }
+      }
+    }
+
     Text {
       width: parent.width
       text: HudState.stale ? "· données figées (API injoignable)" : ""

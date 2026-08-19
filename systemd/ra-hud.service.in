@@ -13,10 +13,10 @@ ExecStart=@NODE@ @PROJECT@/src/main.ts
 EnvironmentFile=%h/.config/ra-hud/env
 Restart=on-failure
 RestartSec=10
-# The daemon only ever writes its state file; deny it everything else.
+# The daemon writes its state file and its patch cache; deny it everything else.
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=%S/ra-hud
+ReadWritePaths=%S/ra-hud %C/ra-hud
 PrivateTmp=true
 NoNewPrivileges=true
 

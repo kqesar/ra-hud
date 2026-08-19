@@ -90,3 +90,120 @@ test("nonsense ids are rejected rather than published as achievement 0", () => {
   );
   deepStrictEqual(events, []);
 });
+
+// ---------------------------------------------------------------------------
+// Following a live file
+// ---------------------------------------------------------------------------
+
+/**
+ * `parseUnlockLines` above is pure and easy; the tail is where the real bugs
+ * live, and it is what carries an unlock to the panel before the server knows.
+ * These exercise it against a real file on disk.
+ */
+import { mkdtemp, appendFile, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createLogTail } from "./retroarch-log.ts";
+
+async function scratchLog(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ra-hud-log-"));
+  const path = join(dir, "retroarch.log");
+  await writeFile(path, "[INFO] [RCHEEVOS] Load started, hardcore active\n", "utf8");
+  return path;
+}
+
+test("the first poll starts at the end, so an old session is not replayed", async () => {
+  const path = await scratchLog();
+  await appendFile(path, "[INFO] [RCHEEVOS] Awarding achievement 111: Old News\n");
+
+  const tail = createLogTail();
+  const first = await tail.poll(path);
+  deepStrictEqual(first.unlocks, [], "history must not resurrect as fresh unlocks");
+
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("an unlock appended after attach comes through", async () => {
+  const path = await scratchLog();
+  const tail = createLogTail();
+  await tail.poll(path);
+
+  await appendFile(path, "[INFO] [RCHEEVOS] Awarding achievement 2296: Mirror World\n");
+  const events = await tail.poll(path);
+
+  deepStrictEqual(events.unlocks, [{ achievementId: 2296, title: "Mirror World" }]);
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("unlocks and leaderboard events arrive from the same read", async () => {
+  const path = await scratchLog();
+  const tail = createLogTail();
+  await tail.poll(path);
+
+  await appendFile(
+    path,
+    "[INFO] [RCHEEVOS] Leaderboard 65174 started: Moldorm Speedrun\n" +
+      "[INFO] [RCHEEVOS] Awarding achievement 2294: Magical Shield\n",
+  );
+  const events = await tail.poll(path);
+
+  strictEqual(events.unlocks.length, 1);
+  strictEqual(events.leaderboards.length, 1);
+  strictEqual(events.leaderboards[0]?.kind, "started");
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("a line split across two polls is not lost", async () => {
+  const path = await scratchLog();
+  const tail = createLogTail();
+  await tail.poll(path);
+
+  await appendFile(path, "[INFO] [RCHEEVOS] Awarding achie");
+  deepStrictEqual((await tail.poll(path)).unlocks, [], "an incomplete line waits");
+
+  await appendFile(path, "vement 2293: The Magic of the Boom\n");
+  deepStrictEqual((await tail.poll(path)).unlocks, [
+    { achievementId: 2293, title: "The Magic of the Boom" },
+  ]);
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("an accented title split mid-character survives", async () => {
+  const path = await scratchLog();
+  const tail = createLogTail();
+  await tail.poll(path);
+
+  const line = Buffer.from("[INFO] [RCHEEVOS] Awarding achievement 42: Épée légendaire\n", "utf8");
+  await appendFile(path, line.subarray(0, 40));
+  await tail.poll(path);
+  await appendFile(path, line.subarray(40));
+
+  deepStrictEqual((await tail.poll(path)).unlocks, [
+    { achievementId: 42, title: "Épée légendaire" },
+  ]);
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("a relaunch truncates the log, and the new session is read from the top", async () => {
+  const path = await scratchLog();
+  const tail = createLogTail();
+  await tail.poll(path);
+  await appendFile(path, "[INFO] [RCHEEVOS] Awarding achievement 1: First\n");
+  await tail.poll(path);
+
+  // RetroArch reopens the fixed-name log and starts over.
+  await writeFile(path, "[INFO] [RCHEEVOS] Awarding achievement 2: After relaunch\n", "utf8");
+  deepStrictEqual((await tail.poll(path)).unlocks, [
+    { achievementId: 2, title: "After relaunch" },
+  ]);
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("detaching and a vanished file are both harmless", async () => {
+  const tail = createLogTail();
+  deepStrictEqual(await tail.poll(null), { unlocks: [], leaderboards: [] });
+  deepStrictEqual(await tail.poll("/nonexistent/retroarch.log"), {
+    unlocks: [],
+    leaderboards: [],
+  });
+});

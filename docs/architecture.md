@@ -16,6 +16,10 @@ RetroArch already computes far more RetroAchievements context than it shows.
 | Progress tracker | Measured progress, e.g. 34/100 | Transient |
 | **Rich presence** | Computed continuously | **Never displayed locally** — pushed to the RA servers only |
 
+Worse, this HUD makes the situation actively harder: the right bar covers the
+screen corner RetroArch draws its progress tracker and leaderboard trackers in.
+Whatever it hides, it has to give back — see *Reading emulated RAM*.
+
 There is no built-in way to keep "12/40 achievements · 340 pts" on screen during
 play, and no API to draw arbitrary content into the black bars. `ra-hud` fills
 that gap by reading the data back from the RA web API and painting it into the
@@ -30,6 +34,9 @@ string it computed, but it uploads it, and `API_GetUserSummary` gives it back.
 flowchart LR
     RA["RetroArch<br/>cheevos_richpresence_enable"] -->|"push, every ~2 min"| SRV["RetroAchievements<br/>servers"]
     RA -->|"UDP GET_STATUS, 2 s"| D
+    RA -->|"UDP READ_CORE_RAM, 250 ms"| D
+    RA -->|"log: unlocks + leaderboard events"| D
+    SRV -->|"dorequest.php?r=patch<br/>once per game"| D
     SRV -->|"HTTPS poll, 60 s<br/>API_GetUserSummary<br/>API_GetGameInfoAndUserProgress"| D["ra-hud daemon<br/>Node 24 · TypeScript"]
     PROC["/proc scan"] -.->|"fallback: alive?"| D
     D -->|"Zod validation"| D
@@ -60,8 +67,9 @@ comparisons and, when the log tap is on, one `stat`.
 
 | Job | Period | What it does |
 |---|---|---|
-| Loop | 500 ms | dispatch only; this is the resolution of "instant" |
-| Log tap | 500 ms | reads whatever RetroArch appended to its log (see *Instant unlocks*) |
+| Loop | 250 ms | dispatch only; this is the resolution of "instant" |
+| Log tap | 250 ms | reads whatever RetroArch appended to its log (see *Instant unlocks*) |
+| Memory | 250 ms | reads emulated RAM for rich presence, trackers and leaderboard values (see *Reading emulated RAM*) |
 | Presence | 2 s | port check, then `GET_STATUS` over UDP; publishes immediately on any change |
 | Sentinel | 15 s | `API_GetUserProgress` — counters for the current game only, and only while actually playing |
 | Summary | 60 s | `API_GetUserSummary` — rich presence, rank, points |
@@ -311,22 +319,175 @@ sequenceDiagram
     end
 ```
 
-### What this still cannot do
+### What the log does and does not carry
 
-**Measured progress ("37/100") is out of reach**, and no amount of polling or log
-reading changes that:
+The log carries unlocks and **leaderboard transitions**, and nothing else useful:
 
-- no RA endpoint exposes a user's partial progress on an achievement — the API
-  reports unlocked-or-not and a date, nothing in between;
-- RetroArch never logs it either. It is an `rc_client` event consumed solely to
-  draw the on-screen "Progress Indicator" widget.
+```
+[RCHEEVOS] Awarding achievement 12345: Defeat the First Boss
+[RCHEEVOS] Leaderboard 65174 started: Moldorm Speedrun
+[RCHEEVOS] Leaderboard 65174 canceled: Moldorm Speedrun
+[RCHEEVOS] Submitting 0:16.10 (966) for leaderboard 65174: Moldorm Speedrun
+```
 
-The only theoretical route would be to re-evaluate the achievement conditions
-ourselves: read the `MemAddr` definitions from the API and poll emulated RAM
-through the `READ_CORE_MEMORY` command. That means reimplementing the rcheevos
-condition VM, and it is rejected as wildly out of proportion for a HUD. Enable
-RetroArch's own progress tracker instead — see the note on
-`cheevos_appearance_anchor` under *Known limits*.
+It carries neither rich presence nor measured progress. That was checked twice —
+by grepping real logs, and by pulling the format strings out of the RetroArch
+1.22.2 binary — because it is the kind of claim that is easy to assert and
+expensive to be wrong about. Both are recomputed instead; see the next section.
+
+The leaderboard lines are worth their weight: a leaderboard's value is normally a
+counter rcheevos increments **once per emulated frame**, which sampling can never
+reproduce. The log brackets the attempt exactly and states the value RetroArch
+actually submitted, which is the difference between a timer that is anchored and
+one that is guessed.
+
+## Reading emulated RAM
+
+Three things RetroArch computes and never shares: the rich presence string,
+measured achievement progress, and leaderboard tracker values. The first is
+merely stale through the API; the other two are absent entirely. All three are
+recomputed here, from emulated RAM.
+
+An earlier revision of this document declared that impossible. Two of its three
+premises were wrong, and the corrections are worth stating because each was
+verified against a live snes9x session rather than reasoned about:
+
+| Claim | Reality |
+|---|---|
+| The log carries neither rich presence nor measured progress | **True.** Confirmed in real logs and in the binary's format strings. |
+| Emulated RAM cannot be read | **False.** `READ_CORE_MEMORY` fails on snes9x ("no memory map defined"), but the legacy `READ_CORE_RAM` works — and routes through rcheevos' own address translation, so its addresses *are* RA addresses. |
+| The achievement logic cannot be obtained | **False via the web API**, which returns an MD5 of `MemAddr` and `RichPresencePatch`. **True of the Connect API**: `dorequest.php?r=patch` returns the real thing. |
+
+The remaining premise — that this means reimplementing the rcheevos condition VM
+— is also wrong, provided the scope is chosen honestly.
+
+### The subset, and why refusing is the whole design
+
+rcheevos evaluates conditions once per emulated frame. We sample RAM four times a
+second. Anything that depends on frame-by-frame state is therefore unreachable,
+permanently, no matter how fast we poll.
+
+The response is not to approximate it. `src/rcheevos.ts` **refuses to parse**
+anything it does not model exactly, and the caller drops that achievement:
+
+| Supported | Refused |
+|---|---|
+| sizes `0xH` `0x` `0xW` `0xX` `0xI` `0xJ` `0xG`, bits `0xM`–`0xT`, bitcount `0xK`, nibbles `0xL`/`0xU` | hit targets (`.20.`) |
+| `d`/`p` delta and prior | `P:` PauseIf, `R:`/`Z:` ResetIf, `T:` Trigger |
+| `A:` AddSource, `B:` SubSource | `C:`/`D:` AddHits/SubHits |
+| `N:` AndNext, `O:` OrNext | `I:` AddAddress (pointer chains — a second read pass would fix this) |
+| `Q:` MeasuredIf, `M:`/`G:` Measured | `K:` Remember/Recall, float operands |
+| `*` and `/`, with division by zero yielding 0 as rcheevos defines it | |
+
+On A Link to the Past this compiles 15 of 16 measured achievements and all 23
+rich-presence display lines. The one refusal counts rupee pickups frame by frame.
+
+A HUD showing no number is fine. A HUD showing `3/20` frozen forever because 17
+frame-ticks were never sampled is worse than no HUD, because it is believed.
+
+### Getting the logic: the Connect API
+
+The public web API hashes exactly the field we need:
+
+```json
+"MemAddr": "84899845eff12e3cab0d9ba51a905ffc",
+"RichPresencePatch": "aeac4200f817f2ebc381675087f10aa4"
+```
+
+That is a deliberate anti-cheat measure with no web-API workaround.
+`dorequest.php?r=patch` — the call rcheevos itself makes at game load — returns
+the real logic, authenticated with the `cheevos_token` RetroArch already stores
+in `retroarch.cfg`.
+
+Three properties are non-negotiable, and `src/ra-connect.ts` enforces them:
+
+- **It is not a public contract.** This is the emulator-integration API. It can
+  change without notice; every failure path leaves the feature off rather than
+  retrying hard. Same posture as the log tap.
+- **One request per game**, then an on-disk cache under `$XDG_CACHE_HOME/ra-hud/patch`.
+  RetroArch makes the identical request at the same moment; we must not be
+  heavier than that.
+- **The token travels in the POST body**, never the query string, so no URL
+  carrying it can reach `journalctl`. It is never written to `state.json` or to
+  the cache.
+
+RA answers a request with no `User-Agent` with a bare `403`. The daemon sends
+`ra-hud/0.1.0`, so the traffic is attributable rather than anonymous.
+
+### Planning the reads
+
+Addresses are planned, never guessed. The compiled rich-presence script, the
+trackable achievements and the RAM-backed leaderboards each declare the addresses
+they touch; `planSpans` coalesces them into contiguous requests with a 64-byte
+gap tolerance, capped at 4 KB per span and 16 KB per poll.
+
+On ALttP that turns ~40 addresses into 9 requests. A span RetroArch will not
+answer is **left out of the snapshot** rather than filled with stale bytes, so
+`peek` throws for it and only the items that needed it disappear — one unmapped
+address must not blank the panel.
+
+`delta` and `prior` resolve against the previous *poll*, 250 ms back, not the
+previous frame. Edge-detecting conditions therefore rarely fire, which makes a
+rich-presence line fail to match and fall through to a more general one. That is
+the safe direction to be wrong in, and it is never used to invent a value.
+
+### Test fixtures are synthetic, deliberately
+
+The natural fixture here is a real set: real `MemAddr` logic, a real script, a
+real RAM capture. It is also not ours to publish — RA hashes both fields in the
+public API precisely so they are not redistributed, and the titles and
+descriptions are community-authored.
+
+So `src/fixtures/` describes an invented game whose logic uses every construct
+real sets do. That proves the evaluator is self-consistent; it cannot prove it
+agrees with rcheevos. `pnpm verify:live` closes that gap against **your own**
+account and **your own** running game, and it is the check that matters:
+
+```
+compiled  : 23 display lines, 15/110 measurable achievements, 16 leaderboards
+memory    : 121 addresses in 9 requests
+  local  13:36:07  "Exploring the Light World • Master Sword & Book of Mudora • …"
+  server 13:36:19  "Exploring the Light World • Master Sword & Book of Mudora • …"
+  MATCH -- the address space, the parser and the evaluator agree with rcheevos.
+```
+
+It compares the way the daemon does, against a window of recent local strings
+rather than the current one — see below.
+
+### The server as an oracle
+
+The one failure this design cannot detect on its own is an address space that is
+wrong for a console nobody has tested. So the server checks our work: RA
+publishes the string real rcheevos computed, a couple of minutes late.
+
+The daemon keeps every locally computed string from the last 2.5 minutes. Each
+server value should match one of them — comparing against only the *current*
+string would false-alarm every time the player changes room. Three consecutive
+server values matching nothing demote rich presence back to the server's copy and
+log the fact once.
+
+### Leaderboard timers: exact at both ends
+
+| Part | Exactness |
+|---|---|
+| Start, cancel, submit | **Exact** — from the log |
+| Final submitted value | **Exact** — RetroArch logs the number it sent |
+| `VALUE` leaderboards with a stateless `VAL:` | **Exact** — read from RAM like a tracker |
+| The `TIME` clock ticking in between | Anchored wall clock, ≤250 ms offset |
+
+The clock freezes while `GET_STATUS` reports `PAUSED`. It still drifts if the
+emulator does not run at 1× — fast-forward, rewind, slow motion — and there is no
+way to detect that over the command interface. The panel marks an approximated
+figure with a leading `~` rather than letting it pass as a reading.
+
+When the attempt ends, the approximation is replaced by the figure RetroArch
+logged having submitted, the `~` disappears, and the row lingers eight seconds so
+the player can read their result. A cancelled attempt vanishes at once — there is
+no result to show.
+
+The daemon publishes an **anchor timestamp**, not an elapsed value, and the panel
+advances the clock itself. Rewriting `state.json` four times a second purely to
+move a timer would defeat the fingerprint that keeps repaints rare.
 
 ## Single instance
 
@@ -346,6 +507,13 @@ second instance exits immediately with a clear message.
 | `src/state.ts` | `HudState` contract, mapping from the API shape, atomic write, fingerprint |
 | `src/lock.ts` | Single-instance guard (abstract UNIX socket) |
 | `src/titles.ts` | Fuzzy match between an RA catalogue title and a ROM filename |
+| `src/rcheevos.ts` | Parser + evaluator for RA's condition/value language; refuses anything it cannot model exactly |
+| `src/richpresence.ts` | Rich-presence script: `Format`/`Lookup`/`Display` blocks and `@Macro` rendering |
+| `src/trackers.ts` | Measured achievements: the gate, the value, the target |
+| `src/leaderboards.ts` | Leaderboard `VAL:` compilation, RA value formats, attempt clocks |
+| `src/core-memory.ts` | `READ_CORE_RAM` client, address-span planner, snapshot + previous snapshot |
+| `src/ra-connect.ts` | Connect API `r=patch` client, schema, on-disk cache |
+| `src/live.ts` | Assembles the four above into the panel-facing view |
 | `src/titles.test.ts` | Its test cases, including the sequel-number trap |
 | `src/main.ts` | The loop: presence gating, backoff, publishing, signal handling |
 | `src/probe.ts` | One-shot raw payload dump, for confirming field shapes |
@@ -354,6 +522,7 @@ second instance exits immediately with a clear message.
 | `shell/GamePanel.qml` | Left bar content |
 | `shell/AchievementPanel.qml` | Right bar: progress, filters, sort, list |
 | `shell/AchievementRow.qml` | One achievement row; opens its RA page on click |
+| `shell/TrackerRow.qml` | One item in progress: a measured counter or a running timer |
 | `shell/Chip.qml` | Filter/sort toggle |
 | `shell/ConsoleProgress.qml` | One console row of the progression breakdown |
 | `shell/Prefs.qml` | Filter/sort choices persisted across restarts |
@@ -369,7 +538,7 @@ understand rather than rendering garbage. Bump it on any breaking change.
 
 ```jsonc
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -386,6 +555,7 @@ understand rather than rendering garbage. Bump it on any breaking change.
   "game":    { "id": 11278, "title": "…", "console": "…",
                "boxArtUrl": "…", "iconUrl": "…",
                "richPresence": "…", "richPresenceAt": "2026-08-18 15:26:02",
+               "richPresenceSource": "local",   // | "server" -- see the oracle
                "url": "https://retroachievements.org/game/11278" },
   "progress":{ "earned": 0, "total": 14, "points": 0, "possiblePoints": 108,
                "earnedHardcore": 0, "pointsHardcore": 0 },
@@ -402,7 +572,25 @@ understand rather than rendering garbage. Bump it on any breaking change.
     { "id": 3, "name": "SNES", "fullName": "SNES/Super Famicom",
       "iconUrl": "https://static.retroachievements.org/assets/images/system/snes.png",
       "unfinished": 3, "beaten": 0, "mastered": 0, "total": 3 }
-  ]
+  ],
+  "trackers": [                // measured achievements in progress, from RAM
+    { "id": 312937, "title": "Hera's Treasure",
+      "description": "Open all treasure chests in the Tower of Hera.",
+      "badgeUrl": "…", "url": "…", "type": "missable",
+      "current": 3, "target": 4, "pct": 75 }
+  ],
+  "leaderboards": [            // attempts running right now
+    { "id": 65174, "title": "Moldorm Speedrun", "description": "…",
+      "format": "FRAMES",
+      "anchorAt": "2026-08-19T12:31:02.412Z",  // elapsed = now - anchorAt
+      "running": true,         // false => `elapsedMs` is the frozen value
+      "elapsedMs": 0,
+      "value": null,           // set only for RAM-backed leaderboards
+      "exact": false }         // false => wall clock, rendered with a "~"
+  ],
+  // Trackers and local rich presence both depend on this; a panel showing
+  // neither can be diagnosed from the state file alone.
+  "memory": { "available": true, "reason": null }
 }
 ```
 
@@ -488,6 +676,12 @@ screen — otherwise a game change would briefly list the previous game's set.
 | `RA_STATE_PATH` | `$XDG_STATE_HOME/ra-hud/state.json` | |
 | `RA_COMMAND_PORT` | `55355` | RetroArch's `network_cmd_port` |
 | `RA_RP_FRESHNESS_MS` | `300000` | fallback detection window |
+| `RA_MEMORY_INTERVAL_MS` | `250` | emulated-RAM read cadence; minimum 100 |
+| `RA_LOCAL_RICH_PRESENCE` | `true` | compute rich presence locally instead of reading RA's stale copy |
+| `RA_TRACKERS` | `true` | measured-achievement progress trackers |
+| `RA_TRACKER_MAX` | `3` | how many the bar has room for |
+| `RA_LEADERBOARDS` | `true` | leaderboard attempt timers |
+| `RA_PATCH_CACHE_DIR` | `$XDG_CACHE_HOME/ra-hud/patch` | achievement logic cache, one file per game |
 | `RA_HUD_SCREEN` | unset | panel-side; e.g. `DP-2`. Unset = every screen |
 | `RA_HUD_ASPECT` | `1.3333` | panel-side; content aspect ratio |
 
@@ -519,7 +713,7 @@ Five reductions keep this honest:
 
 - **Gating.** No poll at all while RetroArch is absent or in the menus, and the
   sentinel is silent while the game is paused — nothing can move, so asking is
-  pure noise.
+  pure noise. The memory read is gated identically.
 - **On-demand escalation.** The expensive call fires on a real signal (local
   unlock, counters moved, game changed), with a 60 s backstop.
 - **Bursting.** Unlocks arrive in clusters, so any unlock tightens the sentinel
@@ -535,6 +729,16 @@ Five reductions keep this honest:
 
 The floor on `RA_SENTINEL_INTERVAL_MS` (5 s, enforced by the schema) exists so
 that no configuration can turn this into something aggressive by accident.
+
+The memory read is not RA traffic at all — it is local UDP to RetroArch — but it
+has its own budget, and it is the stricter one: every request is serviced on
+RetroArch's main loop, so the cost lands on the player's frame timing rather than
+on somebody else's server. Hence the address planner, the 16 KB per-poll cap, and
+the 100 ms floor on `RA_MEMORY_INTERVAL_MS`.
+
+The Connect API is spent once per game and cached on disk, which is strictly
+lighter than RetroArch's own behaviour: it makes the identical request at every
+game load, uncached.
 
 ## Validation at the boundaries
 
@@ -570,12 +774,24 @@ The RA web API key travels as a **query parameter** (`y=…`). That makes any lo
 line containing a request URL a credential leak into `journalctl`.
 
 - `redactUrl()` in `src/ra-api.ts` is mandatory on every URL that reaches a log.
+  It strips `t` and `p` alongside `y`, so a hand-built Connect URL cannot leak
+  either.
 - Config errors print failing key *names*, never values.
 - The key lives in `~/.config/ra-hud/env`, mode 600, injected by systemd's
   `EnvironmentFile`. It is never in the repo; `.env.example` carries fake values
   and `.gitignore` covers `.env` and `env`.
-- The unit runs with `ProtectSystem=strict`, `ProtectHome=read-only` and a single
-  `ReadWritePaths` entry: the daemon can write its state file and nothing else.
+- The unit runs with `ProtectSystem=strict`, `ProtectHome=read-only` and two
+  `ReadWritePaths` entries: the daemon can write its state file and its patch
+  cache, and nothing else.
+
+`retroarch.cfg` holds a **second** credential, `cheevos_token`, which the live
+layer needs for the Connect API. It is read into memory, sent only in a POST
+body, and never logged, never written to `state.json`, never written to the patch
+cache. Verify the same way:
+
+```bash
+journalctl --user -u ra-hud.service | grep -c "$(grep cheevos_token retroarch.cfg | cut -d\" -f2)"
+```
 
 Verify with:
 
@@ -652,6 +868,13 @@ pointer input, so clicks and wheel scrolling still work.
   monochrome and leans on icon shapes; at 10 px in peripheral vision only colour
   survives, so each type carries a hue instead: blue for the critical path, red
   for losable, green for the win condition;
+- an **EN COURS** block under the rich presence card carries what RetroArch would
+  be drawing in the corner the right bar now covers: running leaderboard timers
+  first, then measured progress closest-to-done first. It hides itself when there
+  is nothing in progress, and a `~` marks a figure that is an anchored clock
+  rather than a reading;
+- a tracker row opens its achievement's RA page; a timer row is not a link,
+  because a leaderboard page mid-attempt is not what anyone wants;
 - clicking the box art or the game title opens the game's RA page;
 - clicking any achievement row opens that achievement's RA page;
 - hovering a row reveals its description;
@@ -700,10 +923,11 @@ the core's aspect ratio changes.
 
 ## Known limits
 
-- **Freshness is capped at ~2 minutes** for rich presence, by RetroArch's own
-  upload cadence. Nothing on our side can improve it: the string is computed by
-  RetroArch and only ever uploaded, never exposed locally. Unlocks are *not*
-  bound by this — they have a local source, see *Instant unlocks*.
+- **Rich presence falls back to a ~3-minute lag** whenever the local evaluator
+  cannot run: no Connect token, no network on first load of a game, a core that
+  will not answer a memory read, a script using a refused construct, or the
+  server oracle having demoted us. `richPresenceSource` in `state.json` says
+  which of the two is on screen.
 - **The panel needs network.** Offline, it shows the last known state marked
   `stale`.
 - **Hardcore lags a mid-session toggle.** The mode comes from `retroarch.cfg`,
@@ -717,16 +941,32 @@ the core's aspect ratio changes.
   "Final Fantasy IV" and "Final Fantasy II" are not told apart. Harmless in
   practice — the mismatch only delays clearing the `syncing` placeholder until
   RA's own data catches up.
-- **No per-achievement "primed" or measured state.** RetroArch's challenge
-  indicators know which achievement is about to trigger, and its progress tracker
-  knows you are at 37/100 — neither is exposed by the web API, and neither is
-  written to the log. Both remain worth enabling in RetroArch itself. Their
-  position is set by `cheevos_appearance_anchor` (`0`–`5`, in the order top-left,
-  top-centre, top-right, bottom-left, bottom-centre, bottom-right) plus
-  `cheevos_appearance_padding_*` once `cheevos_appearance_padding_auto` is off.
-  Note that a single anchor drives both the notifications and the leaderboard
-  trackers, which RetroArch places mirrored from it — so moving one moves the
-  other. See *Instant unlocks → What this still cannot do*.
+- **Measured progress is limited to stateless achievements.** Anything rcheevos
+  counts frame by frame ("collect 100 rupees") is refused rather than shown
+  wrong; on ALttP that is 1 of 16. See *Reading emulated RAM*.
+- **`AddAddress` pointer chains are not followed yet.** An achievement whose
+  addresses are computed from a pointer needs a second read pass before the real
+  addresses are known. Nothing on ALttP uses it; games with dynamic entity
+  tables do, and their trackers simply do not appear. This is the single largest
+  gap in tracker coverage and the obvious next step.
+- **A running leaderboard timer is an anchored wall clock**, not a frame count.
+  It is exact at both ends — start, cancel and the submitted value all come from
+  RetroArch's log — but drifts in between if the emulator runs off-speed. Such a
+  figure is drawn with a leading `~`.
+- **The address space is verified on SNES only.** `READ_CORE_RAM` routes through
+  rcheevos' translation, so it should hold generally, but only snes9x has been
+  confirmed. The rich-presence oracle is the guard: persistent disagreement with
+  the server disables local evaluation instead of showing a wrong string.
+- **No per-achievement "primed" state.** RetroArch's challenge indicators know
+  which achievement is about to trigger; that is an `rc_client` event, exposed
+  neither by the web API nor by the log, and unlike measured progress it is not
+  recoverable from RAM without tracking hit counts. Worth leaving enabled in
+  RetroArch. Its position is set by `cheevos_appearance_anchor` (`0`–`5`, in the
+  order top-left, top-centre, top-right, bottom-left, bottom-centre,
+  bottom-right) plus `cheevos_appearance_padding_*` once
+  `cheevos_appearance_padding_auto` is off. Note that a single anchor drives both
+  the notifications and the leaderboard trackers, which RetroArch places mirrored
+  from it — so moving one moves the other.
 - **Multi-monitor**: with `RA_HUD_SCREEN` unset the bars are drawn on every
   screen. Set it to the output RetroArch uses — `video_monitor_index = "2"` in
   retroarch.cfg corresponds to `DP-2` on this setup; confirm with
@@ -734,17 +974,19 @@ the core's aspect ratio changes.
 - **Locked badge art**: RA serves the unlocked badge through this endpoint, so
   locked achievements reuse it at reduced opacity rather than showing the true
   greyed-out artwork.
-- **Memory**: measured, not estimated — the daemon sits at ~63 MB and the
-  Quickshell panel at ~119-134 MB (Qt6 plus decoded badge images), so roughly
-  200 MB together. That is fine on a desktop; it would not be on the 2 GB VPS
+- **Memory**: measured, not estimated — the daemon sits at ~129 MB with a game's
+  definitions compiled (~63 MB idle) and the Quickshell panel at ~119-134 MB
+  (Qt6 plus decoded badge images), so roughly 250 MB together. That is fine on a desktop; it would not be on the 2 GB VPS
   envelope used elsewhere in these projects.
-- **CPU**: ~0.21 % of one core idle with RetroArch closed, and **0.07 %
-  measured over 40 s with a game loaded** on the 500 ms dispatch loop (30 ms of
-  CPU for 40 s of wall clock). Counter-intuitively the idle case is the more
-  expensive one: with RetroArch closed the presence check falls through to
-  scanning `/proc` every 15 s, whereas a live session is answered by one UDP
-  round trip. The 500 ms loop itself is a few `Date.now()` comparisons plus one
-  `stat`; it does not register. See "The cost of asking, every two seconds".
+- **CPU**: **0.20 % of one core measured over 40 s idle** with RetroArch closed,
+  unchanged by the live layer — every RAM read is gated on a game being loaded
+  and unpaused, so an idle daemon does none. With RetroArch closed the presence
+  check falls through to scanning `/proc` every 15 s, which is what that figure
+  mostly is; see "The cost of asking, every two seconds". The 250 ms dispatch
+  loop itself is a few `Date.now()` comparisons plus one `stat` and does not
+  register. The in-game figure is dominated by the memory job rather than by the
+  loop: 9 UDP round trips every 250 ms on this game, against the 0.07 % measured
+  before the live layer existed.
 
 ## Operations
 
@@ -774,6 +1016,9 @@ cat ~/.local/state/ra-hud/state.json
 
 # confirm the live payload shape after an RA API change
 pnpm probe | less
+
+# check the local evaluator against rcheevos, on the game you are playing
+pnpm verify:live
 ```
 
 Production runs the daemon on Node 24's native TypeScript stripping, so there is

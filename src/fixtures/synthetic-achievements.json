@@ -1,0 +1,80 @@
+[
+ {
+  "ID": 9001,
+  "Title": "Vault Plunderer",
+  "Description": "Open every chest in the crystal vault.",
+  "MemAddr": "Q:0xH0100!=85_0xH0101=3_A:0xQ0200_A:0xR0200_A:0xQ0201_M:0xQ0202=4_A:d0xQ0200_A:d0xR0200_A:d0xQ0201_d0xQ0202=3",
+  "Points": 10,
+  "BadgeName": "900001",
+  "Flags": 3,
+  "Type": "missable"
+ },
+ {
+  "ID": 9002,
+  "Title": "Library Plunderer",
+  "Description": "Open every chest in the sunken library.",
+  "MemAddr": "Q:0xH0100!=85_0xH0101=7_A:0xQ0210_M:0xQ0211=2",
+  "Points": 10,
+  "BadgeName": "900002",
+  "Flags": 3,
+  "Type": "missable"
+ },
+ {
+  "ID": 9003,
+  "Title": "Sigil Collector",
+  "Description": "Collect every sigil in the realm.",
+  "MemAddr": "Q:0xH0100!=85_A:0xK0207_A:0xK0208_M:0xK0209=24",
+  "Points": 25,
+  "BadgeName": "900003",
+  "Flags": 3,
+  "Type": "progression"
+ },
+ {
+  "ID": 9004,
+  "Title": "Coin Rush",
+  "Description": "Collect 100 coins without stopping.",
+  "MemAddr": "Q:0xH0100!=85_M:0x 0300>d0x 0300.100.",
+  "Points": 25,
+  "BadgeName": "900004",
+  "Flags": 3,
+  "Type": null
+ },
+ {
+  "ID": 9005,
+  "Title": "Sealed Door",
+  "Description": "Fit both halves of the seal.",
+  "MemAddr": "Q:0xH0100!=85_0xH0101=3_A:0xS0220_M:0xQ0221=2S0xH0101=9",
+  "Points": 5,
+  "BadgeName": "900005",
+  "Flags": 3,
+  "Type": "win_condition"
+ },
+ {
+  "ID": 9006,
+  "Title": "Deep Vault",
+  "Description": "Reads memory the snapshot does not cover.",
+  "MemAddr": "Q:0xH0100!=85_A:0xQ9000_M:0xQ9001=2",
+  "Points": 5,
+  "BadgeName": "900006",
+  "Flags": 3,
+  "Type": null
+ },
+ {
+  "ID": 9007,
+  "Title": "Demoted Curiosity",
+  "Description": "An unofficial achievement RetroArch does not track either.",
+  "MemAddr": "Q:0xH0100!=85_A:0xQ0200_M:0xQ0201=2",
+  "Points": 0,
+  "BadgeName": "900007",
+  "Flags": 5,
+  "Type": null
+ },
+ {
+  "ID": 101000001,
+  "Title": "Warning: Unknown Emulator",
+  "Description": "Injected by RetroAchievements into every set.",
+  "MemAddr": "1=1.300.",
+  "Points": 0,
+  "Flags": 3
+ }
+]

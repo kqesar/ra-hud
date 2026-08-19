@@ -1,0 +1,346 @@
+/**
+ * Leaderboard trackers -- the Zelda boss speedrun timers, and their kin.
+ *
+ * RetroArch draws a tracker for every leaderboard attempt in progress. The HUD
+ * covers that corner of the screen, so it has to draw them itself.
+ *
+ * Unlike measured achievements, a leaderboard's *value* is usually not a
+ * function of RAM at all: 13 of ALttP's 16 read `VAL:M:0=0`, which rcheevos
+ * increments once per emulated frame. We sample RAM a few times a second and
+ * cannot count frames, so that value is genuinely out of reach.
+ *
+ * What is in reach is the *events*, because RetroArch logs them:
+ *
+ *     Leaderboard 65174 started: Moldorm Speedrun
+ *     Leaderboard 65174 canceled: Moldorm Speedrun
+ *     Submitting 0:16.10 (966) for leaderboard 65174: Moldorm Speedrun
+ *
+ * So the attempt is bracketed exactly, and the submitted value is exact, while
+ * the ticking display in between is a wall clock anchored on the start event.
+ * That clock is frozen while RetroArch reports `PAUSED`; it still drifts if the
+ * emulator runs off-speed (fast-forward, rewind, slow motion), which is stated
+ * in the docs rather than hidden.
+ *
+ * When a leaderboard's `VAL:` expression *is* a stateless function of RAM, it is
+ * evaluated like a measured achievement and the value is exact -- `exact: true`
+ * in the state so the panel can say so.
+ */
+
+import {
+  type Condition,
+  type Peek,
+  UnsupportedExpression,
+  collectAddresses,
+  evaluateValue,
+  parseConditionGroup,
+} from "./rcheevos.ts";
+
+/**
+ * RA's leaderboard value formats. Anything absent here makes the leaderboard
+ * unsupported rather than rendered with a guessed unit -- a speedrun shown in
+ * the wrong scale is worse than one not shown.
+ */
+export type RaFormat =
+  | "FRAMES" | "TIMESECS" | "MILLISECS" | "MINUTES" | "SECS_AS_MINS"
+  | "SCORE" | "VALUE";
+
+const FORMAT_ALIASES: Record<string, RaFormat> = {
+  TIME: "FRAMES",
+  FRAMES: "FRAMES",
+  TIMESECS: "TIMESECS",
+  SECS: "TIMESECS",
+  MILLISECS: "MILLISECS",
+  CENTISECS: "MILLISECS",
+  MINUTES: "MINUTES",
+  SECS_AS_MINS: "SECS_AS_MINS",
+  SCORE: "SCORE",
+  POINTS: "SCORE",
+  VALUE: "VALUE",
+};
+
+/** Formats whose value is elapsed time, and can therefore be run as a clock. */
+const CLOCK_FORMATS = new Set<RaFormat>(["FRAMES", "TIMESECS", "MILLISECS"]);
+
+export function parseFormat(raw: string): RaFormat {
+  const format = FORMAT_ALIASES[raw.trim().toUpperCase()];
+  if (!format) throw new UnsupportedExpression(`leaderboard format "${raw}"`);
+  return format;
+}
+
+/** Render a raw leaderboard value the way RA does. */
+export function formatValue(format: RaFormat, value: number): string {
+  switch (format) {
+    case "FRAMES":
+      return clock(value / 60);
+    case "TIMESECS":
+      return clock(value);
+    case "MILLISECS":
+      return clock(value / 100);
+    case "MINUTES":
+      return hoursAndMinutes(value);
+    case "SECS_AS_MINS":
+      return hoursAndMinutes(Math.floor(value / 60));
+    case "SCORE":
+      return String(Math.trunc(value)).padStart(6, "0");
+    default:
+      return String(Math.trunc(value));
+  }
+}
+
+function clock(totalSeconds: number): string {
+  const seconds = Math.max(0, totalSeconds);
+  const minutes = Math.floor(seconds / 60);
+  const rest = (seconds - minutes * 60).toFixed(2).padStart(5, "0");
+  if (minutes < 60) return `${minutes}:${rest}`;
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${rest}`;
+}
+
+function hoursAndMinutes(totalMinutes: number): string {
+  const minutes = Math.max(0, Math.trunc(totalMinutes));
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/** A leaderboard definition, compiled as far as it can be. */
+export type CompiledLeaderboard = {
+  id: number;
+  title: string;
+  description: string;
+  format: RaFormat;
+  /** Parsed `VAL:` section, when it is a stateless function of RAM. */
+  value: Condition[] | null;
+  /** True when the value can be run as a wall clock in the absence of `value`. */
+  clock: boolean;
+};
+
+export type PatchLeaderboard = {
+  ID: number;
+  Title: string;
+  Description?: string | null | undefined;
+  Format: string;
+  Mem: string;
+  Hidden?: boolean | null | undefined;
+};
+
+/**
+ * Pull the `VAL:` section out of a leaderboard definition.
+ *
+ * Sections are `::`-separated (`STA:…::CAN:…::SUB:…::VAL:…`). Only `VAL` is
+ * needed: the start, cancel and submit transitions come from RetroArch's log,
+ * which is both exact and far cheaper than re-deriving them from RAM.
+ */
+export function valueSection(mem: string): string | null {
+  for (const section of mem.split("::")) {
+    if (section.startsWith("VAL:")) return section.slice(4);
+  }
+  return null;
+}
+
+export function compileLeaderboards(leaderboards: PatchLeaderboard[]): CompiledLeaderboard[] {
+  const compiled: CompiledLeaderboard[] = [];
+
+  for (const leaderboard of leaderboards) {
+    if (leaderboard.Hidden) continue;
+
+    let format: RaFormat;
+    try {
+      format = parseFormat(leaderboard.Format);
+    } catch {
+      continue; // unknown unit: refuse rather than mislabel
+    }
+
+    let value: Condition[] | null = null;
+    const section = valueSection(leaderboard.Mem ?? "");
+    if (section) {
+      try {
+        value = parseConditionGroup(section);
+      } catch (error) {
+        if (!(error instanceof UnsupportedExpression)) throw error;
+      }
+    }
+
+    // `M:0=0` parses cleanly but measures nothing: it is rcheevos' idiom for
+    // "count frames", which is exactly the case the wall clock exists for.
+    if (value && isFrameCounter(value)) value = null;
+
+    const clockable = CLOCK_FORMATS.has(format);
+    if (!value && !clockable) continue;
+
+    compiled.push({
+      id: leaderboard.ID,
+      title: leaderboard.Title,
+      description: leaderboard.Description ?? "",
+      format,
+      value,
+      clock: !value && clockable,
+    });
+  }
+
+  return compiled;
+}
+
+/** `VAL:M:0=0` and friends: no memory read at all, so nothing to evaluate. */
+function isFrameCounter(conditions: Condition[]): boolean {
+  return conditions.every(
+    (condition) =>
+      condition.left.operand.kind === "constant" &&
+      (!condition.compare || condition.compare.right.operand.kind === "constant"),
+  );
+}
+
+/** Evaluate a RAM-backed leaderboard value, or null if it cannot be read now. */
+export function readLeaderboardValue(
+  leaderboard: CompiledLeaderboard,
+  peek: Peek,
+): number | null {
+  if (!leaderboard.value) return null;
+  try {
+    return evaluateValue(leaderboard.value, peek);
+  } catch {
+    return null;
+  }
+}
+
+export function leaderboardAddresses(
+  leaderboards: CompiledLeaderboard[],
+  into: Map<number, number> = new Map(),
+): Map<number, number> {
+  for (const leaderboard of leaderboards) {
+    if (leaderboard.value) collectAddresses(leaderboard.value, into);
+  }
+  return into;
+}
+
+// ---------------------------------------------------------------------------
+// Attempt tracking
+// ---------------------------------------------------------------------------
+
+/**
+ * One leaderboard attempt in progress.
+ *
+ * `anchorAt` is the instant the clock should be measured from *right now*: it is
+ * the start time pushed forward by however long the game has been paused. The
+ * panel can then render `now - anchorAt` without the daemon rewriting the state
+ * file several times a second just to advance a clock.
+ */
+export type Attempt = {
+  id: number;
+  title: string;
+  description: string;
+  format: RaFormat;
+  startedAt: number;
+  anchorAt: number;
+  running: boolean;
+  /** Frozen elapsed time, valid while `running` is false. */
+  elapsedMs: number;
+  /** Exact value from RAM, when the leaderboard has a readable one. */
+  value: number | null;
+  /**
+   * The figure RetroArch reported having submitted, verbatim from its log.
+   *
+   * This is the one moment the running clock can be replaced by the real
+   * number, so it is worth showing: the player watched an approximation for the
+   * whole attempt and the result is what they actually care about.
+   */
+  submitted: string | null;
+  /** When a submitted result stops being shown. Null while the attempt runs. */
+  expiresAt: number | null;
+};
+
+/**
+ * How long a finished attempt stays on screen. Long enough to read a time,
+ * short enough not to sit there while the player has moved on.
+ */
+const RESULT_LINGER_MS = 8_000;
+
+/**
+ * Tracks live attempts, driven by RetroArch's log events plus the pause state.
+ *
+ * Deliberately not a class with inheritance or events -- it is a small mutable
+ * map with four transitions, and keeping it plain makes it trivial to test.
+ */
+export class AttemptTracker {
+  private readonly attempts = new Map<number, Attempt>();
+  private paused = false;
+
+  start(leaderboard: CompiledLeaderboard, now: number): void {
+    this.attempts.set(leaderboard.id, {
+      id: leaderboard.id,
+      title: leaderboard.title,
+      description: leaderboard.description,
+      format: leaderboard.format,
+      startedAt: now,
+      anchorAt: now,
+      running: !this.paused,
+      elapsedMs: 0,
+      value: null,
+      submitted: null,
+      expiresAt: null,
+    });
+  }
+
+  stop(id: number): void {
+    this.attempts.delete(id);
+  }
+
+  /**
+   * The attempt finished and RetroArch said what it sent.
+   *
+   * The entry is kept for a few seconds carrying that exact figure, rather than
+   * vanishing the instant the run ends.
+   */
+  submit(id: number, formatted: string, now: number): void {
+    const attempt = this.attempts.get(id);
+    if (!attempt) return;
+    attempt.running = false;
+    attempt.elapsedMs = now - attempt.anchorAt;
+    attempt.submitted = formatted;
+    attempt.expiresAt = now + RESULT_LINGER_MS;
+  }
+
+  /**
+   * Freeze or resume every running clock.
+   *
+   * Freezing stores the elapsed time; resuming pushes the anchor forward by the
+   * paused duration, so the clock continues where it stopped instead of jumping.
+   */
+  setPaused(paused: boolean, now: number): void {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    for (const attempt of this.attempts.values()) {
+      // A finished attempt is showing a fixed result; pausing must not touch it.
+      if (attempt.submitted !== null) continue;
+      if (paused) {
+        attempt.elapsedMs = now - attempt.anchorAt;
+        attempt.running = false;
+      } else {
+        attempt.anchorAt = now - attempt.elapsedMs;
+        attempt.running = true;
+      }
+    }
+  }
+
+  /** Refresh the RAM-backed value of every attempt that has one. */
+  refreshValues(compiled: Map<number, CompiledLeaderboard>, peek: Peek): void {
+    for (const attempt of this.attempts.values()) {
+      const definition = compiled.get(attempt.id);
+      if (!definition?.value) continue;
+      const value = readLeaderboardValue(definition, peek);
+      if (value !== null) attempt.value = value;
+    }
+  }
+
+  list(now = Date.now()): Attempt[] {
+    for (const [id, attempt] of this.attempts) {
+      if (attempt.expiresAt !== null && now >= attempt.expiresAt) this.attempts.delete(id);
+    }
+    return [...this.attempts.values()].sort((a, b) => a.startedAt - b.startedAt);
+  }
+
+  clear(): void {
+    this.attempts.clear();
+  }
+
+  get size(): number {
+    return this.attempts.size;
+  }
+}

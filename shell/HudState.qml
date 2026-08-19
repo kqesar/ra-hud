@@ -46,6 +46,16 @@ Singleton {
   readonly property var achievements: hasData && data.achievements ? data.achievements : []
   /** Per-console completion breakdown, RA's "Progression Status". */
   readonly property var consoles: hasData && data.consoles ? data.consoles : []
+  /**
+   * Measured achievements in progress -- RetroArch's own "Progress Indicator",
+   * recomputed by the daemon from emulated RAM. The right bar covers the corner
+   * RetroArch draws these in, which is why they are mirrored here.
+   */
+  readonly property var trackers: hasData && data.trackers ? data.trackers : []
+  /** Leaderboard attempts running right now. */
+  readonly property var leaderboards: hasData && data.leaderboards ? data.leaderboards : []
+  /** True when the daemon can read emulated RAM; false disables both of the above. */
+  readonly property bool memoryAvailable: hasData && data.memory ? data.memory.available === true : false
   readonly property var session: hasData && data.session ? data.session : null
   // RA still describes the previous game: show what RetroArch reports, and say
   // we are waiting, rather than confidently displaying the wrong game.
@@ -83,7 +93,7 @@ Singleton {
   function parseText(txt) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 4) {
+      if (parsed && parsed.schemaVersion === 5) {
         root.data = parsed;
       } else {
         console.warn("ra-hud: unsupported state schemaVersion, ignoring");

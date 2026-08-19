@@ -37,13 +37,46 @@ const envSchema = z.object({
   // game is actually loaded, when the command interface is unavailable.
   RA_RP_FRESHNESS_MS: z.coerce.number().int().min(60_000).default(300_000),
   // Where retroarch.cfg lives, when it is not one of the standard layouts.
-  // Read for `cheevos_hardcore_mode_enable`, nothing else.
+  // Read for the hardcore flag, the log settings and RetroArch's RA credentials.
   RA_RETROARCH_CONFIG: z.string().min(1).optional(),
+  /**
+   * Cadence of the emulated-RAM read that drives rich presence and the progress
+   * trackers. This is the resolution of "live" for a chest counter.
+   *
+   * The floor is deliberate. Every read is serviced on RetroArch's own main
+   * loop, so an aggressive value trades the player's frame timing for a HUD
+   * refresh nobody can perceive.
+   */
+  RA_MEMORY_INTERVAL_MS: z.coerce.number().int().min(100).default(250),
+  /** Compute rich presence locally instead of reading it back from the API. */
+  RA_LOCAL_RICH_PRESENCE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** Measured-achievement progress trackers. */
+  RA_TRACKERS: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** Leaderboard attempt timers. */
+  RA_LEADERBOARDS: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** How many trackers the bar has room for. */
+  RA_TRACKER_MAX: z.coerce.number().int().min(1).max(10).default(3),
+  /** Where the achievement logic fetched from the Connect API is cached. */
+  RA_PATCH_CACHE_DIR: z.string().min(1).optional(),
 });
 
 function defaultStatePath(): string {
   const stateHome = process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state");
   return join(stateHome, "ra-hud", "state.json");
+}
+
+function defaultPatchCacheDir(): string {
+  const cacheHome = process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
+  return join(cacheHome, "ra-hud", "patch");
 }
 
 export type Config = {
@@ -59,6 +92,12 @@ export type Config = {
   richPresenceFreshnessMs: number;
   /** Probe order for retroarch.cfg; an explicit setting collapses it to one. */
   retroarchConfigPaths: string[];
+  memoryIntervalMs: number;
+  localRichPresence: boolean;
+  trackers: boolean;
+  leaderboards: boolean;
+  trackerMax: number;
+  patchCacheDir: string;
 };
 
 export function loadConfig(): Config {
@@ -88,5 +127,11 @@ export function loadConfig(): Config {
     retroarchConfigPaths: env.RA_RETROARCH_CONFIG
       ? [env.RA_RETROARCH_CONFIG]
       : retroarchConfigCandidates(homedir()),
+    memoryIntervalMs: env.RA_MEMORY_INTERVAL_MS,
+    localRichPresence: env.RA_LOCAL_RICH_PRESENCE,
+    trackers: env.RA_TRACKERS,
+    leaderboards: env.RA_LEADERBOARDS,
+    trackerMax: env.RA_TRACKER_MAX,
+    patchCacheDir: env.RA_PATCH_CACHE_DIR ?? defaultPatchCacheDir(),
   };
 }
