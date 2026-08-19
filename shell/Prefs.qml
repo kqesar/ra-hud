@@ -20,6 +20,9 @@ Singleton {
 
   // "missing" | "unlocked" | "all"
   property alias filter: adapter.filter
+  // RA achievement type, "" = no type filter.
+  // "" | "progression" | "missable" | "win_condition"
+  property alias typeFilter: adapter.typeFilter
   // "order" | "points" | "rarity" | "date"
   property alias sortKey: adapter.sortKey
   property alias ascending: adapter.ascending
@@ -38,6 +41,7 @@ Singleton {
     JsonAdapter {
       id: adapter
       property string filter: "missing"
+      property string typeFilter: ""
       property string sortKey: "order"
       property bool ascending: true
     }

@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { createSocket } from "node:dgram";
 
 /**
@@ -176,4 +176,78 @@ export async function getStatus(port: number): Promise<RetroArchStatus> {
 
   lastProcCheck = Date.now();
   return (await isRetroArchRunning()) ? { kind: "unknown" } : { kind: "absent" };
+}
+
+/**
+ * Which mode RetroAchievements is running in, per RetroArch's own config.
+ *
+ * The web API never reports the *session* mode -- only per-mode unlock counts --
+ * so the previous heuristic ("any hardcore unlock exists => hardcore") called a
+ * freshly started hardcore run softcore until its first unlock, and with it the
+ * whole panel: rarity figures, the progress bar, the points line.
+ *
+ * `cheevos_hardcore_mode_enable` in retroarch.cfg is the authoritative answer.
+ * Caveat worth knowing: RetroArch keeps the toggle in memory and only writes the
+ * file on exit (with `config_save_on_exit`), so flipping the mode mid-session is
+ * picked up at the next launch, not immediately.
+ */
+const HARDCORE_KEY = "cheevos_hardcore_mode_enable";
+
+/**
+ * Where retroarch.cfg lives, in probe order: native install, Flatpak, then the
+ * portable AppImage layout (which keeps its own HOME next to the image).
+ */
+export function retroarchConfigCandidates(home: string): string[] {
+  return [
+    `${home}/.config/retroarch/retroarch.cfg`,
+    `${home}/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg`,
+    `${home}/Applications/RetroArch.AppImage.home/.config/retroarch/retroarch.cfg`,
+  ];
+}
+
+let resolvedConfigPath: string | null = null;
+let configMtimeMs = -1;
+let cachedHardcore: boolean | null = null;
+
+/**
+ * Read the hardcore flag, re-parsing only when the file's mtime moves.
+ *
+ * Called on the presence loop (every 2 s, forever), so the steady-state cost has
+ * to be one `stat` -- not a read and a regex.
+ */
+export async function readHardcoreMode(
+  candidates: string[],
+): Promise<boolean | null> {
+  const paths = resolvedConfigPath ? [resolvedConfigPath] : candidates;
+
+  for (const path of paths) {
+    let mtimeMs: number;
+    try {
+      ({ mtimeMs } = await stat(path));
+    } catch {
+      // Missing, or a candidate for a layout this machine does not use.
+      if (path === resolvedConfigPath) {
+        // The file we had settled on vanished; fall back to probing again.
+        resolvedConfigPath = null;
+        configMtimeMs = -1;
+      }
+      continue;
+    }
+
+    resolvedConfigPath = path;
+    if (mtimeMs === configMtimeMs) return cachedHardcore;
+
+    try {
+      const content = await readFile(path, "utf8");
+      const match = new RegExp(`^\\s*${HARDCORE_KEY}\\s*=\\s*"?(true|false)"?`, "m")
+        .exec(content);
+      configMtimeMs = mtimeMs;
+      cachedHardcore = match ? match[1] === "true" : null;
+      return cachedHardcore;
+    } catch {
+      return cachedHardcore;
+    }
+  }
+
+  return null;
 }

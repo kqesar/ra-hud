@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { retroarchConfigCandidates } from "./retroarch.ts";
 
 /**
  * Boundary #1: the process environment.
@@ -21,6 +22,9 @@ const envSchema = z.object({
   // Fallback only: how recent RichPresenceMsgDate must be for us to believe a
   // game is actually loaded, when the command interface is unavailable.
   RA_RP_FRESHNESS_MS: z.coerce.number().int().min(60_000).default(300_000),
+  // Where retroarch.cfg lives, when it is not one of the standard layouts.
+  // Read for `cheevos_hardcore_mode_enable`, nothing else.
+  RA_RETROARCH_CONFIG: z.string().min(1).optional(),
 });
 
 function defaultStatePath(): string {
@@ -36,6 +40,8 @@ export type Config = {
   statePath: string;
   commandPort: number;
   richPresenceFreshnessMs: number;
+  /** Probe order for retroarch.cfg; an explicit setting collapses it to one. */
+  retroarchConfigPaths: string[];
 };
 
 export function loadConfig(): Config {
@@ -59,5 +65,8 @@ export function loadConfig(): Config {
     statePath: env.RA_STATE_PATH ?? defaultStatePath(),
     commandPort: env.RA_COMMAND_PORT,
     richPresenceFreshnessMs: env.RA_RP_FRESHNESS_MS,
+    retroarchConfigPaths: env.RA_RETROARCH_CONFIG
+      ? [env.RA_RETROARCH_CONFIG]
+      : retroarchConfigCandidates(homedir()),
   };
 }

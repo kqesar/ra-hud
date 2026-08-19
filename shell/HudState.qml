@@ -51,6 +51,26 @@ Singleton {
   // we are waiting, rather than confidently displaying the wrong game.
   readonly property bool syncing: hasData && data.syncing === true
 
+  /**
+   * Mode of the current session, as RetroArch itself reports it. Every per-mode
+   * figure in the panel keys off this: unlock rates, the progress bar split, the
+   * points line. Defaults to softcore when there is no state yet, which is the
+   * conservative choice -- softcore figures are the superset.
+   */
+  readonly property bool hardcore: hasData && data.hardcore === true
+
+  /**
+   * The unlock rate of `a` for the mode being played.
+   *
+   * Kept here rather than in the delegates so the list's rarity sort and the row
+   * label can never disagree about which of the two figures is on screen.
+   */
+  function rarityOf(a) {
+    if (!a) return null;
+    const value = root.hardcore ? a.rarityHardcorePct : a.rarityPct;
+    return value === undefined ? null : value;
+  }
+
   readonly property string displayTitle: {
     if (syncing) return session ? session.game : "";
     return game ? game.title : "";
@@ -63,7 +83,7 @@ Singleton {
   function parseText(txt) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 3) {
+      if (parsed && parsed.schemaVersion === 4) {
         root.data = parsed;
       } else {
         console.warn("ra-hud: unsupported state schemaVersion, ignoring");

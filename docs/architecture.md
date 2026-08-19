@@ -222,7 +222,7 @@ understand rather than rendering garbage. Bump it on any breaking change.
 
 ```jsonc
 {
-  "schemaVersion": 2,
+  "schemaVersion": 4,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -231,6 +231,8 @@ understand rather than rendering garbage. Bump it on any breaking change.
                "startedAt": "2026-08-18T15:25:50.089Z" },
   "syncing": false,           // true = RA still describes the previous game
   "stale": false,             // true = API unreachable, values are the last good ones
+  "hardcore": true,           // mode of the *session*, per retroarch.cfg
+  "hardcoreSource": "retroarch-config",   // | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
                "rank": 153974, "rankTotal": 159036, "topPct": 96.82,
                "avatarUrl": "…", "url": "https://retroachievements.org/user/…" },
@@ -239,7 +241,7 @@ understand rather than rendering garbage. Bump it on any breaking change.
                "richPresence": "…", "richPresenceAt": "2026-08-18 15:26:02",
                "url": "https://retroachievements.org/game/11278" },
   "progress":{ "earned": 0, "total": 14, "points": 0, "possiblePoints": 108,
-               "earnedHardcore": 0, "hardcore": false },
+               "earnedHardcore": 0, "pointsHardcore": 0 },
   "recent":  [ { "id": 10035, "title": "…", "points": 3, "badgeUrl": "…",
                  "unlockedAt": "…", "hardcore": true } ],
   "achievements": [            // full set for the current game, locked included
@@ -247,7 +249,7 @@ understand rather than rendering garbage. Bump it on any breaking change.
       "points": 3, "trueRatio": 3, "type": "progression",
       "badgeUrl": "…", "url": "https://retroachievements.org/achievement/10035",
       "unlocked": false, "unlockedAt": null, "hardcore": false,
-      "rarityPct": 87.3, "displayOrder": 0 }
+      "rarityPct": 87.3, "rarityHardcorePct": 44.2, "displayOrder": 0 }
   ],
   "consoles": [                // RA's per-console "Progression Status"
     { "id": 3, "name": "SNES", "fullName": "SNES/Super Famicom",
@@ -257,8 +259,59 @@ understand rather than rendering garbage. Bump it on any breaking change.
 }
 ```
 
-All values are pre-computed — including `rarityPct` and the RA page URLs. The
-panel renders fields and sorts them; it does not derive them.
+All values are pre-computed — including both unlock rates and the RA page URLs.
+The panel renders fields and sorts them; it does not derive them.
+
+## Hardcore vs softcore
+
+Almost every figure RA publishes exists twice, once per mode: unlock counts,
+points, and the share of players who own an achievement. Showing the wrong one is
+not a rounding error — the softcore unlock rate of a progression achievement is
+routinely double its hardcore rate, so a hardcore player reading it is being told
+about a population they are not competing against.
+
+The mode is therefore resolved once, at the root of the state, and every per-mode
+figure downstream keys off it:
+
+| Field | Softcore | Hardcore |
+| --- | --- | --- |
+| headline count | `progress.earned` | `progress.earnedHardcore` |
+| points line | `progress.points` | `progress.pointsHardcore` |
+| row unlock rate | `rarityPct` | `rarityHardcorePct` |
+
+### Where the mode comes from
+
+The web API never reports the mode of the *current session* — only per-mode
+counts of past unlocks. `cheevos_hardcore_mode_enable` in `retroarch.cfg` does,
+so the daemon reads it, probing the native, Flatpak and portable-AppImage layouts
+in that order (`RA_RETROARCH_CONFIG` overrides the probe). The read is cached on
+the file's mtime: the presence loop runs every two seconds forever, so the
+steady-state cost has to be a single `stat`, not a read and a regex.
+
+When no config file is found, the state falls back to the old heuristic
+(`NumAchievedHardcore > 0`) and says so in `hardcoreSource`, so a wrong-looking
+panel can be diagnosed from the state file alone.
+
+Two caveats, both inherent to the source:
+
+- RetroArch keeps the toggle in memory and writes the file on exit (subject to
+  `config_save_on_exit`). Flipping the mode mid-session is picked up at the next
+  launch, not immediately.
+- The file is read for exactly one key. It also holds `cheevos_token`, an
+  account credential — it must never be logged or echoed.
+
+The panel draws the split rather than hiding it: the progress bar stacks the full
+unlock count in neutral grey under the hardcore share in RA's amber-to-gold
+gradient, the same two layers the site uses, so softcore unlocks earned before
+switching modes stay visible instead of silently disappearing from the total.
+
+Those two colours are then reused wherever a mode is being stated — the
+`HARDCORE` / `SOFTCORE` badge beside the points line, and the points figure of an
+unlocked achievement — so the bar, the badge and any row agree at a glance
+without the reader having to decode three separate conventions. The badge is
+drawn in both modes on purpose: "no badge means softcore" is indistinguishable
+from "the daemon has not said yet". A still-locked achievement has no mode and
+stays neutral.
 
 `consoles` aggregates `API_GetUserCompletionProgress.php` into the three buckets
 the RA profile shows. RA distinguishes softcore "completed" from hardcore
@@ -423,13 +476,27 @@ The panel is clickable, and deliberately **pointer-only**:
 game, never the HUD. Layer-shell keyboard interactivity is independent of
 pointer input, so clicks and wheel scrolling still work.
 
+- each row is badged with its RA type — *Progression*, *Manquable*, *Victoire*
+  (RA's `win_condition`, shortened to fit the bar). RA renders these markers
+  monochrome and leans on icon shapes; at 10 px in peripheral vision only colour
+  survives, so each type carries a hue instead: blue for the critical path, red
+  for losable, green for the win condition;
 - clicking the box art or the game title opens the game's RA page;
 - clicking any achievement row opens that achievement's RA page;
 - hovering a row reveals its description;
 - filter chips: missing / unlocked / all — missing is the default, since that is
   the list you actually act on while playing;
-- sort chips: RA display order, points, rarity, unlock date, with an
-  ascending/descending toggle.
+- type chips: progression / missable / win condition, wearing the same colours as
+  the row badges so they double as the list's legend. Clicking the active one
+  clears the filter, which is why there is no *all* chip;
+- sort chips: RA display order, points, rarity, unlock date. The rarity sort
+  reads the same per-mode figure the row prints, so switching modes reorders the
+  list consistently with its labels.
+
+The direction toggle used to be a control of its own on a fourth row. Clicking
+the already selected sort key to flip it is the same two states in one control,
+and the row it frees pays for the type filter: the block is three rows now, as it
+was before the filter existed.
 
 Links open through `xdg-open`, launched with `Quickshell.execDetached`.
 
@@ -467,8 +534,10 @@ the core's aspect ratio changes.
   and RetroArch exposes none.
 - **The panel needs network.** Offline, it shows the last known state marked
   `stale`.
-- **Hardcore is inferred**, not reported. The API returns unlock counts per mode,
-  not the mode of the current session; `hardcore` is `NumAchievedHardcore > 0`.
+- **Hardcore lags a mid-session toggle.** The mode comes from `retroarch.cfg`,
+  which RetroArch only rewrites on exit; see *Hardcore vs softcore*. Without a
+  readable config the daemon falls back to inferring it from unlock counts, which
+  calls a freshly started hardcore run softcore until its first unlock.
 - **Library breakdown is capped at 500 games.** `API_GetUserCompletionProgress`
   is paginated and only the first page is fetched; beyond that the per-console
   counts would under-report. Deliberate: this is a HUD, not a library browser.

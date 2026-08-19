@@ -17,7 +17,7 @@ import type { Config } from "./config.ts";
  * them. `schemaVersion` exists so an older running panel can refuse a payload
  * it does not understand rather than draw nonsense.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export type HudAchievement = {
   id: number | null;
@@ -43,8 +43,17 @@ export type HudGameAchievement = {
   unlocked: boolean;
   unlockedAt: string | null;
   hardcore: boolean;
-  /** Share of players who own it, 0-100. Lower = rarer. Null if unknown. */
+  /**
+   * Share of players who own it, 0-100. Lower = rarer. Null if unknown.
+   *
+   * Two figures, because RA counts unlocks per mode and shows them separately:
+   * `rarityPct` is every unlock, `rarityHardcorePct` only the hardcore ones. The
+   * panel picks whichever matches the mode the session is running in -- quoting
+   * an 87 % softcore rate at a hardcore player describes a different population
+   * than the one they are competing against.
+   */
   rarityPct: number | null;
+  rarityHardcorePct: number | null;
   displayOrder: number;
 };
 
@@ -86,6 +95,14 @@ export type HudState = {
   syncing: boolean;
   /** True when the last poll failed and these values are the previous good ones. */
   stale: boolean;
+  /**
+   * Mode of the current session, not of past unlocks. Drives every per-mode
+   * figure in the panel, so it lives at the root rather than inside `progress`:
+   * the achievement list needs it even when the summary carries no award entry.
+   */
+  hardcore: boolean;
+  /** How `hardcore` was determined, for debugging. */
+  hardcoreSource: "retroarch-config" | "unlock-heuristic";
   profile: {
     user: string;
     totalPoints: number;
@@ -112,8 +129,10 @@ export type HudState = {
     total: number;
     points: number;
     possiblePoints: number;
+    /** Unlocks that count in hardcore; always <= `earned`. */
     earnedHardcore: number;
-    hardcore: boolean;
+    /** Points from hardcore unlocks only, the figure RA headlines. */
+    pointsHardcore: number;
   } | null;
   recent: HudAchievement[];
   /** Full achievement set for the current game; empty until it is fetched. */
@@ -137,6 +156,7 @@ export function toHudState(
     detection: HudState["detection"];
     session: HudState["session"];
     syncing: boolean;
+    hardcore: boolean | null;
   },
 ): HudState {
   const gameId = summary.LastGameID;
@@ -170,6 +190,9 @@ export function toHudState(
     session: presence.session,
     syncing: presence.syncing,
     stale: false,
+    // Only fall back to the unlock heuristic when retroarch.cfg had no answer.
+    hardcore: presence.hardcore ?? (awarded?.NumAchievedHardcore ?? 0) > 0,
+    hardcoreSource: presence.hardcore === null ? "unlock-heuristic" : "retroarch-config",
     profile: {
       user: summary.User ?? config.username,
       totalPoints: summary.TotalPoints ?? 0,
@@ -201,8 +224,7 @@ export function toHudState(
           points: awarded.ScoreAchieved ?? 0,
           possiblePoints: awarded.PossibleScore ?? 0,
           earnedHardcore: awarded.NumAchievedHardcore ?? 0,
-          // Heuristic: RA does not flag the *session* mode here, only counts.
-          hardcore: (awarded.NumAchievedHardcore ?? 0) > 0,
+          pointsHardcore: awarded.ScoreAchievedHardcore ?? 0,
         }
       : null,
     recent,
@@ -281,6 +303,7 @@ export function toHudAchievements(progress: GameProgress): HudGameAchievement[] 
     .map((entry) => {
       const unlockedAt = entry.DateEarnedHardcore ?? entry.DateEarned ?? null;
       const awarded = entry.NumAwarded ?? 0;
+      const awardedHardcore = entry.NumAwardedHardcore ?? 0;
       return {
         id: entry.ID,
         title: entry.Title ?? "",
@@ -294,6 +317,8 @@ export function toHudAchievements(progress: GameProgress): HudGameAchievement[] 
         unlockedAt,
         hardcore: entry.DateEarnedHardcore != null,
         rarityPct: players > 0 ? Math.round((awarded / players) * 1000) / 10 : null,
+        rarityHardcorePct:
+          players > 0 ? Math.round((awardedHardcore / players) * 1000) / 10 : null,
         displayOrder: entry.DisplayOrder ?? 0,
       };
     })
@@ -331,5 +356,6 @@ export function stateFingerprint(state: HudState): string {
     rank: state.profile.rank,
     points: state.profile.totalPoints,
     stale: state.stale,
+    hardcore: state.hardcore,
   });
 }

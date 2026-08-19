@@ -9,7 +9,7 @@ import {
   type UserSummary,
 } from "./ra-api.ts";
 import { acquireSingleInstanceLock } from "./lock.ts";
-import { getStatus, type RetroArchStatus } from "./retroarch.ts";
+import { getStatus, readHardcoreMode, type RetroArchStatus } from "./retroarch.ts";
 import { titlesLikelyMatch } from "./titles.ts";
 import {
   SCHEMA_VERSION,
@@ -60,6 +60,11 @@ let nextApiAllowedAt = 0;
 let consecutiveFailures = 0;
 let apiFailing = false;
 let warnedAboutCommandInterface = false;
+/**
+ * Hardcore per retroarch.cfg, or null when the file could not be read -- the
+ * signal `toHudState` needs to decide whether to fall back to the heuristic.
+ */
+let hardcoreMode: boolean | null = null;
 let running = true;
 
 /** Current content session, so we can spot RA still describing the last game. */
@@ -116,6 +121,8 @@ function emptyState(retroarchRunning: boolean): HudState {
     session: null,
     syncing: false,
     stale: false,
+    hardcore: hardcoreMode ?? false,
+    hardcoreSource: hardcoreMode === null ? "unlock-heuristic" : "retroarch-config",
     profile: {
       user: config.username,
       totalPoints: 0,
@@ -156,7 +163,8 @@ async function publish(state: HudState): Promise<void> {
   log(
     `state: running=${state.retroarchRunning} content=${state.contentLoaded} ` +
       `(${state.detection}) game=${state.game?.title || "-"} ` +
-      `progress=${state.progress ? `${state.progress.earned}/${state.progress.total}` : "-"}` +
+      `progress=${state.progress ? `${state.progress.earned}/${state.progress.total}` : "-"} ` +
+      `mode=${state.hardcore ? "hardcore" : "softcore"}(${state.hardcoreSource})` +
       (state.syncing ? " [syncing]" : "") +
       (state.stale ? " [stale]" : ""),
   );
@@ -207,6 +215,7 @@ function buildState(status: RetroArchStatus): HudState {
           }
         : null,
     syncing,
+    hardcore: hardcoreMode,
   });
 
   // Only attach the achievement list when it belongs to the game on screen,
@@ -220,6 +229,8 @@ function buildState(status: RetroArchStatus): HudState {
 
 async function tick(signal: AbortSignal): Promise<void> {
   const status = await getStatus(config.commandPort);
+  // One stat() in the steady state; only re-parsed when the file actually moves.
+  hardcoreMode = await readHardcoreMode(config.retroarchConfigPaths);
 
   // Not running, or sitting in the menus: hide immediately and never call RA.
   if (status.kind === "absent" || status.kind === "menu") {
