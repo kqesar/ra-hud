@@ -68,13 +68,30 @@ export type ConditionFlag =
   | "AndNext"
   | "OrNext"
   | "MeasuredIf"
-  | "Measured";
+  | "Measured"
+  // Stateful flags. Meaningless to a single snapshot -- they only mean anything
+  // to `src/trigger.ts`, which carries hit counters across polls. Anything
+  // evaluating a lone snapshot must refuse them; see `isStateless`.
+  | "Trigger"
+  | "ResetIf"
+  | "ResetNextIf"
+  | "PauseIf"
+  | "AddHits"
+  | "SubHits";
 
 export type Condition = {
   flag: ConditionFlag | null;
   left: Term;
   /** Absent on AddSource/SubSource/Measured-without-target, which are values. */
   compare: { op: Comparison; right: Term } | null;
+  /**
+   * How many frames the comparison must hold, from RA's trailing `.20.`.
+   *
+   * Zero means "no target": the condition is simply true or false right now.
+   * A non-zero target makes the condition stateful, because rcheevos counts one
+   * hit per emulated frame and we sample far more slowly than that.
+   */
+  hitTarget: number;
 };
 
 const FLAGS: Record<string, ConditionFlag> = {
@@ -87,23 +104,48 @@ const FLAGS: Record<string, ConditionFlag> = {
   // G: is Measured rendered as a percentage; the value semantics are identical
   // and only the presentation differs, which is the panel's business, not ours.
   G: "Measured",
+  T: "Trigger",
+  R: "ResetIf",
+  Z: "ResetNextIf",
+  P: "PauseIf",
+  C: "AddHits",
+  D: "SubHits",
 };
 
 /**
- * Flags that exist in the language and are deliberately refused, mapped to the
- * reason. Naming them explicitly (rather than letting them fall into "unknown")
- * keeps the refusal self-documenting when it shows up in a log line.
+ * Flags that exist in the language and are still refused outright, mapped to
+ * the reason. Naming them explicitly keeps a refusal self-documenting.
  */
 const REFUSED_FLAGS: Record<string, string> = {
-  P: "PauseIf (frame-state dependent)",
-  R: "ResetIf (frame-state dependent)",
-  Z: "ResetNextIf (frame-state dependent)",
-  C: "AddHits (per-frame hit counting)",
-  D: "SubHits (per-frame hit counting)",
   I: "AddAddress (pointer chain, needs a second read pass)",
-  T: "Trigger (frame-state dependent)",
   K: "Remember (recall accumulator)",
 };
+
+/** Flags whose meaning survives being evaluated against a single snapshot. */
+const STATELESS_FLAGS = new Set<ConditionFlag>([
+  "AddSource",
+  "SubSource",
+  "AndNext",
+  "OrNext",
+  "MeasuredIf",
+  "Measured",
+]);
+
+/**
+ * Can this condition list be judged from one snapshot, with no memory of the past?
+ *
+ * Measured progress and rich presence both depend on the answer being yes: they
+ * publish a number or a string derived purely from RAM as it is right now. A hit
+ * target or a ResetIf makes that impossible -- the honest value depends on what
+ * happened between frames we never saw -- so those callers refuse instead.
+ */
+export function isStateless(conditions: Condition[]): boolean {
+  return conditions.every(
+    (condition) =>
+      condition.hitTarget === 0 &&
+      (condition.flag === null || STATELESS_FLAGS.has(condition.flag)),
+  );
+}
 
 const BIT_PREFIX: Record<string, number> = {
   M: 0, N: 1, O: 2, P: 3, Q: 4, R: 5, S: 6, T: 7,
@@ -195,22 +237,25 @@ export function parseCondition(raw: string): Condition {
     body = body.slice(prefixed[0].length);
   }
 
-  // A trailing `.20.` is a hit target: the condition must hold for 20 frames.
-  // We sample, we do not step frames, so this can never be counted honestly.
+  // A trailing `.20.` is a hit target: the comparison must hold for 20 frames.
   //
   // The closing dot is not decoration -- without it this also swallows the
-  // scaling factor in `0xHf36c*0.125`, which silently drops most of a rich
+  // scaling factor in `0xH0204*0.125`, which silently drops most of a rich
   // presence script. `pnpm test` pins that case.
-  if (/\.\d+\.$/.test(body)) {
-    throw new UnsupportedExpression("hit target (per-frame counting)");
+  let hitTarget = 0;
+  const hits = /\.(\d+)\.$/.exec(body);
+  if (hits) {
+    hitTarget = Number(hits[1]);
+    body = body.slice(0, hits.index);
   }
 
   const compared = COMPARISON.exec(body);
-  if (!compared) return { flag, left: parseTerm(body), compare: null };
+  if (!compared) return { flag, left: parseTerm(body), compare: null, hitTarget };
   return {
     flag,
     left: parseTerm(compared[1]!),
     compare: { op: compared[2] as Comparison, right: parseTerm(compared[3]!) },
+    hitTarget,
   };
 }
 

@@ -21,6 +21,7 @@ import {
   type Peek,
   UnsupportedExpression,
   collectAddresses,
+  isStateless,
   measureTrigger,
   parseConditionGroup,
   splitAltGroups,
@@ -86,6 +87,12 @@ export function compileTrackers(achievements: PatchAchievement[]): TrackableAchi
       if (!(error instanceof UnsupportedExpression)) throw error;
       continue;
     }
+
+    // The parser now accepts hit targets and ResetIf, because the challenge
+    // indicator in `src/trigger.ts` needs them. A *measurement* must not use
+    // them: its number is published as fact, and a hit count we sample at 4 Hz
+    // is not one. Refusing here keeps the two paths honest independently.
+    if (!isStateless(conditions)) continue;
 
     compiled.push({
       id: achievement.ID,

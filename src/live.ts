@@ -45,13 +45,24 @@ import {
   trackerAddresses,
 } from "./trackers.ts";
 import {
+  type ChallengeAchievement,
+  challengeAddresses,
+  compileChallenges,
+  readChallenges,
+} from "./challenges.ts";
+import {
   type ConnectCredentials,
   fetchPatch,
   readCachedPatch,
   writeCachedPatch,
 } from "./ra-connect.ts";
 import type { LeaderboardEvent } from "./retroarch-log.ts";
-import type { HudGameAchievement, HudLeaderboard, HudTracker } from "./state.ts";
+import type {
+  HudChallenge,
+  HudGameAchievement,
+  HudLeaderboard,
+  HudTracker,
+} from "./state.ts";
 
 export type LiveReading = {
   /** Locally computed rich presence, or null to keep the server's copy. */
@@ -68,6 +79,7 @@ export type LiveReading = {
   richPresenceAt: number | null;
   trackers: HudTracker[];
   leaderboards: HudLeaderboard[];
+  challenges: HudChallenge[];
   memory: { available: boolean; reason: string | null };
 };
 
@@ -76,6 +88,7 @@ const EMPTY: LiveReading = {
   richPresenceAt: null,
   trackers: [],
   leaderboards: [],
+  challenges: [],
   memory: { available: false, reason: "no game loaded" },
 };
 
@@ -99,12 +112,14 @@ export class LiveLayer {
   private gameId: number | null = null;
   private script: RichPresenceScript | null = null;
   private trackables: TrackableAchievement[] = [];
+  private challengeables: ChallengeAchievement[] = [];
   private leaderboards = new Map<number, CompiledLeaderboard>();
   private spans: Span[] = [];
 
   private richPresence: string | null = null;
   private richPresenceAt: number | null = null;
   private readings: { id: number; current: number; target: number }[] = [];
+  private primed: number[] = [];
   private available = false;
   private reason: string | null = "no game loaded";
 
@@ -169,6 +184,11 @@ export class LiveLayer {
       trackerAddresses(this.trackables, addresses);
     }
 
+    if (this.config.challenges) {
+      this.challengeables = compileChallenges(patch.Achievements);
+      challengeAddresses(this.challengeables, addresses);
+    }
+
     if (this.config.leaderboards) {
       const compiled = compileLeaderboards(patch.Leaderboards);
       for (const entry of compiled) this.leaderboards.set(entry.id, entry);
@@ -185,11 +205,13 @@ export class LiveLayer {
     this.gameId = null;
     this.script = null;
     this.trackables = [];
+    this.challengeables = [];
     this.leaderboards.clear();
     this.spans = [];
     this.richPresence = null;
     this.richPresenceAt = null;
     this.readings = [];
+    this.primed = [];
     this.available = false;
     this.reason = "no game loaded";
     this.history = [];
@@ -250,6 +272,9 @@ export class LiveLayer {
     }
 
     this.readings = this.trackables.length > 0 ? readTrackers(this.trackables, peek) : [];
+    // Every compiled trigger is advanced, not just the ones on screen: the hit
+    // counters and resets only stay in step if the machine sees every sample.
+    this.primed = this.challengeables.length > 0 ? readChallenges(this.challengeables, peek) : [];
     if (this.attempts.size > 0) this.attempts.refreshValues(this.leaderboards, peek);
   }
 
@@ -330,10 +355,29 @@ export class LiveLayer {
     // the room, which is the whole reason the counter is on screen.
     trackers.sort((a, b) => b.pct - a.pct || a.title.localeCompare(b.title));
 
+    const byChallengeId = new Map(this.challengeables.map((entry) => [entry.id, entry]));
+    const challenges: HudChallenge[] = [];
+    for (const id of this.primed) {
+      if (earned.has(id)) continue;
+      const challenge = byChallengeId.get(id);
+      if (!challenge) continue;
+      challenges.push({
+        id,
+        title: challenge.title,
+        description: challenge.description,
+        badgeUrl: challenge.badgeName
+          ? (mediaUrl(`/Badge/${challenge.badgeName}.png`) ?? null)
+          : null,
+        url: achievementPageUrl(id),
+        type: challenge.type ?? "",
+      });
+    }
+
     return {
       richPresence: this.distrusted ? null : this.richPresence,
       richPresenceAt: this.distrusted ? null : this.richPresenceAt,
       trackers: trackers.slice(0, this.config.trackerMax),
+      challenges: challenges.slice(0, this.config.trackerMax),
       leaderboards: this.attempts.list(now).map((attempt): HudLeaderboard => ({
         id: attempt.id,
         title: attempt.title,

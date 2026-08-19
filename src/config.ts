@@ -58,6 +58,14 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("true")
     .transform((value) => value === "true"),
+  /**
+   * Challenge indicators: achievements you are in the middle of and can still
+   * win. Best-effort, unlike the measured trackers -- see src/trigger.ts.
+   */
+  RA_CHALLENGES: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
   /** Leaderboard attempt timers. */
   RA_LEADERBOARDS: z
     .enum(["true", "false"])
@@ -95,6 +103,7 @@ export type Config = {
   memoryIntervalMs: number;
   localRichPresence: boolean;
   trackers: boolean;
+  challenges: boolean;
   leaderboards: boolean;
   trackerMax: number;
   patchCacheDir: string;
@@ -130,6 +139,7 @@ export function loadConfig(): Config {
     memoryIntervalMs: env.RA_MEMORY_INTERVAL_MS,
     localRichPresence: env.RA_LOCAL_RICH_PRESENCE,
     trackers: env.RA_TRACKERS,
+    challenges: env.RA_CHALLENGES,
     leaderboards: env.RA_LEADERBOARDS,
     trackerMax: env.RA_TRACKER_MAX,
     patchCacheDir: env.RA_PATCH_CACHE_DIR ?? defaultPatchCacheDir(),

@@ -204,6 +204,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     consoles: [],
     trackers: [],
     leaderboards: [],
+    challenges: [],
     memory: { available: true, reason: null },
     ...overrides,
   };

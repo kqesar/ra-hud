@@ -32,6 +32,7 @@ import {
   UnsupportedExpression,
   collectAddresses,
   evaluateValue,
+  isStateless,
   parseConditionGroup,
 } from "./rcheevos.ts";
 
@@ -42,7 +43,8 @@ import {
  */
 export type RaFormat =
   | "FRAMES" | "TIMESECS" | "MILLISECS" | "MINUTES" | "SECS_AS_MINS"
-  | "SCORE" | "VALUE";
+  | "SCORE" | "VALUE" | "FIXED1" | "FIXED2" | "FIXED3"
+  | "TENS" | "HUNDREDS" | "THOUSANDS";
 
 const FORMAT_ALIASES: Record<string, RaFormat> = {
   TIME: "FRAMES",
@@ -56,6 +58,17 @@ const FORMAT_ALIASES: Record<string, RaFormat> = {
   SCORE: "SCORE",
   POINTS: "SCORE",
   VALUE: "VALUE",
+  UNSIGNED: "VALUE",
+  UNFORMATTED: "VALUE",
+  // Fixed-point: the stored integer carries N implied decimals. Super Mario
+  // World writes 73 of its 76 leaderboards this way, so omitting it cost that
+  // whole set its timers.
+  FIXED1: "FIXED1",
+  FIXED2: "FIXED2",
+  FIXED3: "FIXED3",
+  TENS: "TENS",
+  HUNDREDS: "HUNDREDS",
+  THOUSANDS: "THOUSANDS",
 };
 
 /** Formats whose value is elapsed time, and can therefore be run as a clock. */
@@ -82,6 +95,18 @@ export function formatValue(format: RaFormat, value: number): string {
       return hoursAndMinutes(Math.floor(value / 60));
     case "SCORE":
       return String(Math.trunc(value)).padStart(6, "0");
+    case "FIXED1":
+      return (value / 10).toFixed(1);
+    case "FIXED2":
+      return (value / 100).toFixed(2);
+    case "FIXED3":
+      return (value / 1000).toFixed(3);
+    case "TENS":
+      return `${Math.trunc(value)}0`;
+    case "HUNDREDS":
+      return `${Math.trunc(value)}00`;
+    case "THOUSANDS":
+      return `${Math.trunc(value)}000`;
     default:
       return String(Math.trunc(value));
   }
@@ -152,7 +177,9 @@ export function compileLeaderboards(leaderboards: PatchLeaderboard[]): CompiledL
     const section = valueSection(leaderboard.Mem ?? "");
     if (section) {
       try {
-        value = parseConditionGroup(section);
+        const parsed = parseConditionGroup(section);
+        // A value we publish as a score has to be a reading, not an estimate.
+        if (isStateless(parsed)) value = parsed;
       } catch (error) {
         if (!(error instanceof UnsupportedExpression)) throw error;
       }

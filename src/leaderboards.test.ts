@@ -75,6 +75,12 @@ test("formats values the way RA does", () => {
   assert.equal(formatValue("SCORE", 4200), "004200");
   assert.equal(formatValue("VALUE", 42), "42");
   assert.equal(formatValue("MINUTES", 135), "2h15");
+  // Fixed-point: Super Mario World uses FIXED2 for 73 of its 76 leaderboards,
+  // and refusing the format cost that whole set its timers.
+  assert.equal(formatValue("FIXED2", 12345), "123.45");
+  assert.equal(formatValue("FIXED1", 42), "4.2");
+  assert.equal(formatValue("FIXED3", 1), "0.001");
+  assert.equal(formatValue("TENS", 42), "420");
 });
 
 /**

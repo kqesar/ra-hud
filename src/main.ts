@@ -209,6 +209,7 @@ function emptyState(retroarchRunning: boolean): HudState {
     consoles: lastConsoles,
     trackers: [],
     leaderboards: [],
+    challenges: [],
     memory: { available: false, reason: null },
   };
 }
@@ -227,6 +228,7 @@ function hiddenState(retroarchRunning: boolean): HudState {
       // and a running boss timer for a game that has been closed.
       trackers: [],
       leaderboards: [],
+      challenges: [],
       memory: { available: false, reason: "no game loaded" },
     };
   }
@@ -329,6 +331,7 @@ function buildState(status: RetroArchStatus): HudState {
     consoles: lastConsoles,
     trackers: reading.trackers,
     leaderboards: reading.leaderboards,
+    challenges: reading.challenges,
     memory: reading.memory,
     game:
       state.game && reading.richPresence !== null

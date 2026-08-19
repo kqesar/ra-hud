@@ -6,6 +6,7 @@ import {
   collectAddresses,
   evaluateConditions,
   evaluateValue,
+  isStateless,
   measureTrigger,
   parseCondition,
   parseConditionGroup,
@@ -69,21 +70,35 @@ test("a scaling factor is not a hit target", () => {
   assert.equal(evaluateValue(parseConditionGroup("0xH0204*0.125"), peek), 8);
 });
 
-test("a real hit target is refused", () => {
-  assert.throws(() => parseCondition("0xH0b2f=0.1."), UnsupportedExpression);
-  assert.throws(
-    () => parseConditionGroup("M:0x 0362>d0x 0362.100."),
-    UnsupportedExpression,
-  );
+/**
+ * Hit targets and the frame-state flags parse -- the challenge indicator in
+ * `src/trigger.ts` needs them -- but they make the group *stateful*, and every
+ * consumer that publishes a number or picks a rich-presence line from a single
+ * snapshot refuses on exactly that basis.
+ */
+test("a hit target is parsed, and marks the group stateful", () => {
+  const [condition] = parseConditionGroup("0xH0b2f=0.1.");
+  assert.equal(condition?.hitTarget, 1);
+  assert.equal(condition?.compare?.op, "=");
+  assert.equal(isStateless(parseConditionGroup("0xH0b2f=0.1.")), false);
+  assert.equal(isStateless(parseConditionGroup("M:0x 0362>d0x 0362.100.")), false);
 });
 
-test("frame-state flags are refused by name", () => {
-  for (const flagged of ["P:0xH0010=1", "R:0xH0010=1", "C:0xH0010=1", "I:0xH0010=1"]) {
-    assert.throws(() => parseCondition(flagged), UnsupportedExpression);
+test("frame-state flags parse, and are not stateless", () => {
+  for (const flagged of ["P:0xH0010=1", "R:0xH0010=1", "Z:0xH0010=1", "C:0xH0010=1", "T:0xH0010=1"]) {
+    assert.doesNotThrow(() => parseCondition(flagged));
+    assert.equal(isStateless(parseConditionGroup(flagged)), false, flagged);
   }
 });
 
-test("an unknown size prefix is refused rather than guessed", () => {
+test("an ordinary comparison is stateless", () => {
+  assert.equal(isStateless(parseConditionGroup("A:0xH0010_0xH0011=3")), true);
+  assert.equal(isStateless(parseConditionGroup("Q:0xH0010=1_M:0xH0011=5")), true);
+});
+
+test("constructs with no model at all are still refused outright", () => {
+  assert.throws(() => parseCondition("I:0xH0010=1"), UnsupportedExpression); // AddAddress
+  assert.throws(() => parseCondition("K:0xH0010=1"), UnsupportedExpression); // Remember
   assert.throws(() => parseOperand("0xY0010"), UnsupportedExpression);
   assert.throws(() => parseOperand("fF1234"), UnsupportedExpression);
 });

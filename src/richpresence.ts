@@ -32,8 +32,24 @@ import {
   collectAddresses,
   evaluateConditions,
   evaluateValue,
+  isStateless,
   parseConditionGroup,
 } from "./rcheevos.ts";
+
+/**
+ * Parse a group and insist it can be judged from a single snapshot.
+ *
+ * A rich-presence line is chosen and rendered from RAM as it is right now, so a
+ * hit target or a ResetIf in it cannot be honoured -- the line is dropped and
+ * evaluation falls through to a more general one.
+ */
+function parseStatelessGroup(raw: string): Condition[] {
+  const conditions = parseConditionGroup(raw);
+  if (!isStateless(conditions)) {
+    throw new UnsupportedExpression("stateful condition in a rich presence line");
+  }
+  return conditions;
+}
 
 /** RA's `FormatType`s. Anything else makes the macro unsupported. */
 export type FormatType = "VALUE" | "SECS" | "FRAMES" | "MILLISECS" | "POINTS" | "OTHER";
@@ -111,7 +127,7 @@ function parseDisplayParts(line: string): DisplayPart[] {
     parts.push({
       kind: "macro",
       macro: line.slice(index + 1, open),
-      value: parseConditionGroup(line.slice(open + 1, close)),
+      value: parseStatelessGroup(line.slice(open + 1, close)),
     });
     index = close + 1;
   }
@@ -201,7 +217,7 @@ export function parseRichPresence(script: string): RichPresenceScript {
           const end = line.indexOf("?", 1);
           if (end === -1) continue;
           display.push({
-            condition: parseConditionGroup(line.slice(1, end)),
+            condition: parseStatelessGroup(line.slice(1, end)),
             parts: parseDisplayParts(line.slice(end + 1)),
           });
         } else {

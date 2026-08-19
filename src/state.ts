@@ -17,7 +17,7 @@ import type { Config } from "./config.ts";
  * them. `schemaVersion` exists so an older running panel can refuse a payload
  * it does not understand rather than draw nonsense.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export type HudAchievement = {
   id: number | null;
@@ -73,6 +73,24 @@ export type HudTracker = {
   target: number;
   /** current/target as a percentage, pre-computed for the bar. */
   pct: number;
+};
+
+/**
+ * One achievement you are in the middle of and can still win.
+ *
+ * RetroArch calls this a challenge indicator. It appears when the trigger is
+ * primed and disappears the moment something makes the attempt impossible --
+ * taking a hit, using the wrong weapon, leaving the room. Its disappearance is
+ * the point, so the panel must not keep a stale one on screen.
+ */
+export type HudChallenge = {
+  id: number;
+  title: string;
+  description: string;
+  badgeUrl: string | null;
+  url: string;
+  /** "missable" | "progression" | "win_condition" | "" */
+  type: string;
 };
 
 /**
@@ -192,6 +210,8 @@ export type HudState = {
   trackers: HudTracker[];
   /** Leaderboard attempts currently running. */
   leaderboards: HudLeaderboard[];
+  /** Achievements currently primed: live attempts that can still succeed. */
+  challenges: HudChallenge[];
   /**
    * Whether emulated RAM is readable, and why not when it is not. Trackers and
    * local rich presence both depend on it, so a panel showing neither can be
@@ -292,6 +312,7 @@ export function toHudState(
     achievements: [],
     trackers: [],
     leaderboards: [],
+    challenges: [],
     memory: { available: false, reason: null },
     consoles: [],
   };
@@ -544,6 +565,7 @@ export function stateFingerprint(state: HudState): string {
     leaderboards: state.leaderboards.map(
       (l) => `${l.id}:${l.anchorAt}:${l.running}:${l.value ?? ""}`,
     ),
+    challenges: state.challenges.map((c) => c.id),
     memory: state.memory.available,
     rank: state.profile.rank,
     points: state.profile.totalPoints,

@@ -97,7 +97,8 @@ Item {
       width: parent.width
       spacing: 6
       visible: !HudState.syncing
-        && (HudState.leaderboards.length > 0 || HudState.trackers.length > 0)
+        && (HudState.leaderboards.length > 0 || HudState.trackers.length > 0
+            || HudState.challenges.length > 0)
 
       Item { width: 1; height: 2 }
 
@@ -141,6 +142,24 @@ Item {
             : Fmt.clock(modelData.running
                 ? liveBlock.now - Date.parse(modelData.anchorAt)
                 : modelData.elapsedMs)
+          fraction: -1
+        }
+      }
+
+      // Live attempts: primed achievements. No figure and no bar -- there is
+      // nothing to count, the row's presence *is* the information, and it
+      // vanishes the instant the attempt becomes impossible.
+      Repeater {
+        model: HudState.challenges
+
+        TrackerRow {
+          width: liveBlock.width
+          badgeUrl: modelData.badgeUrl || ""
+          title: modelData.title
+          subtitle: modelData.description
+          url: modelData.url || ""
+          accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.ok
+          figure: "EN JEU"
           fraction: -1
         }
       }

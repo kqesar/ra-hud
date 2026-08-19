@@ -454,6 +454,59 @@ memory    : 121 addresses in 9 requests
 It compares the way the daemon does, against a window of recent local strings
 rather than the current one — see below.
 
+### Challenge indicators: what is still winnable
+
+RetroArch badges an achievement that is *primed* -- one you are in the middle of
+and can still win. "Kill the boss without being hit" primes when the fight starts
+and un-primes the moment you take damage. **The badge disappearing is the
+information**: it says the attempt is dead and you can stop playing carefully.
+
+That is a property of the trigger, not of a value, and it is the one part of this
+system that cannot be read from a snapshot. rcheevos keeps per-condition hit
+counters and reacts to `ResetIf` frame by frame, so `src/trigger.ts` keeps the
+same state machine and drives it from our polls: alt groups, `Trigger`,
+`ResetIf`, `ResetNextIf`, `PauseIf`, `AddHits`/`SubHits` and hit targets.
+
+Two consequences, pulling in opposite directions:
+
+- **Hit counts under-count.** One poll contributes at most one hit, so a target
+  of 20 frames needs 20 polls. Targets of **1** -- a latch, "did this ever
+  happen" -- are the common case and behave correctly: 25 of A Link to the Past's
+  29 challenge achievements are built that way. Larger targets prime late or
+  never, which only ever *delays* an indicator. Safe direction.
+- **A `ResetIf` true for a single frame can be missed**, and that is the
+  dangerous direction -- the badge lingering on a dead attempt. Two things make
+  it rare: most resets are level conditions ("you left the room") that stay true
+  as long as they matter, and our `delta` means the previous *poll*, so
+  `health < d(health)` stays true for the whole window after a hit instead of one
+  frame. That is exactly the case that matters most.
+
+So challenge indicators are **best-effort and labelled as such**, while measured
+progress stays exact. Keeping the two promises apart is what `isStateless()` in
+`src/rcheevos.ts` is for: anything that publishes a number or picks a
+rich-presence line refuses a stateful condition outright, and only the trigger
+machine accepts one.
+
+### Coverage is a property of the set, not of this code
+
+Worth knowing before assuming another game behaves like the one you tested. Real
+figures, measured by compiling each set:
+
+| Game | Rich presence | Measured trackers | Leaderboards |
+|---|---|---|---|
+| Zelda: A Link to the Past | 23 lines | 15/16 | 16/16 |
+| Super Mario World | 1 line | 24/27 | 76/76 |
+| Donkey Kong Country | 1 line | **3/14** | 10/10 |
+| Donkey Kong Country 2 | 1 line | **0/20** | 2/2 |
+| Donkey Kong Country 3 | 1 line | 8/27 | 5/5 |
+| Chrono Trigger | 2 lines | 1/1 | 2/2 |
+
+Rich presence works everywhere, because a script is a stateless expression by
+design. Measured trackers vary wildly: DKC's counters are `AddHits` over
+per-frame events ("collect N bananas"), which is a count we cannot reproduce, so
+they are refused rather than shown wrong. That is the set's authoring style, not
+a defect here, and nothing short of frame-accurate evaluation would change it.
+
 ### The server as an oracle
 
 The one failure this design cannot detect on its own is an address space that is
@@ -510,6 +563,8 @@ second instance exits immediately with a clear message.
 | `src/rcheevos.ts` | Parser + evaluator for RA's condition/value language; refuses anything it cannot model exactly |
 | `src/richpresence.ts` | Rich-presence script: `Format`/`Lookup`/`Display` blocks and `@Macro` rendering |
 | `src/trackers.ts` | Measured achievements: the gate, the value, the target |
+| `src/trigger.ts` | The rcheevos trigger state machine: alt groups, hit counters, reset/pause, primed |
+| `src/challenges.ts` | Which achievements get a challenge indicator, and which are primed now |
 | `src/leaderboards.ts` | Leaderboard `VAL:` compilation, RA value formats, attempt clocks |
 | `src/core-memory.ts` | `READ_CORE_RAM` client, address-span planner, snapshot + previous snapshot |
 | `src/ra-connect.ts` | Connect API `r=patch` client, schema, on-disk cache |
@@ -538,7 +593,7 @@ understand rather than rendering garbage. Bump it on any breaking change.
 
 ```jsonc
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -578,6 +633,10 @@ understand rather than rendering garbage. Bump it on any breaking change.
       "description": "Open all treasure chests in the Tower of Hera.",
       "badgeUrl": "…", "url": "…", "type": "missable",
       "current": 3, "target": 4, "pct": 75 }
+  ],
+  "challenges": [              // primed: live attempts that can still succeed
+    { "id": 314001, "title": "…", "description": "…",
+      "badgeUrl": "…", "url": "…", "type": "missable" }
   ],
   "leaderboards": [            // attempts running right now
     { "id": 65174, "title": "Moldorm Speedrun", "description": "…",
@@ -679,7 +738,8 @@ screen — otherwise a game change would briefly list the previous game's set.
 | `RA_MEMORY_INTERVAL_MS` | `250` | emulated-RAM read cadence; minimum 100 |
 | `RA_LOCAL_RICH_PRESENCE` | `true` | compute rich presence locally instead of reading RA's stale copy |
 | `RA_TRACKERS` | `true` | measured-achievement progress trackers |
-| `RA_TRACKER_MAX` | `3` | how many the bar has room for |
+| `RA_TRACKER_MAX` | `3` | how many of each the bar has room for |
+| `RA_CHALLENGES` | `true` | challenge indicators (best-effort; see above) |
 | `RA_LEADERBOARDS` | `true` | leaderboard attempt timers |
 | `RA_PATCH_CACHE_DIR` | `$XDG_CACHE_HOME/ra-hud/patch` | achievement logic cache, one file per game |
 | `RA_HUD_SCREEN` | unset | panel-side; e.g. `DP-2`. Unset = every screen |
@@ -943,7 +1003,12 @@ the core's aspect ratio changes.
   RA's own data catches up.
 - **Measured progress is limited to stateless achievements.** Anything rcheevos
   counts frame by frame ("collect 100 rupees") is refused rather than shown
-  wrong; on ALttP that is 1 of 16. See *Reading emulated RAM*.
+  wrong; on ALttP that is 1 of 16, but on Donkey Kong Country it is 11 of 14 --
+  coverage is a property of how a set was authored. See the table under
+  *Reading emulated RAM*.
+- **Challenge indicators are best-effort**, unlike everything else here. They can
+  appear late, and one whose failure condition is true for a single frame can
+  linger. `RA_MEMORY_INTERVAL_MS` trades CPU for fidelity on both counts.
 - **`AddAddress` pointer chains are not followed yet.** An achievement whose
   addresses are computed from a pointer needs a second read pass before the real
   addresses are known. Nothing on ALttP uses it; games with dynamic entity
@@ -985,8 +1050,10 @@ the core's aspect ratio changes.
   mostly is; see "The cost of asking, every two seconds". The 250 ms dispatch
   loop itself is a few `Date.now()` comparisons plus one `stat` and does not
   register. The in-game figure is dominated by the memory job rather than by the
-  loop: 9 UDP round trips every 250 ms on this game, against the 0.07 % measured
-  before the live layer existed.
+  loop. **Measured at 0.57 % of one core with a game loaded**, against 0.07 %
+  before the live layer existed: four UDP round trips every 250 ms, carrying
+  ~3.4 KB. The span planner is what keeps that at four rather than seventeen --
+  see `MERGE_GAP` in `src/core-memory.ts`.
 
 ## Operations
 

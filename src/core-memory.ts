@@ -30,12 +30,24 @@ import type { MemTiming, Peek } from "./rcheevos.ts";
 export type Span = { base: number; length: number };
 
 /**
- * Spans separated by less than this are merged: one round trip carrying a few
- * wasted bytes beats two round trips. RA sets cluster their addresses tightly
- * (ALttP's rich presence lives almost entirely in `0xf000-0xf3ff`), so this
- * collapses ~16 addresses into 2 requests.
+ * Spans separated by less than this are merged.
+ *
+ * The expensive part of a read is the round trip, not the bytes: every request
+ * is serviced on RetroArch's main loop, so it is the *count* that competes with
+ * the emulator's frame time. Reading a few hundred wasted bytes to avoid a
+ * second request is a good trade, and RA sets cluster their addresses tightly.
+ *
+ * Measured on a real set with rich presence, trackers and challenges compiled --
+ * 227 distinct addresses:
+ *
+ *   gap   64  ->  17 requests,  1188 bytes/poll
+ *   gap  256  ->   6 requests,  2627 bytes/poll
+ *   gap  512  ->   4 requests,  3394 bytes/poll   <- chosen
+ *   gap 2048  ->   3 requests,  4972 bytes/poll
+ *
+ * Past 512 the request count stops falling and only the byte count grows.
  */
-const MERGE_GAP = 64;
+const MERGE_GAP = 512;
 /** RetroArch answers this much in one datagram; beyond it the reply is dropped. */
 const MAX_SPAN = 4096;
 /** Total budget per poll. At 4 Hz this bounds the load on RetroArch's main loop. */

@@ -109,6 +109,7 @@ async function configWithCachedPatch(overrides: Partial<Config> = {}): Promise<C
     memoryIntervalMs: 250,
     localRichPresence: true,
     trackers: true,
+    challenges: true,
     leaderboards: true,
     trackerMax: 3,
     patchCacheDir: cacheDir,

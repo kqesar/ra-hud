@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { peekFrom, planSpans, type Snapshot } from "./core-memory.ts";
 
 test("merges nearby addresses into one request", () => {
-  // ALttP's rich presence reads sixteen addresses in two tight clusters; the
-  // planner has to turn that into two round trips, not sixteen.
+  // Real sets read their addresses in a few tight clusters; the planner has to
+  // turn that into a couple of round trips, not one per address. A request is
+  // serviced on RetroArch's main loop, so the count is what costs.
   const spans = planSpans(new Map([
     [0x0010, 1],
     [0x0020, 2],

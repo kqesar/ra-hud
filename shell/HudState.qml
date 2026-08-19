@@ -54,6 +54,12 @@ Singleton {
   readonly property var trackers: hasData && data.trackers ? data.trackers : []
   /** Leaderboard attempts running right now. */
   readonly property var leaderboards: hasData && data.leaderboards ? data.leaderboards : []
+  /**
+   * Achievements primed right now: attempts still winnable. RetroArch calls
+   * these challenge indicators. A row disappearing is the information -- it
+   * says the attempt is dead (you took a hit, used the wrong weapon).
+   */
+  readonly property var challenges: hasData && data.challenges ? data.challenges : []
   /** True when the daemon can read emulated RAM; false disables both of the above. */
   readonly property bool memoryAvailable: hasData && data.memory ? data.memory.available === true : false
   readonly property var session: hasData && data.session ? data.session : null
@@ -93,7 +99,7 @@ Singleton {
   function parseText(txt) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 5) {
+      if (parsed && parsed.schemaVersion === 6) {
         root.data = parsed;
       } else {
         console.warn("ra-hud: unsupported state schemaVersion, ignoring");
