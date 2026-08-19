@@ -326,6 +326,125 @@ export function toHudAchievements(progress: GameProgress): HudGameAchievement[] 
 }
 
 /**
+ * An unlock RetroArch has announced locally but the server has not confirmed.
+ *
+ * The RA API learns about an unlock only after RetroArch uploads it, so for a
+ * few seconds the panel would contradict what the player just saw on screen.
+ * These entries bridge that gap; the server payload replaces them as soon as it
+ * agrees, and nothing here is ever written back to RA.
+ */
+export type PendingUnlock = {
+  id: number;
+  title: string;
+  description: string;
+  points: number;
+  badgeUrl: string | null;
+  /** RA's own timestamp shape, so it sorts against server values. */
+  at: string;
+  hardcore: boolean;
+};
+
+/** RA sends "YYYY-MM-DD HH:MM:SS" in UTC; match it so string sorts stay valid. */
+export function raTimestamp(date: Date): string {
+  return date.toISOString().slice(0, 19).replace("T", " ");
+}
+
+/** Build a pending entry from the row we already hold for that achievement. */
+export function pendingUnlockFrom(
+  achievement: HudGameAchievement,
+  hardcore: boolean,
+  at: Date,
+): PendingUnlock {
+  return {
+    id: achievement.id,
+    title: achievement.title,
+    description: achievement.description,
+    points: achievement.points,
+    badgeUrl: achievement.badgeUrl,
+    at: raTimestamp(at),
+    hardcore,
+  };
+}
+
+/**
+ * Overlay locally-detected unlocks on top of the last server payload.
+ *
+ * Applied on every publish rather than mutating the stored payload: the server
+ * data stays pristine, so when it finally reports the unlock the overlay simply
+ * stops being needed -- no flicker back to "locked", no double counting.
+ */
+export function applyPendingUnlocks(
+  achievements: HudGameAchievement[],
+  recent: HudAchievement[],
+  progress: HudState["progress"],
+  pending: PendingUnlock[],
+  recentCount: number,
+): {
+  achievements: HudGameAchievement[];
+  recent: HudAchievement[];
+  progress: HudState["progress"];
+} {
+  if (pending.length === 0) return { achievements, recent, progress };
+
+  const byId = new Map(pending.map((entry) => [entry.id, entry]));
+
+  const mergedAchievements = achievements.map((achievement) => {
+    const entry = byId.get(achievement.id);
+    // Already unlocked server-side: the payload wins, the overlay is redundant.
+    if (!entry || achievement.unlocked) return achievement;
+    return {
+      ...achievement,
+      unlocked: true,
+      unlockedAt: entry.at,
+      hardcore: entry.hardcore,
+    };
+  });
+
+  // Only entries the server has not caught up on count towards the deltas,
+  // otherwise a confirmed unlock would be counted twice.
+  const unconfirmed = pending.filter(
+    (entry) => !achievements.some((a) => a.id === entry.id && a.unlocked),
+  );
+
+  const mergedRecent = [
+    ...unconfirmed.map((entry) => ({
+      id: entry.id,
+      title: entry.title,
+      description: entry.description,
+      points: entry.points,
+      badgeUrl: entry.badgeUrl,
+      unlockedAt: entry.at,
+      hardcore: entry.hardcore,
+    })),
+    ...recent.filter((a) => !byId.has(a.id ?? -1)),
+  ]
+    .sort((a, b) => (b.unlockedAt ?? "").localeCompare(a.unlockedAt ?? ""))
+    .slice(0, recentCount);
+
+  const points = unconfirmed.reduce((sum, entry) => sum + entry.points, 0);
+  const hardcorePoints = unconfirmed
+    .filter((entry) => entry.hardcore)
+    .reduce((sum, entry) => sum + entry.points, 0);
+  const hardcoreCount = unconfirmed.filter((entry) => entry.hardcore).length;
+
+  return {
+    achievements: mergedAchievements,
+    recent: mergedRecent,
+    // Null means RA has no award record for this game yet; inventing totals
+    // there would put "3/0" on screen.
+    progress: progress
+      ? {
+          ...progress,
+          earned: progress.earned + unconfirmed.length,
+          points: progress.points + points,
+          earnedHardcore: progress.earnedHardcore + hardcoreCount,
+          pointsHardcore: progress.pointsHardcore + hardcorePoints,
+        }
+      : progress,
+  };
+}
+
+/**
  * Atomic write: the QML panel watches this file. A plain writeFile can be read
  * half-written, and Quickshell would choke on truncated JSON. Writing to a temp
  * file in the same directory and renaming makes the swap atomic on the same

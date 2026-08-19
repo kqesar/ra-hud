@@ -47,45 +47,81 @@ Two processes, one file between them. The split exists so that:
   with no network and no credentials;
 - a crash in either half does not take the other down.
 
-## Two cadences, deliberately separate
+## Cadences, deliberately separate
 
-Presence and data change at completely different rates, so they run on their own
-clocks. Coupling them was a real bug: with a single 60 s loop, the overlay stayed
-on screen for up to a minute after RetroArch closed.
+Every source changes at a different rate, so each runs on its own clock. Coupling
+them was a real bug: with a single 60 s loop, the overlay stayed on screen for up
+to a minute after RetroArch closed, and an unlock could take a full minute to
+appear.
 
-| Loop | Period | What it does |
+One loop drives all of it, ticking fast and cheap; each job decides for itself
+whether it is due. A tick that has nothing to do costs a handful of `Date.now()`
+comparisons and, when the log tap is on, one `stat`.
+
+| Job | Period | What it does |
 |---|---|---|
+| Loop | 500 ms | dispatch only; this is the resolution of "instant" |
+| Log tap | 500 ms | reads whatever RetroArch appended to its log (see *Instant unlocks*) |
 | Presence | 2 s | port check, then `GET_STATUS` over UDP; publishes immediately on any change |
-| RA API | 60 s | `API_GetUserSummary` + `API_GetGameInfoAndUserProgress`, only while a game is loaded |
+| Sentinel | 15 s | `API_GetUserProgress` — counters for the current game only, and only while actually playing |
+| Summary | 60 s | `API_GetUserSummary` — rich presence, rank, points |
+| Game set | on demand | `API_GetGameInfoAndUserProgress` — the expensive one, spent only when something moved |
+| Library | 5 min | `API_GetUserCompletionProgress`, for the per-console breakdown |
+| Console icons | 24 h | effectively static |
+
+The split between *sentinel* and *game set* is the point. The sentinel asks "did
+anything move?" in a few hundred bytes; only a "yes" pays for the full
+achievement set. Polling the cheap question four times a minute while spending
+the expensive one on demand makes the panel react in seconds **and** issues fewer
+large requests than the old flat 60 s cadence did.
 
 ```mermaid
 sequenceDiagram
-    participant M as main.ts (2 s tick)
+    participant M as main.ts (500 ms tick)
+    participant L as retroarch-log.ts
     participant P as retroarch.ts
     participant A as ra-api.ts
     participant S as state.ts
     participant Q as Quickshell
 
-    M->>P: getStatus()  [port check → UDP → /proc]
+    opt every 2 s
+        M->>P: getStatus()  [port check → UDP → /proc]
+    end
+
     alt absent or menu
         P-->>M: {kind: absent | menu}
         M->>S: publish(hidden)
         S-->>Q: panel hides within 2 s
     else game loaded
-        P-->>M: {kind: playing, system, game}
-        opt new session
-            M->>M: record sessionStartedAt + gameIdBeforeSession
-            M->>M: nextApiAllowedAt = 0 (refresh now)
+        M->>L: poll(logPath)
+        L-->>M: unlock ids appended since last tick
+        opt unlock detected
+            M->>M: pendingUnlocks += entry, request game set, start burst
         end
-        opt API interval elapsed
-            M->>A: fetchUserSummary()
-            M->>A: fetchGameProgress(lastGameID)
-            alt failure
-                A-->>M: RaApiError
-                M->>M: exponential backoff, cap 10 min, mark stale
+
+        opt sentinel due (playing, not paused)
+            M->>A: fetchUserGameProgress(gameId)
+            A-->>M: counters
+            opt counters moved
+                M->>M: request game set, start burst
             end
         end
-        M->>S: publish(buildState())
+
+        opt summary interval elapsed
+            M->>A: fetchUserSummary()
+        end
+
+        opt game set requested or backstop elapsed
+            M->>A: fetchGameProgress(gameId)
+            M->>M: reconcile pendingUnlocks against the payload
+        end
+
+        alt any failure
+            A-->>M: RaApiError
+            M->>M: exponential backoff on all three, cap 10 min, mark stale
+        end
+
+        M->>S: publish(buildState() + pending overlay)
         Note over S: fingerprint dedupes; unchanged state costs nothing
         S-->>Q: panel repaints only on real change
     end
@@ -180,6 +216,117 @@ From launching a ROM to correct data on screen: **~5.5 s**, of which ~0.7 s is
 RetroArch starting and ~4.6 s is the RA server registering the session. Only the
 last part dominates and it is not ours to optimise — hence showing RetroArch's
 own ROM name immediately rather than waiting for RA to confirm it.
+
+## Instant unlocks: reading RetroArch's log
+
+### Why the server can never be first
+
+The RA web API offers no SSE, no websocket and no webhook — every endpoint is a
+plain `GET` returning JSON. So the only way to learn of an unlock from the server
+is to ask for it. But the server is not where an unlock happens: **rcheevos
+evaluates achievement conditions locally, inside RetroArch, against emulated
+RAM**, and only then uploads the result. RetroArch knows first, by construction.
+Any amount of polling is chasing a source that is already behind.
+
+RetroArch says so in its own log:
+
+```
+[INFO] [RCHEEVOS] Awarding achievement 12345: Defeat the First Boss
+[INFO] [RCHEEVOS] Achievement 12345 awarded, new score: 4200
+```
+
+Following that file is the only sub-second source available, and it costs no API
+call at all.
+
+### The trade-off, stated plainly
+
+A log format is not an API contract. It can change on any RetroArch update
+without notice or deprecation. Everything about this path is therefore
+best-effort:
+
+- the tap is **optional** (`RA_LOG_TAIL=false`, or simply RetroArch not logging
+  to a file) and the daemon degrades to the sentinel cadence, ~15 s;
+- the parser is a **pure function** over a string (`parseUnlockLines`), covered
+  by tests that pin the shapes observed in RetroArch 1.22.2, so a format change
+  surfaces as a failing test rather than a HUD that quietly stopped reacting;
+- a failure line (`Error awarding achievement …`) is never mistaken for a
+  success — the words differ only in case, so the parser also rejects any line
+  containing `Error`.
+
+It requires `log_to_file = "true"` and `log_verbosity = "true"` in RetroArch.
+Verbose logging is chatty (cores log through it too); `libretro_log_level = "3"`
+trims it to errors if the file grows too fast.
+
+### Following a file that moves under you
+
+`createLogTail` keeps `{ path, offset, inode }` and reads only the delta, capped
+at 256 KB per poll so a backlog is caught up over several ticks instead of in one
+allocation. Four cases have to be right:
+
+| Situation | Signal | Response |
+|---|---|---|
+| First attach | no offset yet | seek to **end** — replaying a finished session would resurrect old unlocks as fresh ones |
+| RetroArch relaunched | `size < offset` (the fixed-name log is truncated) | rewind to 0 and read the new session from the top |
+| Timestamped log rotated | inode changed | same rewind; the path is re-resolved every 30 s, newest file wins |
+| Read cut mid-line or mid-character | — | a carry string holds the partial line; a `StringDecoder` holds a partial UTF-8 sequence, so accented titles survive a split |
+
+### Optimistic display, server reconciliation
+
+A detected id is looked up in the achievement list already held, which supplies
+title, points and badge — so painting the unlock needs no API round trip on the
+path the player is actually watching.
+
+The entry becomes a **pending unlock**, overlaid on top of the last server
+payload at publish time rather than written into it (`applyPendingUnlocks`). The
+server data stays pristine, which is what makes the merge safe:
+
+- when the payload finally reports the unlock, the overlay is simply redundant
+  and drops out — no flicker back to "locked", no double-counted points;
+- an unlock the server never confirms is discarded after 10 minutes, so a single
+  mis-parsed line cannot leave a phantom achievement on screen;
+- the server's own timestamp always wins over the locally invented one.
+
+The server remains the source of truth throughout. The overlay only buys a few
+seconds of phase advance.
+
+```mermaid
+sequenceDiagram
+    participant R as RetroArch (rcheevos)
+    participant F as retroarch.log
+    participant D as ra-hud daemon
+    participant Q as panel
+    participant RA as RetroAchievements
+
+    R->>R: conditions met on emulated RAM
+    R-->>Q: on-screen toast (RetroArch's own)
+    par local path
+        R->>F: "Awarding achievement 12345: …"
+        F->>D: tail reads the delta (≤500 ms)
+        D->>Q: pending unlock overlaid, panel repaints
+    and server path
+        R->>RA: upload unlock
+        D->>RA: sentinel: counters moved
+        RA-->>D: full achievement set
+        D->>D: pending confirmed → overlay drops out
+    end
+```
+
+### What this still cannot do
+
+**Measured progress ("37/100") is out of reach**, and no amount of polling or log
+reading changes that:
+
+- no RA endpoint exposes a user's partial progress on an achievement — the API
+  reports unlocked-or-not and a date, nothing in between;
+- RetroArch never logs it either. It is an `rc_client` event consumed solely to
+  draw the on-screen "Progress Indicator" widget.
+
+The only theoretical route would be to re-evaluate the achievement conditions
+ourselves: read the `MemAddr` definitions from the API and poll emulated RAM
+through the `READ_CORE_MEMORY` command. That means reimplementing the rcheevos
+condition VM, and it is rejected as wildly out of proportion for a HUD. Enable
+RetroArch's own progress tracker instead — see the note on
+`cheevos_appearance_anchor` under *Known limits*.
 
 ## Single instance
 
@@ -333,7 +480,10 @@ screen — otherwise a game change would briefly list the previous game's set.
 |---|---|---|
 | `RA_USERNAME` | — | required |
 | `RA_API_KEY` | — | required; secret, see below |
-| `RA_POLL_INTERVAL_MS` | `60000` | minimum 30000 |
+| `RA_POLL_INTERVAL_MS` | `60000` | summary cadence and game-set backstop; minimum 30000 |
+| `RA_SENTINEL_INTERVAL_MS` | `15000` | cheap counter poll while playing; minimum 5000 |
+| `RA_LOG_TAIL` | `true` | follow RetroArch's log for instant unlocks |
+| `RA_RETROARCH_LOG` | unset | explicit log file; otherwise derived from `retroarch.cfg` |
 | `RA_RECENT_COUNT` | `5` | unlocks shown in the right bar |
 | `RA_STATE_PATH` | `$XDG_STATE_HOME/ra-hud/state.json` | |
 | `RA_COMMAND_PORT` | `55355` | RetroArch's `network_cmd_port` |
@@ -348,22 +498,43 @@ Daemon variables live in `~/.config/ra-hud/env` (mode 600, holds the key).
 Panel variables live in `~/.config/ra-hud/panel.env` — a separate file on
 purpose: the Quickshell process must never receive the API key.
 
-## Polling policy, and why it is slow on purpose
+## Polling policy: spend the budget where things change
 
-RetroArch pushes its rich presence to the RA servers roughly every two minutes.
-That is a hard ceiling on freshness: polling every 5 seconds would return the
-same string 23 times out of 24, and hammer a volunteer-run service for nothing.
-60 s is already faster than the data changes.
+RA publishes no rate limit and sends no `Retry-After`, so the ceiling is unknown
+and the posture is deliberately conservative. The guiding rule is not "poll
+slowly" but **spend requests where information actually changes**, and make the
+expensive ones rare.
 
-Three further reductions:
+Different data has different ceilings:
 
-- **Gating.** No poll at all while RetroArch is not running. The panel is hidden
-  then anyway, and there is nothing to learn.
+- **Rich presence** is uploaded by RetroArch roughly every two minutes. Polling
+  it faster returns the same string over and over, so the summary stays at 60 s.
+- **Unlock counters** change the instant the player earns something. That is
+  worth asking about often — but only through the smallest call available
+  (`API_GetUserProgress`, a few hundred bytes for one game).
+- **The achievement set** is large and only changes when the counters do, so it
+  is fetched on demand instead of on a clock.
+
+Five reductions keep this honest:
+
+- **Gating.** No poll at all while RetroArch is absent or in the menus, and the
+  sentinel is silent while the game is paused — nothing can move, so asking is
+  pure noise.
+- **On-demand escalation.** The expensive call fires on a real signal (local
+  unlock, counters moved, game changed), with a 60 s backstop.
+- **Bursting.** Unlocks arrive in clusters, so any unlock tightens the sentinel
+  to 5 s for one minute, then it relaxes on its own.
 - **Fingerprinting.** `state.json` is rewritten only when a field the panel
-  actually shows has changed, so an unchanged poll costs zero disk writes and
+  actually shows has changed, so an unchanged tick costs zero disk writes and
   zero QML repaints.
-- **Backoff.** Failures double the delay, capped at 10 minutes, and the panel
-  keeps showing the last good values flagged `stale` rather than blanking.
+- **Backoff.** Failures double the delay on *all three* API schedules together —
+  a failure means RA is unreachable, not that one endpoint is unhappy, and
+  letting each retry independently would multiply traffic against a server that
+  is already struggling. Capped at 10 minutes; the panel keeps showing the last
+  good values flagged `stale` rather than blanking.
+
+The floor on `RA_SENTINEL_INTERVAL_MS` (5 s, enforced by the schema) exists so
+that no configuration can turn this into something aggressive by accident.
 
 ## Validation at the boundaries
 
@@ -530,8 +701,9 @@ the core's aspect ratio changes.
 ## Known limits
 
 - **Freshness is capped at ~2 minutes** for rich presence, by RetroArch's own
-  upload cadence. Nothing on our side can improve it; only a local source could,
-  and RetroArch exposes none.
+  upload cadence. Nothing on our side can improve it: the string is computed by
+  RetroArch and only ever uploaded, never exposed locally. Unlocks are *not*
+  bound by this — they have a local source, see *Instant unlocks*.
 - **The panel needs network.** Offline, it shows the last known state marked
   `stale`.
 - **Hardcore lags a mid-session toggle.** The mode comes from `retroarch.cfg`,
@@ -545,10 +717,16 @@ the core's aspect ratio changes.
   "Final Fantasy IV" and "Final Fantasy II" are not told apart. Harmless in
   practice — the mismatch only delays clearing the `syncing` placeholder until
   RA's own data catches up.
-- **No per-achievement "primed" state.** RetroArch's challenge indicators know
-  which achievement is about to trigger; the web API does not expose it. Those
-  indicators remain worth enabling in RetroArch itself, positioned into the bars
-  via `cheevos_appearance_anchor` and `cheevos_appearance_padding_*`.
+- **No per-achievement "primed" or measured state.** RetroArch's challenge
+  indicators know which achievement is about to trigger, and its progress tracker
+  knows you are at 37/100 — neither is exposed by the web API, and neither is
+  written to the log. Both remain worth enabling in RetroArch itself. Their
+  position is set by `cheevos_appearance_anchor` (`0`–`5`, in the order top-left,
+  top-centre, top-right, bottom-left, bottom-centre, bottom-right) plus
+  `cheevos_appearance_padding_*` once `cheevos_appearance_padding_auto` is off.
+  Note that a single anchor drives both the notifications and the leaderboard
+  trackers, which RetroArch places mirrored from it — so moving one moves the
+  other. See *Instant unlocks → What this still cannot do*.
 - **Multi-monitor**: with `RA_HUD_SCREEN` unset the bars are drawn on every
   screen. Set it to the output RetroArch uses — `video_monitor_index = "2"` in
   retroarch.cfg corresponds to `DP-2` on this setup; confirm with
@@ -560,9 +738,13 @@ the core's aspect ratio changes.
   Quickshell panel at ~119-134 MB (Qt6 plus decoded badge images), so roughly
   200 MB together. That is fine on a desktop; it would not be on the 2 GB VPS
   envelope used elsewhere in these projects.
-- **Idle CPU**: ~0.21 % of one core while logged in with RetroArch closed, or
-  about 1.5 minutes of CPU per 12 h session. Almost all of it is the two-second
-  presence check; see "The cost of asking, every two seconds".
+- **CPU**: ~0.21 % of one core idle with RetroArch closed, and **0.07 %
+  measured over 40 s with a game loaded** on the 500 ms dispatch loop (30 ms of
+  CPU for 40 s of wall clock). Counter-intuitively the idle case is the more
+  expensive one: with RetroArch closed the presence check falls through to
+  scanning `/proc` every 15 s, whereas a live session is answered by one UDP
+  round trip. The 500 ms loop itself is a few `Date.now()` comparisons plus one
+  `stat`; it does not register. See "The cost of asking, every two seconds".
 
 ## Operations
 

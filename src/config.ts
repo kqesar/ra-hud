@@ -15,6 +15,20 @@ const envSchema = z.object({
   RA_USERNAME: z.string().min(1, "RA_USERNAME is required"),
   RA_API_KEY: z.string().min(8, "RA_API_KEY looks too short to be a web API key"),
   RA_POLL_INTERVAL_MS: z.coerce.number().int().min(30_000).default(60_000),
+  /**
+   * Cadence of the cheap "did anything move?" call, while a game is actually
+   * being played. The floor is deliberate: RA publishes no rate limit and sends
+   * no Retry-After, so the config must not allow something aggressive by
+   * accident.
+   */
+  RA_SENTINEL_INTERVAL_MS: z.coerce.number().int().min(5_000).default(15_000),
+  /** Follow RetroArch's log for instant unlocks. Off = poll-only behaviour. */
+  RA_LOG_TAIL: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** Explicit log file, when RetroArch's own settings cannot be trusted. */
+  RA_RETROARCH_LOG: z.string().min(1).optional(),
   RA_RECENT_COUNT: z.coerce.number().int().min(0).max(50).default(5),
   RA_STATE_PATH: z.string().min(1).optional(),
   // RetroArch's UDP command interface (network_cmd_port in retroarch.cfg).
@@ -36,6 +50,9 @@ export type Config = {
   username: string;
   apiKey: string;
   pollIntervalMs: number;
+  sentinelIntervalMs: number;
+  logTail: boolean;
+  logPath?: string;
   recentCount: number;
   statePath: string;
   commandPort: number;
@@ -61,6 +78,9 @@ export function loadConfig(): Config {
     username: env.RA_USERNAME,
     apiKey: env.RA_API_KEY,
     pollIntervalMs: env.RA_POLL_INTERVAL_MS,
+    sentinelIntervalMs: env.RA_SENTINEL_INTERVAL_MS,
+    logTail: env.RA_LOG_TAIL,
+    ...(env.RA_RETROARCH_LOG ? { logPath: env.RA_RETROARCH_LOG } : {}),
     recentCount: env.RA_RECENT_COUNT,
     statePath: env.RA_STATE_PATH ?? defaultStatePath(),
     commandPort: env.RA_COMMAND_PORT,

@@ -14,6 +14,12 @@ sort choices persist across restarts.
 The panel appears only while a game is actually loaded — not in the RetroArch
 menus — and RetroArch keeps exclusive fullscreen throughout.
 
+Unlocks show up as they happen rather than on the next poll: an unlock is
+computed locally by RetroArch, so `ra-hud` follows RetroArch's own log and paints
+it immediately, then reconciles against the RA servers. Turn that off and it
+falls back to a cheap 15-second counter poll — see
+[docs/architecture.md](docs/architecture.md#instant-unlocks-reading-retroarchs-log).
+
 ## Requirements
 
 - KDE Plasma / Wayland (validated on KWin 6.7.4)
@@ -23,6 +29,10 @@ menus — and RetroArch keeps exclusive fullscreen throughout.
 - RetroArch with `network_cmd_enable = "true"` (recommended — see
   [docs/architecture.md](docs/architecture.md#retroarchs-command-interface-is-unauthenticated-and-world-reachable)
   for the security trade-off)
+- For instant unlocks (optional): `log_to_file = "true"` and
+  `log_verbosity = "true"` in RetroArch's *Settings → Logging*. Set these through
+  the menu — RetroArch rewrites its config on exit and overwrites edits made
+  while it runs.
 
 ## Setup
 

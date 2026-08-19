@@ -1,5 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { createSocket } from "node:dgram";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
 
 /**
  * What RetroArch is doing right now.
@@ -205,19 +207,102 @@ export function retroarchConfigCandidates(home: string): string[] {
   ];
 }
 
+/** Keys read out of retroarch.cfg. Everything else in the file is ignored. */
+const WANTED_KEYS = [
+  HARDCORE_KEY,
+  "log_to_file",
+  "log_to_file_timestamp",
+  "log_dir",
+] as const;
+
+export type RetroarchSettings = {
+  /** Session mode, or null when the key is absent or the file unreadable. */
+  hardcore: boolean | null;
+  /** RetroArch mirrors its log to a file only when this is on. */
+  logToFile: boolean;
+  /** One timestamped file per launch, instead of a fixed `retroarch.log`. */
+  logTimestamped: boolean;
+  /** Directory the log lands in, `~` already expanded. Null if undeterminable. */
+  logDir: string | null;
+};
+
+const UNKNOWN_SETTINGS: RetroarchSettings = {
+  hardcore: null,
+  logToFile: false,
+  logTimestamped: false,
+  logDir: null,
+};
+
 let resolvedConfigPath: string | null = null;
 let configMtimeMs = -1;
-let cachedHardcore: boolean | null = null;
+let cachedSettings: RetroarchSettings = UNKNOWN_SETTINGS;
 
 /**
- * Read the hardcore flag, re-parsing only when the file's mtime moves.
+ * RetroArch's own HOME, which is what it expands a leading `~` against.
+ *
+ * It is not necessarily the user's: the portable AppImage layout keeps a private
+ * home next to the image, so `log_dir = "~/.config/retroarch/logs"` resolves
+ * inside `RetroArch.AppImage.home`, not inside `$HOME`. Recover it from the
+ * config path we actually found rather than assuming `homedir()`.
+ */
+function retroarchHome(configPath: string, fallback: string): string {
+  const marker = "/.config/retroarch/retroarch.cfg";
+  return configPath.endsWith(marker) ? configPath.slice(0, -marker.length) : fallback;
+}
+
+function asBool(value: string | undefined): boolean {
+  return value === "true";
+}
+
+function parseSettings(content: string, configPath: string): RetroarchSettings {
+  const values = new Map<string, string>();
+
+  // One pass over the file for every key at once: the config is ~4000 lines and
+  // a regex per key would walk it four times.
+  for (const line of content.split("\n")) {
+    const match = /^\s*([a-z0-9_]+)\s*=\s*"?(.*?)"?\s*$/.exec(line);
+    if (!match) continue;
+    const [, key, value] = match;
+    if (key && WANTED_KEYS.includes(key as (typeof WANTED_KEYS)[number])) {
+      values.set(key, value ?? "");
+    }
+  }
+
+  const hardcoreRaw = values.get(HARDCORE_KEY);
+  const home = retroarchHome(configPath, homedir());
+  const configDir = dirname(configPath);
+  const rawLogDir = values.get("log_dir")?.trim();
+
+  let logDir: string;
+  if (!rawLogDir) {
+    // RetroArch's own default when the key is empty.
+    logDir = join(configDir, "logs");
+  } else if (rawLogDir.startsWith("~/")) {
+    logDir = join(home, rawLogDir.slice(2));
+  } else if (isAbsolute(rawLogDir)) {
+    logDir = rawLogDir;
+  } else {
+    logDir = join(configDir, rawLogDir);
+  }
+
+  return {
+    hardcore:
+      hardcoreRaw === "true" ? true : hardcoreRaw === "false" ? false : null,
+    logToFile: asBool(values.get("log_to_file")),
+    logTimestamped: asBool(values.get("log_to_file_timestamp")),
+    logDir,
+  };
+}
+
+/**
+ * Read the settings ra-hud cares about, re-parsing only when the mtime moves.
  *
  * Called on the presence loop (every 2 s, forever), so the steady-state cost has
- * to be one `stat` -- not a read and a regex.
+ * to be one `stat` -- not a read and four regexes.
  */
-export async function readHardcoreMode(
+export async function readRetroarchSettings(
   candidates: string[],
-): Promise<boolean | null> {
+): Promise<RetroarchSettings> {
   const paths = resolvedConfigPath ? [resolvedConfigPath] : candidates;
 
   for (const path of paths) {
@@ -235,19 +320,17 @@ export async function readHardcoreMode(
     }
 
     resolvedConfigPath = path;
-    if (mtimeMs === configMtimeMs) return cachedHardcore;
+    if (mtimeMs === configMtimeMs) return cachedSettings;
 
     try {
       const content = await readFile(path, "utf8");
-      const match = new RegExp(`^\\s*${HARDCORE_KEY}\\s*=\\s*"?(true|false)"?`, "m")
-        .exec(content);
       configMtimeMs = mtimeMs;
-      cachedHardcore = match ? match[1] === "true" : null;
-      return cachedHardcore;
+      cachedSettings = parseSettings(content, path);
+      return cachedSettings;
     } catch {
-      return cachedHardcore;
+      return cachedSettings;
     }
   }
 
-  return null;
+  return UNKNOWN_SETTINGS;
 }

@@ -60,6 +60,14 @@ const awardedEntrySchema = z
   })
   .loose();
 
+/**
+ * `API_GetUserProgress` returns exactly these counters, keyed by game id as a
+ * string. Same shape as the summary's `Awarded` entries, so the schema is shared
+ * rather than duplicated -- one place to fix if RA ever retypes a field.
+ */
+export const userProgressSchema = phpMap(awardedEntrySchema);
+export type GameCounters = z.infer<typeof awardedEntrySchema>;
+
 const recentAchievementSchema = z
   .object({
     ID: numeric,
@@ -240,6 +248,34 @@ export async function fetchGameProgress(
 ): Promise<GameProgress> {
   const body = await getJson(buildGameProgressUrl(config, gameId), signal);
   return parseOrThrow(gameProgressSchema, body, "game progress");
+}
+
+/**
+ * Counters for one game, and nothing else -- the cheapest question RA answers.
+ *
+ * This is the sentinel of the polling layer: a few hundred bytes asking "did
+ * anything move?", so that the heavy `API_GetGameInfoAndUserProgress` is only
+ * spent when the answer is yes. Polling the cheap call often and the expensive
+ * one on demand is what lets the panel react in seconds while making *fewer*
+ * large requests than a flat one-minute cadence did.
+ *
+ * The response is a map keyed by game id as a string, and its entries have the
+ * exact shape of the `Awarded` map in the user summary -- hence the schema reuse.
+ */
+export async function fetchUserGameProgress(
+  config: Config,
+  gameId: number,
+  signal?: AbortSignal,
+): Promise<GameCounters | null> {
+  const url = new URL(`${API_BASE}/API_GetUserProgress.php`);
+  url.searchParams.set("u", config.username);
+  url.searchParams.set("y", config.apiKey);
+  url.searchParams.set("i", String(gameId));
+
+  const body = await getJson(url.toString(), signal);
+  const map = parseOrThrow(userProgressSchema, body, "user game progress");
+  // A game RA has no record of yields an entry-less map rather than an error.
+  return map[String(gameId)] ?? null;
 }
 
 /**
