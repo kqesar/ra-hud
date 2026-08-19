@@ -132,7 +132,7 @@ test("assembles rich presence and trackers from a cached patch and a RAM snapsho
   assert.match(reading.memory.reason ?? "", /^unreadable: /);
   assert.equal(reading.richPresence, memory.expectedRichPresence);
 
-  // Closest to done first: 3/4, then 1/2, then 8/24.
+  // Closest to done first, capped at three: 3/4, 1/2, 8/24, then 0/6 is cut.
   assert.deepEqual(
     reading.trackers.map((tracker) => `${tracker.current}/${tracker.target} ${tracker.title}`),
     ["3/4 Vault Plunderer", "1/2 Sealed Door", "8/24 Sigil Collector"],
@@ -185,7 +185,7 @@ test("an achievement already earned in the mode being played shows no tracker", 
   ];
   assert.deepEqual(
     live.reading(earnedInHardcore, true).trackers.map((t) => t.title),
-    ["Sealed Door", "Sigil Collector"],
+    ["Sealed Door", "Sigil Collector", "Empty Cellar"],
   );
 
   // The same unlock in softcore does not count while playing hardcore.

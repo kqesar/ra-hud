@@ -121,7 +121,13 @@ export function readTrackers(
       continue;
     }
     if (!measured || !measured.gated) continue;
-    if (measured.current <= 0 || measured.current > measured.target) continue;
+    // A zero counter is shown, not hidden. RetroArch's own indicator is
+    // transient and only appears when the value moves, which is precisely the
+    // behaviour this HUD exists to replace: walking into a dungeon and being
+    // told "0/13 chests here" is the most useful moment the tracker has. The
+    // gate above is what keeps other dungeons' counters off screen -- suppressing
+    // zeroes as well hid the tracker for every freshly entered room.
+    if (measured.current < 0 || measured.current > measured.target) continue;
     readings.push({ id: tracker.id, current: measured.current, target: measured.target });
   }
 

@@ -101,7 +101,11 @@ Item {
       visible: row.fraction >= 0
 
       Rectangle {
-        width: Math.max(2, parent.width * Math.min(1, Math.max(0, row.fraction)))
+        // A minimum width keeps a barely-started bar visible, but zero has to
+        // read as zero: a sliver on "0/13" says you have already found one.
+        width: row.fraction <= 0
+          ? 0
+          : Math.max(2, parent.width * Math.min(1, row.fraction))
         height: parent.height
         radius: parent.radius
         color: row.accent

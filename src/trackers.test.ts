@@ -47,6 +47,7 @@ test("compiles the measured achievements and refuses the hit-counting one", () =
 
   assert.deepEqual(titles, [
     "Deep Vault",
+    "Empty Cellar",
     "Library Plunderer",
     "Sealed Door",
     "Sigil Collector",
@@ -83,10 +84,22 @@ test("reads the live counters from the snapshot", () => {
   }));
 
   assert.deepEqual(readings.sort((a, b) => a.title.localeCompare(b.title)), [
+    { title: "Empty Cellar", progress: "0/6" },
     { title: "Sealed Door", progress: "1/2" },
     { title: "Sigil Collector", progress: "8/24" },
     { title: "Vault Plunderer", progress: "3/4" },
   ]);
+});
+
+/**
+ * The bug this pins: a counter at zero was being suppressed, so walking into a
+ * dungeon showed nothing at all until the first chest was opened -- the single
+ * moment the tracker is most useful. Hiding other rooms' counters is the gate's
+ * job, not the value's.
+ */
+test("a gated counter still at zero is shown, not hidden", () => {
+  const compiled = compileTrackers([byTitle("Empty Cellar")]);
+  assert.deepEqual(readTrackers(compiled, peek), [{ id: 9008, current: 0, target: 6 }]);
 });
 
 test("an alt group is split without cutting a 0xS operand in half", () => {
@@ -108,7 +121,7 @@ test("an unreadable address drops one tracker, not the whole set", () => {
   assert.ok(compiled.some((tracker) => tracker.title === "Deep Vault"));
   const read = readTrackers(compiled, peek);
   assert.ok(!read.some((reading) => reading.id === 9006));
-  assert.equal(read.length, 3, "the other three still report");
+  assert.equal(read.length, 4, "the others still report");
 });
 
 test("declares every address it needs, with the right width", () => {

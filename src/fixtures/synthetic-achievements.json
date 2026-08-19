@@ -70,6 +70,16 @@
   "Type": null
  },
  {
+  "ID": 9008,
+  "Title": "Empty Cellar",
+  "Description": "Open every chest in the cellar, none of which you have found yet.",
+  "MemAddr": "Q:0xH0100!=85_0xH0101=3_A:0xQ0230_M:0xQ0231=6",
+  "Points": 10,
+  "BadgeName": "900008",
+  "Flags": 3,
+  "Type": "missable"
+ },
+ {
   "ID": 101000001,
   "Title": "Warning: Unknown Emulator",
   "Description": "Injected by RetroAchievements into every set.",

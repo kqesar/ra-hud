@@ -21,7 +21,7 @@ correctness: **every construct real sets actually use**.
 | Fixture | What it pins |
 | --- | --- |
 | `synthetic-richpresence.txt` | conditional display lines with `OrNext`, a 16-bit spaced read (`0x 0102`), lookup tables with a `*` fallback, `@Macro` rendering, `*0.125` scaling, the `A:x/x` "1 if non-zero" idiom, `0xK` bitcount |
-| `synthetic-achievements.json` | a `MeasuredIf` gate, an `AddSource` chain of bit reads, a measurement gated to the wrong area, a hit target that must be **refused**, an alt group whose separator collides with the `0xS` prefix, RA's injected high-id entry, and an achievement reading an address outside the snapshot |
+| `synthetic-achievements.json` | a `MeasuredIf` gate, an `AddSource` chain of bit reads, a measurement gated to the wrong area, **a gated measurement still at zero**, a hit target that must be **refused**, an alt group whose separator collides with the `0xS` prefix, RA's injected high-id entry, and an achievement reading an address outside the snapshot |
 | `synthetic-memory.json` | the RAM those two are evaluated against, plus the expected rich-presence string |
 
 `synthetic-memory.json` covers `0x0000-0x03ff` only, while one achievement points

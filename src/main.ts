@@ -55,6 +55,8 @@ const config = loadConfig();
  *   game set   on demand -- the expensive call, spent only when something moved.
  */
 const LOOP_MS = 250;
+/** Memory cadence while the emulator is stopped: a heartbeat, not a poll. */
+const PAUSED_MEMORY_INTERVAL_MS = 1_000;
 const PRESENCE_POLL_MS = 2_000;
 const MAX_BACKOFF_MS = 10 * 60_000;
 /**
@@ -499,10 +501,14 @@ async function refreshLive(
     lastPausedState = status.paused;
     live.setPaused(status.paused, now);
   }
-  if (status.paused) return;
 
+  // Paused slows the read down; it does not stop it. Skipping entirely was a
+  // bug: `pause_nonactive` is on by default, so RetroArch reports PAUSED
+  // whenever its window loses focus, and the trackers then never appeared at
+  // all for a player who alt-tabbed before the first read. A save state can
+  // also rewrite memory while the emulator is stopped.
   if (now < nextMemoryAt) return;
-  nextMemoryAt = now + config.memoryIntervalMs;
+  nextMemoryAt = now + (status.paused ? PAUSED_MEMORY_INTERVAL_MS : config.memoryIntervalMs);
   await live.poll(now);
 }
 
