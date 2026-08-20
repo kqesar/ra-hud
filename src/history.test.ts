@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { History, NO_LEADERBOARD_STATS } from "./history.ts";
+
+/**
+ * Everything runs against `:memory:`.
+ *
+ * The point of choosing SQLite over a JSONL journal was that the aggregates are
+ * a query; testing them through the real engine rather than a hand-rolled fake
+ * is what makes that choice worth anything.
+ */
+function open(): History {
+  return History.open(":memory:");
+}
+
+const SESSION = { gameId: 355, system: "super_nes", game: "Vault Quest", hardcore: true };
+
+const BOSS = 65174;
+
+/** One complete attempt: RetroArch's start line, then its submit line. */
+function attempt(history: History, at: number, valueMs: number | null, raw: number): void {
+  history.attemptStarted(BOSS, at);
+  history.attemptClosed(
+    BOSS,
+    "submitted",
+    { value: raw, valueMs, formatted: "x" },
+    at + 1000,
+  );
+}
+
+test("a fresh database migrates itself and reopening is a no-op", () => {
+  const history = open();
+  history.startSession(SESSION, 1000);
+  assert.deepEqual(history.sessionStats(1000), { unlocks: 0, points: 0, elapsedMs: 0 });
+  history.close(2000);
+
+  // The second open runs `migrate` again against a database already at the
+  // current revision. Getting this wrong is how a forward-only scheme turns into
+  // "CREATE TABLE session" failing on every start after the first.
+  const second = open();
+  second.startSession(SESSION, 1000);
+  second.close(2000);
+});
+
+test("aggregates a session's attempts at one leaderboard", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+
+  attempt(history, 10_000, 16_100, 966);
+  attempt(history, 20_000, 14_500, 870);
+  attempt(history, 30_000, 15_000, 900);
+
+  const stats = history.statsFor(BOSS);
+  assert.equal(stats.attempts, 3);
+  assert.equal(stats.bestMs, 14_500, "lower is better on a speedrun board");
+  assert.equal(stats.medianMs, 15_000);
+  // Oldest first: the sparkline reads left to right like a timeline.
+  assert.deepEqual(stats.recent, [966, 870, 900]);
+  history.close();
+});
+
+test("a board where more is better takes the other end of the range", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+  attempt(history, 10_000, 1000, 1000);
+  attempt(history, 20_000, 4000, 4000);
+
+  assert.equal(history.statsFor(BOSS, false).bestMs, 4000);
+  history.close();
+});
+
+test("a cancelled attempt counts as a try but contributes no result", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+
+  history.attemptStarted(BOSS, 10_000);
+  history.attemptClosed(
+    BOSS,
+    "canceled",
+    { value: null, valueMs: null, formatted: null },
+    12_000,
+  );
+  attempt(history, 20_000, 16_100, 966);
+
+  const stats = history.statsFor(BOSS);
+  // Most attempts at a boss end in a reset, and "your fourth try" has to count
+  // them or the figure describes a different evening than the one you had.
+  assert.equal(stats.attempts, 2);
+  assert.equal(stats.bestMs, 16_100);
+  // One result is a reading, not a distribution.
+  assert.equal(stats.medianMs, null);
+  assert.deepEqual(stats.recent, [966]);
+  history.close();
+});
+
+test("a board with no time format records tries but no milliseconds", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+  attempt(history, 10_000, null, 4200);
+  attempt(history, 20_000, null, 5100);
+
+  const stats = history.statsFor(BOSS);
+  assert.equal(stats.attempts, 2);
+  assert.equal(stats.bestMs, null);
+  assert.equal(stats.medianMs, null);
+  // The sparkline still works: it normalises over its own range, so a score is
+  // as plottable as a time.
+  assert.deepEqual(stats.recent, [4200, 5100]);
+  history.close();
+});
+
+test("a session with no attempt at a leaderboard reports nothing about it", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+  assert.deepEqual(history.statsFor(BOSS), {
+    attempts: 0,
+    bestMs: null,
+    medianMs: null,
+    recent: [],
+  });
+  history.close();
+});
+
+test("the same unlock reported twice is counted once", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+
+  // The log tap gets there first; the server payload repeats it minutes later.
+  history.recordUnlock({ achievementId: 1, points: 25, hardcore: true }, 5000);
+  history.recordUnlock({ achievementId: 1, points: 25, hardcore: true }, 90_000);
+  history.recordUnlock({ achievementId: 2, points: 10, hardcore: true }, 95_000);
+
+  assert.deepEqual(history.sessionStats(100_000), {
+    unlocks: 2,
+    points: 35,
+    elapsedMs: 100_000,
+  });
+  history.close();
+});
+
+test("a new session starts from zero and does not see the previous one", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+  attempt(history, 10_000, 16_100, 966);
+  history.recordUnlock({ achievementId: 1, points: 25, hardcore: true }, 11_000);
+
+  history.startSession({ ...SESSION, game: "Other Quest" }, 60_000);
+
+  assert.deepEqual(history.statsFor(BOSS), NO_LEADERBOARD_STATS);
+  assert.deepEqual(history.sessionStats(60_000), {
+    unlocks: 0,
+    points: 0,
+    elapsedMs: 0,
+  });
+  history.close();
+});
+
+test("events arriving with no session open are dropped, not thrown", () => {
+  // A leaderboard line can land between two games, or before the first one.
+  // The daemon must not have to guard every call site.
+  const history = open();
+  history.attemptStarted(BOSS, 1000);
+  history.recordUnlock({ achievementId: 1, points: 25, hardcore: true }, 1000);
+  history.noteSessionGame(355);
+
+  assert.deepEqual(history.statsFor(BOSS), NO_LEADERBOARD_STATS);
+  assert.deepEqual(history.sessionStats(2000), { unlocks: 0, points: 0, elapsedMs: 0 });
+  history.close();
+});
+
+test("restarting an attempt without cancelling closes only the newest", () => {
+  // RetroArch can re-announce a start without a cancel in between. Closing every
+  // open row would turn one result into several.
+  const history = open();
+  history.startSession(SESSION, 0);
+
+  history.attemptStarted(BOSS, 10_000);
+  history.attemptStarted(BOSS, 20_000);
+  history.attemptClosed(
+    BOSS,
+    "submitted",
+    { value: 966, valueMs: 16_100, formatted: "0:16.10" },
+    30_000,
+  );
+
+  const stats = history.statsFor(BOSS);
+  assert.equal(stats.attempts, 2);
+  assert.deepEqual(stats.recent, [966], "one submit, one result");
+  history.close();
+});

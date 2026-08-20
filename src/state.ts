@@ -8,6 +8,7 @@ import {
   type GameProgress,
   type UserSummary,
 } from "./ra-api.ts";
+import { NO_MISSABLES, type HudMissables } from "./missables.ts";
 import type { Config } from "./config.ts";
 
 /**
@@ -17,7 +18,7 @@ import type { Config } from "./config.ts";
  * them. `schemaVersion` exists so an older running panel can refuse a payload
  * it does not understand rather than draw nonsense.
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 8;
 
 export type HudAchievement = {
   id: number | null;
@@ -117,6 +118,44 @@ export type HudLeaderboard = {
   /** Pre-formatted value for a RAM-backed leaderboard, else null. */
   value: string | null;
   exact: boolean;
+  /**
+   * What this session already knows about this leaderboard -- see
+   * `src/history.ts`. RA keeps only your personal best, so "third try tonight,
+   * two seconds off your best of the evening" exists nowhere else.
+   *
+   * These move when an attempt opens or closes, never while one runs, which is
+   * what makes them safe to fingerprint alongside the anchor.
+   */
+  attempts: number;
+  bestMs: number | null;
+  medianMs: number | null;
+  /** Raw submitted values this session, oldest first, for the sparkline. */
+  recent: number[];
+};
+
+/**
+ * One achievement the radar puts within reach: every condition of its trigger is
+ * satisfied but a handful.
+ *
+ * `conditions` is the missing conditions in the set author's own words, taken
+ * from RA's code notes (`src/code-notes.ts`) -- `Bombs possessed ↑` rather than
+ * `0xH00f343>d0xH00f343`. A row whose conditions cannot all be named that way is
+ * not published at all: an expression the player cannot read is not a hint, and
+ * on screen it reads as a bug in the panel.
+ */
+export type HudNearby = {
+  id: number;
+  title: string;
+  description: string;
+  badgeUrl: string | null;
+  url: string;
+  /** "missable" | "progression" | "win_condition" | "" */
+  type: string;
+  /** Conditions still false. 1 is the interesting case. */
+  unmet: number;
+  /** Conditions judged in total, so `unmet` reads as a fraction. */
+  total: number;
+  conditions: string[];
 };
 
 /** RA's "Progression Status": one row per console. */
@@ -148,7 +187,13 @@ export type HudState = {
    * What RetroArch itself reports for the current session. Known instantly,
    * unlike the RA payload which lags by up to ~2 minutes.
    */
-  session: { system: string; game: string; startedAt: string } | null;
+  session: {
+    system: string;
+    game: string;
+    startedAt: string;
+    /** What this sitting has produced so far. See `src/history.ts`. */
+    stats: { unlocks: number; points: number; elapsedMs: number };
+  } | null;
   /**
    * True while RA still describes the *previous* game: content is loaded but
    * the server has not seen a rich presence update for this session yet.
@@ -212,6 +257,16 @@ export type HudState = {
   leaderboards: HudLeaderboard[];
   /** Achievements currently primed: live attempts that can still succeed. */
   challenges: HudChallenge[];
+  /**
+   * Achievements a condition or two away from firing. Empty unless the radar is
+   * on -- it is off by default, see `RA_PROXIMITY` in `src/config.ts`.
+   */
+  nearby: HudNearby[];
+  /**
+   * One-shot achievements you are probably past. A pace estimate, never a
+   * lockout proof -- see the header of `src/missables.ts`.
+   */
+  missables: HudMissables;
   /**
    * Whether emulated RAM is readable, and why not when it is not. Trackers and
    * local rich presence both depend on it, so a panel showing neither can be
@@ -313,6 +368,8 @@ export function toHudState(
     trackers: [],
     leaderboards: [],
     challenges: [],
+    nearby: [],
+    missables: NO_MISSABLES,
     memory: { available: false, reason: null },
     consoles: [],
   };
@@ -547,7 +604,6 @@ export function stateFingerprint(state: HudState): string {
   return JSON.stringify({
     running: state.retroarchRunning,
     content: state.contentLoaded,
-    session: state.session?.game ?? null,
     syncing: state.syncing,
     game: state.game?.id ?? null,
     rp: state.game?.richPresence ?? "",
@@ -563,9 +619,20 @@ export function stateFingerprint(state: HudState): string {
     // advances the display itself.
     trackers: state.trackers.map((t) => `${t.id}:${t.current}/${t.target}`),
     leaderboards: state.leaderboards.map(
-      (l) => `${l.id}:${l.anchorAt}:${l.running}:${l.value ?? ""}`,
+      (l) => `${l.id}:${l.anchorAt}:${l.running}:${l.value ?? ""}:${l.attempts}`,
     ),
     challenges: state.challenges.map((c) => c.id),
+    // The count, not the raw conditions: the expressions behind a row are fixed
+    // for the lifetime of the set, so only the count can actually change.
+    nearby: state.nearby.map((n) => `${n.id}:${n.unmet}`),
+    // Attempt totals move when an attempt opens or closes -- a handful of times
+    // an evening -- so they cost nothing here, unlike the running clock.
+    session: state.session
+      ? `${state.session.game}:${state.session.stats.unlocks}:${state.session.stats.points}`
+      : null,
+    // Only the flagged ids: the medians behind them are static, so a change here
+    // means the set of warnings changed, which is the only thing worth a repaint.
+    missables: state.missables.behind.map((m) => m.id),
     memory: state.memory.available,
     rank: state.profile.rank,
     points: state.profile.totalPoints,

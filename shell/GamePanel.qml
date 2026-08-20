@@ -88,6 +88,56 @@ Item {
       }
     }
 
+    // ---- this sitting ------------------------------------------------------
+    // The one figure neither RA nor state.json keeps: RA stores lifetime totals
+    // and a personal best, the state file is a snapshot. Written by the daemon's
+    // local session log -- see src/history.ts.
+    Item {
+      id: sessionLine
+      width: parent.width
+      height: visible ? sessionText.implicitHeight : 0
+      visible: !HudState.syncing && HudState.sessionStats !== null
+        && HudState.session !== null && sessionLine.elapsedMs > 60000
+
+      property double now: Date.now()
+      readonly property double elapsedMs: HudState.session
+        ? sessionLine.now - Date.parse(HudState.session.startedAt)
+        : 0
+
+      /**
+       * The clock is advanced here, not by the daemon, for the same reason the
+       * leaderboard timers are: `elapsedMs` in the state file would have to be
+       * fingerprinted to be trusted, and a value that moves every tick would
+       * rewrite state.json four times a second purely to age a number. The
+       * daemon publishes `startedAt`, which does not move.
+       *
+       * A minute's resolution is all the text has -- "1 h 12" -- so the timer is
+       * correspondingly lazy.
+       */
+      Timer {
+        interval: 30000
+        repeat: true
+        running: HudState.active && HudState.session !== null
+        onTriggered: sessionLine.now = Date.now()
+      }
+
+      Text {
+        id: sessionText
+        width: parent.width
+        text: {
+          const s = HudState.sessionStats;
+          if (!s) return "";
+          let line = "Session · " + Fmt.playtime(sessionLine.elapsedMs / 1000);
+          // "succès" is invariable; only the points figure needs the count.
+          if (s.unlocks > 0) line += " · " + s.unlocks + " succès · " + s.points + " pts";
+          return line;
+        }
+        color: Theme.textDim
+        font.pixelSize: Theme.fontTiny
+        elide: Text.ElideRight
+      }
+    }
+
     // ---- what is in progress right now -----------------------------------
     // RetroArch draws its own progress indicator and leaderboard trackers in a
     // screen corner the right bar now covers, so the HUD has to carry them. The
@@ -143,6 +193,11 @@ Item {
                 ? liveBlock.now - Date.parse(modelData.anchorAt)
                 : modelData.elapsedMs)
           fraction: -1
+          // How this attempt sits against the evening's others. The daemon keeps
+          // the log; RA only ever knew your all-time best.
+          note: Fmt.attemptNote(modelData.attempts, modelData.bestMs,
+                                modelData.medianMs)
+          spark: modelData.recent || []
         }
       }
 
@@ -177,6 +232,113 @@ Item {
           figure: modelData.current + "/" + modelData.target
           fraction: modelData.target > 0 ? modelData.current / modelData.target : -1
         }
+      }
+    }
+
+    // ---- one condition away ------------------------------------------------
+    // The proximity radar. Off unless RA_PROXIMITY is set, and empty most of the
+    // time by design: almost every trigger in a set is unmet simply because you
+    // are elsewhere in the game, so only the ones a single condition short of
+    // firing get here. See src/proximity.ts for the two filters that decide.
+    Column {
+      id: nearbyBlock
+      width: parent.width
+      spacing: 6
+      visible: !HudState.syncing && HudState.nearby.length > 0
+
+      Item { width: 1; height: 2 }
+
+      Text {
+        text: "À PORTÉE"
+        color: Theme.ok
+        font.pixelSize: Theme.fontTiny
+        font.letterSpacing: 1.2
+      }
+
+      Repeater {
+        model: HudState.nearby
+
+        TrackerRow {
+          width: nearbyBlock.width
+          badgeUrl: modelData.badgeUrl || ""
+          title: modelData.title
+          // What is still missing, named with the set author's own words for
+          // those addresses (RA's code notes -- see src/code-notes.ts). This is
+          // the actionable half, so it stays on screen; the achievement's own
+          // description moves to the hover line.
+          note: (modelData.conditions || []).join("   ")
+          subtitle: modelData.description
+          url: modelData.url || ""
+          accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.ok
+          figure: modelData.unmet === 1
+            ? "1 condition"
+            : modelData.unmet + " conditions"
+          // Conditions already satisfied, out of the ones judged. Not progress
+          // through the achievement -- conditions are not steps -- but it does
+          // say how much of the trigger is currently holding.
+          fraction: modelData.total > 0
+            ? (modelData.total - modelData.unmet) / modelData.total
+            : -1
+        }
+      }
+
+      Text {
+        width: parent.width
+        text: "conditions restantes, estimées entre deux lectures mémoire"
+        color: Theme.textDim
+        font.pixelSize: Theme.fontTiny
+        wrapMode: Text.WordWrap
+      }
+
+    }
+
+    // ---- missables you are probably past ----------------------------------
+    // Deliberately worded as a pace estimate, never as a loss: the daemon
+    // compares your position on RA's median clock against when most players
+    // unlocked these, which cannot prove the run has closed the door. See the
+    // header of src/missables.ts. Overstating it once would make the whole
+    // block ignorable forever.
+    Column {
+      id: missableBlock
+      width: parent.width
+      spacing: 6
+      visible: !HudState.syncing && HudState.missablesBehind.length > 0
+
+      Item { width: 1; height: 2 }
+
+      Text {
+        text: "SANS RETOUR · PROBABLEMENT PASSÉ"
+        color: Theme.warn
+        font.pixelSize: Theme.fontTiny
+        font.letterSpacing: 1.2
+      }
+
+      Repeater {
+        model: HudState.missablesBehind
+
+        TrackerRow {
+          width: missableBlock.width
+          badgeUrl: modelData.badgeUrl || ""
+          title: modelData.title
+          subtitle: modelData.description
+          url: modelData.url || ""
+          accent: Theme.warn
+          // The median, not a countdown: it says when players usually have it,
+          // which is the only thing the underlying statistic supports.
+          figure: "~" + Fmt.playtime(modelData.medianSeconds)
+          // A figure resting on a few dozen players is an approximation, and the
+          // row already has a vocabulary for that.
+          exact: false
+          fraction: -1
+        }
+      }
+
+      Text {
+        width: parent.width
+        text: "sur " + HudState.missablesRemaining + " missables restants"
+        color: Theme.textDim
+        font.pixelSize: Theme.fontTiny
+        wrapMode: Text.WordWrap
       }
     }
 

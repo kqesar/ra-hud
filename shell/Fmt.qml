@@ -10,6 +10,36 @@ Singleton {
   }
 
   /**
+   * Seconds as a coarse playtime: "42 min", "5 h 25".
+   *
+   * Deliberately blunt. These are medians drawn from a few dozen players, and
+   * rendering one as "5 h 24 min 36 s" would dress a rough statistic up as a
+   * measurement.
+   */
+  function playtime(seconds) {
+    if (seconds === null || seconds === undefined) return "";
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return minutes + " min";
+    const mm = String(minutes % 60);
+    return Math.floor(minutes / 60) + " h " + (mm.length < 2 ? "0" + mm : mm);
+  }
+
+  /**
+   * How an attempt sits against the others made this session.
+   *
+   * Nothing is claimed from a single attempt: one result is the figure already
+   * on the row, and calling it a record would dress the first try of the evening
+   * up as an achievement. The median needs two.
+   */
+  function attemptNote(attempts, bestMs, medianMs) {
+    if (!attempts || attempts < 2) return "";
+    let line = attempts + " essais";
+    if (bestMs !== null && bestMs !== undefined) line += " · record " + clock(bestMs);
+    if (medianMs !== null && medianMs !== undefined) line += " · médiane " + clock(medianMs);
+    return line;
+  }
+
+  /**
    * Elapsed milliseconds as a leaderboard clock: "1:02.35", "1:04:09.20".
    *
    * Mirrors `formatValue` in src/leaderboards.ts, which is what renders the

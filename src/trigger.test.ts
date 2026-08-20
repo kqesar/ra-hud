@@ -187,3 +187,73 @@ test("every address across core and alts is declared for the planner", () => {
     [0x500, 1],
   ]);
 });
+
+// ---------------------------------------------------------------------------
+// Per-condition detail, for the proximity radar
+// ---------------------------------------------------------------------------
+
+test("detail names the conditions that are keeping a trigger from firing", () => {
+  const memory = ram({ 0x100: 7, 0x200: 0, 0x201: 0 });
+  const runtime = new TriggerRuntime(compileTrigger("0xH0100=7_0xH0200=1_0xH0201=1"));
+  runtime.evaluate(memory.peek);
+
+  const detail = runtime.detail();
+  assert.equal(detail?.unmet, 2);
+  assert.equal(detail?.total, 3);
+  // The conditions themselves, so `src/code-notes.ts` can name their addresses.
+  assert.deepEqual(detail?.conditions.map((c) => c.source), ["0xH0200=1", "0xH0201=1"]);
+});
+
+test("detail counts the closest alt group, not every one of them", () => {
+  // A set offering four routes to the same achievement must not read as four
+  // times further away than it is.
+  const memory = ram({ 0x100: 7, 0x200: 0, 0x201: 0, 0x202: 0 });
+  const runtime = new TriggerRuntime(
+    compileTrigger("0xH0100=7S0xH0200=1S0xH0201=1_0xH0202=1"),
+  );
+  runtime.evaluate(memory.peek);
+
+  const detail = runtime.detail();
+  assert.equal(detail?.unmet, 1, "the one-condition alt is the near one");
+  assert.deepEqual(detail?.conditions.map((c) => c.source), ["0xH0200=1"]);
+});
+
+test("detail reports whether any hit counter has moved", () => {
+  const memory = ram({ 0x100: 7, 0x200: 0 });
+
+  const counted = new TriggerRuntime(compileTrigger("0xH0100=7.1._0xH0200=1"));
+  counted.evaluate(memory.peek);
+  assert.equal(counted.detail()?.hits, true);
+
+  const plain = new TriggerRuntime(compileTrigger("0xH0100=7_0xH0200=1"));
+  plain.evaluate(memory.peek);
+  assert.equal(plain.detail()?.hits, false);
+});
+
+test("detail describes the poll that just ran, including a paused one", () => {
+  // A trigger sitting behind a PauseIf is exactly what the radar filters on, so
+  // its outcome must not be the stale one from before the gate closed.
+  const memory = ram({ 0x100: 7, 0x200: 0, 0x300: 0 });
+  const runtime = new TriggerRuntime(compileTrigger("P:0xH0300=1_0xH0100=7_0xH0200=1"));
+
+  assert.equal(runtime.evaluate(memory.peek), "active");
+  assert.equal(runtime.detail()?.unmet, 1);
+
+  memory.set({ 0x300: 1 });
+  assert.equal(runtime.evaluate(memory.peek), "paused");
+  assert.equal(runtime.detail()?.unmet, 1, "still one short, and now gated");
+});
+
+test("detail is null before the first evaluation and after a reset", () => {
+  const memory = ram({ 0x100: 7, 0x200: 0 });
+  const runtime = new TriggerRuntime(compileTrigger("0xH0100=7_0xH0200=1"));
+  assert.equal(runtime.detail(), null);
+
+  runtime.evaluate(memory.peek);
+  assert.notEqual(runtime.detail(), null);
+
+  // `reset()` is what a caller does when an address went missing: the counters
+  // are out of step with reality, so the last verdict is no longer evidence.
+  runtime.reset();
+  assert.equal(runtime.detail(), null);
+});

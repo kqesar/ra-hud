@@ -14,6 +14,10 @@ Singleton {
   readonly property color accent: "#ffb400"   // RetroAchievements yellow
   readonly property color hardcore: "#ff5c5c"
   readonly property color ok: "#4ade80"
+  // Amber, between `accent` and `hardcore` on purpose: the missable radar warns
+  // about something that is probably lost, not certainly. Borrowing the red of
+  // `hardcore` would assert more than the estimate behind it supports.
+  readonly property color warn: "#f59e0b"
 
   // Sampled from RetroAchievements' own "Progression Status" widget, so the
   // panel reads as an extension of the site rather than an approximation.

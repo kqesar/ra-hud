@@ -163,6 +163,49 @@ export const gameProgressSchema = z
 export type GameProgress = z.infer<typeof gameProgressSchema>;
 
 /**
+ * Median unlock times, in seconds since a player first touched the set.
+ *
+ * Two shape traps, both confirmed against a live response for game 355 rather
+ * than taken on trust: `Achievements` is an **array** here, not the id-keyed map
+ * `API_GetGameInfoAndUserProgress` returns, and the type key is `Type` with a
+ * capital T where that endpoint spells it lowercase.
+ *
+ * `TimesUsedIn*Median` is the sample size behind each median and it is small --
+ * 11 to 53 across ALttP's 109 achievements, against 46,416 distinct players.
+ * Anything built on these numbers has to carry the sample size with it; see
+ * `src/missables.ts`.
+ */
+const progressionAchievementSchema = z
+  .object({
+    ID: numeric,
+    Title: text,
+    Description: text,
+    Points: numeric,
+    Type: text,
+    BadgeName: text,
+    TimesUsedInUnlockMedian: numeric,
+    TimesUsedInHardcoreUnlockMedian: numeric,
+    MedianTimeToUnlock: numeric,
+    MedianTimeToUnlockHardcore: numeric,
+  })
+  .loose();
+
+export const gameProgressionSchema = z
+  .object({
+    ID: numeric,
+    Title: text,
+    NumAchievements: numeric,
+    NumDistinctPlayers: numeric,
+    MedianTimeToBeat: numeric,
+    MedianTimeToBeatHardcore: numeric,
+    MedianTimeToMaster: numeric,
+    Achievements: z.array(progressionAchievementSchema).nullish(),
+  })
+  .loose();
+
+export type GameProgression = z.infer<typeof gameProgressionSchema>;
+
+/**
  * Per-game completion across the whole library, used to build the per-console
  * "Progression Status" breakdown that RA shows on a user profile.
  */
@@ -200,7 +243,25 @@ const consoleSchema = z
 
 export const consoleListSchema = z.array(consoleSchema);
 
-export class RaApiError extends Error {}
+/**
+ * A call to the web API that did not produce a payload.
+ *
+ * `status` carries the HTTP code when there was one, because not every failure
+ * deserves the same retry. RA publishes no rate limit and sends no
+ * `Retry-After`, but it does answer 429 readily -- a handful of daemon restarts
+ * in a few minutes is enough. Retrying that on the ordinary schedule is what
+ * turns a brief throttle into a sustained one, so the caller needs to be able
+ * to tell 429 apart from "the network blinked".
+ */
+export class RaApiError extends Error {
+  readonly status: number | null;
+
+  constructor(message: string, status: number | null = null) {
+    super(message);
+    this.name = "RaApiError";
+    this.status = status;
+  }
+}
 
 export function buildSummaryUrl(config: Config): string {
   const url = new URL(`${API_BASE}/API_GetUserSummary.php`);
@@ -229,6 +290,7 @@ async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
   if (!response.ok) {
     throw new RaApiError(
       `HTTP ${response.status} ${response.statusText} for ${redactUrl(url)}`,
+      response.status,
     );
   }
 
@@ -253,6 +315,28 @@ export async function fetchGameProgress(
 ): Promise<GameProgress> {
   const body = await getJson(buildGameProgressUrl(config, gameId), signal);
   return parseOrThrow(gameProgressSchema, body, "game progress");
+}
+
+/**
+ * How long the median player takes to unlock each achievement of a set.
+ *
+ * Near-static: it moves only as the player base grows, so it is fetched once per
+ * game and cached on disk. `h=1` asks RA to compute the medians from players who
+ * are mostly hardcore, which is the population a hardcore session competes with.
+ */
+export async function fetchGameProgression(
+  config: Config,
+  gameId: number,
+  hardcore: boolean,
+  signal?: AbortSignal,
+): Promise<GameProgression> {
+  const url = new URL(`${API_BASE}/API_GetGameProgression.php`);
+  url.searchParams.set("i", String(gameId));
+  url.searchParams.set("y", config.apiKey);
+  if (hardcore) url.searchParams.set("h", "1");
+
+  const body = await getJson(url.toString(), signal);
+  return parseOrThrow(gameProgressionSchema, body, "game progression");
 }
 
 /**

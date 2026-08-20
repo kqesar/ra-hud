@@ -74,6 +74,28 @@ const FORMAT_ALIASES: Record<string, RaFormat> = {
 /** Formats whose value is elapsed time, and can therefore be run as a clock. */
 const CLOCK_FORMATS = new Set<RaFormat>(["FRAMES", "TIMESECS", "MILLISECS"]);
 
+/**
+ * A leaderboard value in milliseconds, or null when it does not measure time.
+ *
+ * The session history stores durations in one unit so a best and a median mean
+ * something across attempts; a score or a rupee count has no such reading and is
+ * recorded as its raw figure instead. The scales mirror `formatValue` exactly --
+ * note that RA's `MILLISECS` is in fact centiseconds, which is why it is not a
+ * factor of one.
+ */
+export function valueMilliseconds(format: RaFormat, value: number): number | null {
+  switch (format) {
+    case "FRAMES":
+      return Math.round((value / 60) * 1000);
+    case "TIMESECS":
+      return Math.round(value * 1000);
+    case "MILLISECS":
+      return Math.round(value * 10);
+    default:
+      return null;
+  }
+}
+
 export function parseFormat(raw: string): RaFormat {
   const format = FORMAT_ALIASES[raw.trim().toUpperCase()];
   if (!format) throw new UnsupportedExpression(`leaderboard format "${raw}"`);
@@ -135,6 +157,15 @@ export type CompiledLeaderboard = {
   value: Condition[] | null;
   /** True when the value can be run as a wall clock in the absence of `value`. */
   clock: boolean;
+  /**
+   * Which direction counts as an improvement.
+   *
+   * Only the session history needs it, to decide what "best" means: a speedrun
+   * board wants the smallest figure, a score board the largest. RA marks it per
+   * leaderboard and every time-formatted board sets it, so the fallback below
+   * only ever applies to a board that omitted the field entirely.
+   */
+  lowerIsBetter: boolean;
 };
 
 export type PatchLeaderboard = {
@@ -143,6 +174,7 @@ export type PatchLeaderboard = {
   Description?: string | null | undefined;
   Format: string;
   Mem: string;
+  LowerIsBetter?: boolean | null | undefined;
   Hidden?: boolean | null | undefined;
 };
 
@@ -199,6 +231,7 @@ export function compileLeaderboards(leaderboards: PatchLeaderboard[]): CompiledL
       format,
       value,
       clock: !value && clockable,
+      lowerIsBetter: leaderboard.LowerIsBetter ?? clockable,
     });
   }
 

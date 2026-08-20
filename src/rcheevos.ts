@@ -81,6 +81,15 @@ export type ConditionFlag =
 
 export type Condition = {
   flag: ConditionFlag | null;
+  /**
+   * The condition exactly as RA serialised it, e.g. `R:0xH0200<d0xH0200`.
+   *
+   * Kept as the fallback label for a condition. RA *does* publish names for RAM
+   * addresses -- see `src/code-notes.ts` -- but only for the addresses a set's
+   * developers bothered to annotate, so this is what remains for the rest.
+   * One short string per condition, held for the lifetime of one loaded game.
+   */
+  source: string;
   left: Term;
   /** Absent on AddSource/SubSource/Measured-without-target, which are values. */
   compare: { op: Comparison; right: Term } | null;
@@ -223,6 +232,7 @@ export function parseTerm(raw: string): Term {
 const COMPARISON = /^(.*?)(!=|>=|<=|=|>|<)(.*)$/;
 
 export function parseCondition(raw: string): Condition {
+  const source = raw.trim();
   let body = raw;
   let flag: ConditionFlag | null = null;
 
@@ -250,9 +260,10 @@ export function parseCondition(raw: string): Condition {
   }
 
   const compared = COMPARISON.exec(body);
-  if (!compared) return { flag, left: parseTerm(body), compare: null, hitTarget };
+  if (!compared) return { flag, source, left: parseTerm(body), compare: null, hitTarget };
   return {
     flag,
+    source,
     left: parseTerm(compared[1]!),
     compare: { op: compared[2] as Comparison, right: parseTerm(compared[3]!) },
     hitTarget,
@@ -399,6 +410,12 @@ export function evaluateValue(conditions: Condition[], peek: Peek): number {
   return Math.trunc(total);
 }
 
+/** True when a term reads a past snapshot rather than the current one. */
+function readsPastValue(term: Term): boolean {
+  const past = (operand: Operand) => operand.kind === "memory" && operand.timing !== "current";
+  return past(term.operand) || (term.scale ? past(term.scale.by) : false);
+}
+
 /**
  * The measured value of a trigger, with its target, or null when the trigger
  * carries no `Measured` condition.
@@ -414,19 +431,45 @@ export function measureTrigger(
   peek: Peek,
 ): { current: number; target: number; gated: boolean } | null {
   let addend = 0;
+  /**
+   * Whether anything feeding the current accumulator read a past snapshot.
+   *
+   * The condition closing an `A:` chain often reads a bare `0`, so the delta is
+   * invisible on the condition itself -- it lives in the terms above it. This
+   * flag is what lets the gate test below see it.
+   */
+  let addendUsesPast = false;
   let gated = true;
+  /**
+   * Pending `AndNext`/`OrNext` chain.
+   *
+   * These used to be "treated conservatively", each judged on its own. That is
+   * correct for AND and **wrong for OR**, and the failure was total rather than
+   * marginal: A Link to the Past gates its Light World chest counter on
+   * `O:MapID=0_MapID=255` -- overworld *or* indoors. Exactly one branch is ever
+   * true, so judging them separately left the gate permanently false and the
+   * tracker never appeared once. The Dark World counter, whose gate happens to
+   * be two plain conditions, worked -- which is what made the bug look like a
+   * property of one achievement rather than of this loop.
+   */
+  let chain: { value: boolean; op: "and" | "or" } | null = null;
 
   for (const condition of conditions) {
     if (condition.flag === "AddSource") {
       addend += evaluateTerm(condition.left, peek);
+      addendUsesPast ||= readsPastValue(condition.left);
       continue;
     }
     if (condition.flag === "SubSource") {
       addend -= evaluateTerm(condition.left, peek);
+      addendUsesPast ||= readsPastValue(condition.left);
       continue;
     }
 
     if (condition.flag === "Measured") {
+      // A chain closing on the measurement gates it, exactly like a plain
+      // condition would.
+      if (chain && !chain.value) gated = false;
       const current = Math.trunc(addend + evaluateTerm(condition.left, peek));
       if (!condition.compare) return null; // no target to show progress against
       const target = Math.trunc(evaluateTerm(condition.compare.right, peek));
@@ -434,16 +477,47 @@ export function measureTrigger(
       return { current, target, gated };
     }
 
-    // Plain and MeasuredIf conditions gate the display.
-    if (condition.flag === null || condition.flag === "MeasuredIf") {
-      if (!compare(condition, peek)) gated = false;
+    /**
+     * A condition reading a past snapshot is trigger mechanics, not a gate.
+     *
+     * "The total was between 52 and 55 last frame" is how a set makes an
+     * achievement fire exactly once, at the transition. It says nothing about
+     * whether the counter is meaningful *now*, which is the only question a
+     * display gate asks -- and answering it with an edge test leaves the counter
+     * visible for the one poll that straddles the change, or never.
+     *
+     * It is still consumed rather than skipped outright: the accumulator it
+     * closes must be cleared, or its terms leak into the next condition.
+     */
+    if (addendUsesPast || readsPastValue(condition.left)
+      || (condition.compare ? readsPastValue(condition.compare.right) : false)) {
       addend = 0;
+      addendUsesPast = false;
+      chain = null;
       continue;
     }
 
-    // AndNext/OrNext before a Measured: treat conservatively as part of the gate.
-    if (!compare(condition, peek)) gated = false;
+    // The accumulator belongs to the condition that closes it: `A:x_A:y_0>51`
+    // asks whether x+y exceeds 51, not whether the literal zero does.
+    const raw = compare(condition, peek, addend);
     addend = 0;
+    addendUsesPast = false;
+    const combined: boolean = chain
+      ? (chain.op === "and" ? chain.value && raw : chain.value || raw)
+      : raw;
+
+    if (condition.flag === "AndNext") {
+      chain = { value: combined, op: "and" };
+      continue;
+    }
+    if (condition.flag === "OrNext") {
+      chain = { value: combined, op: "or" };
+      continue;
+    }
+
+    chain = null;
+    // Plain and MeasuredIf conditions gate the display.
+    if (!combined) gated = false;
   }
 
   return null;

@@ -130,3 +130,209 @@ test("declares every address it needs, with the right width", () => {
   assert.equal(addresses.get(0x0200), 1); // a bit read is one byte wide
   assert.equal(addresses.get(0x0100), 1); // the MeasuredIf guard
 });
+
+test("an OrNext gate opens when either branch holds", () => {
+  // A Link to the Past gates its Light World chest counter on
+  // `O:MapID=0_MapID=255` -- overworld *or* indoors. Judging the two branches
+  // separately, as this used to, leaves the gate permanently false because
+  // exactly one of them is ever true: the counter never appeared once, while the
+  // Dark World one -- whose gate happens to be two plain conditions -- worked.
+  const gated = compileTrackers([
+    {
+      ID: 1,
+      Title: "Lightened the Load",
+      Description: "",
+      MemAddr: "O:0xH0400=0_0xH0400=255_A:0xH0500_M:0xH0501=4",
+    },
+  ]);
+
+  const peek = (address: number): number =>
+    ({ 0x400: 0, 0x500: 1, 0x501: 2 })[address] ?? 0;
+
+  const [reading] = readTrackers(gated, peek as Peek);
+  assert.deepEqual(reading, { id: 1, current: 3, target: 4 });
+});
+
+test("an OrNext gate stays shut when no branch holds", () => {
+  const gated = compileTrackers([
+    {
+      ID: 1,
+      Title: "Lightened the Load",
+      Description: "",
+      MemAddr: "O:0xH0400=0_0xH0400=255_A:0xH0500_M:0xH0501=4",
+    },
+  ]);
+
+  // Somewhere else entirely: neither 0 nor 255.
+  const peek = (address: number): number =>
+    ({ 0x400: 12, 0x500: 1, 0x501: 2 })[address] ?? 0;
+
+  assert.deepEqual(readTrackers(gated, peek as Peek), []);
+});
+
+test("a gate closing an AddSource chain sees the accumulated value", () => {
+  // `A:x_A:y_0>2` asks whether x+y exceeds two, not whether the literal zero
+  // does -- which is always false and would shut the gate forever.
+  const compiled = compileTrackers([
+    { ID: 1, Title: "Sum gate", Description: "", MemAddr: "A:0xH0500_0xH0501>2_M:0xH0502=4" },
+  ]);
+  const peek = (address: number): number =>
+    ({ 0x500: 2, 0x501: 2, 0x502: 3 })[address] ?? 0;
+
+  const [reading] = readTrackers(compiled, peek as Peek);
+  assert.deepEqual(reading, { id: 1, current: 3, target: 4 });
+});
+
+// ---------------------------------------------------------------------------
+// A Measured condition living in an alt group
+// ---------------------------------------------------------------------------
+
+/** A peek with a real previous snapshot, so `delta` means something. */
+function ram(current: Record<number, number>, previous: Record<number, number> = current) {
+  return ((address, _bytes, timing) => {
+    const source = timing === "current" ? current : previous;
+    const byte = source[address];
+    if (byte === undefined) throw new Error(`0x${address.toString(16)} unmapped`);
+    return byte;
+  }) as Peek;
+}
+
+test("a measurement in an alt group is found, not ignored", () => {
+  // `compileTrackers` used to read the core group only, so an achievement whose
+  // `M:` lives in an alt never produced a counter at all -- 2 of ALttP's 18.
+  const compiled = compileTrackers([
+    {
+      ID: 1,
+      Title: "Treasure Hoard",
+      Description: "",
+      MemAddr: "0xH0400=1S0xH0401=2_A:0xH0500_M:0xH0501=4",
+    },
+  ]);
+
+  assert.equal(compiled.length, 1);
+  const [reading] = readTrackers(compiled, ram({ 0x400: 1, 0x401: 2, 0x500: 1, 0x501: 2 }));
+  assert.deepEqual(reading, { id: 1, current: 3, target: 4 });
+});
+
+test("the core group still gates an alt-group measurement", () => {
+  // The alt carries the measurement; the core carries "is a game even running".
+  // Dropping the core would put the counter on screen at the title screen.
+  const compiled = compileTrackers([
+    {
+      ID: 1,
+      Title: "Treasure Hoard",
+      Description: "",
+      MemAddr: "0xH0400=1S0xH0401=2_A:0xH0500_M:0xH0501=4",
+    },
+  ]);
+
+  assert.deepEqual(readTrackers(compiled, ram({ 0x400: 0, 0x401: 2, 0x500: 1, 0x501: 2 })), []);
+});
+
+test("of two mutually exclusive alt measurements, the open one is used", () => {
+  // A set writes the same sum twice, gated on two states it cannot be in at
+  // once. Taking the first alt unconditionally would hide the counter half the
+  // time; taking the first *open* one is what "any alt group satisfying is
+  // enough" means for a measurement.
+  const memAddr = "0xH0400=1S0xH0401=0_A:0xH0500_M:0xH0502=4S0xH0401=1_A:0xH0501_M:0xH0502=4";
+  const compiled = compileTrackers([
+    { ID: 1, Title: "Two routes", Description: "", MemAddr: memAddr },
+  ]);
+  assert.equal(compiled[0]?.groups.length, 2);
+
+  const base = { 0x400: 1, 0x500: 1, 0x501: 3, 0x502: 0 };
+  assert.deepEqual(readTrackers(compiled, ram({ ...base, 0x401: 0 }))[0],
+    { id: 1, current: 1, target: 4 });
+  assert.deepEqual(readTrackers(compiled, ram({ ...base, 0x401: 1 }))[0],
+    { id: 1, current: 3, target: 4 });
+});
+
+test("a delta comparison before the measurement is trigger mechanics, not a gate", () => {
+  // ALttP's "obtain all key items" gates its alt on `d(total) > 51` and
+  // `d(total) < 56` -- that is how the achievement fires exactly once, at the
+  // transition to 56. Honouring it as a display gate would show the counter only
+  // in the last four steps of a fifty-six step goal.
+  const compiled = compileTrackers([
+    {
+      ID: 1,
+      Title: "Treasure Hoard",
+      Description: "",
+      MemAddr: "0xH0400=1SA:d0xH0500_0>2_A:0xH0500_M:0xH0501=4",
+    },
+  ]);
+
+  // Previously 0, so the `d(...) > 2` edge test is false -- and irrelevant.
+  const peek = ram({ 0x400: 1, 0x500: 1, 0x501: 2 }, { 0x400: 1, 0x500: 0, 0x501: 0 });
+  assert.deepEqual(readTrackers(compiled, peek)[0], { id: 1, current: 3, target: 4 });
+});
+
+test("a stateful alt measurement is still refused", () => {
+  // "Masonry Maneuver" measures an AddHits chain over flying tiles. A hit count
+  // sampled four times a second is not a fact, and this module only publishes
+  // facts -- the same rule that already applied to core groups.
+  const compiled = compileTrackers([
+    {
+      ID: 1,
+      Title: "Masonry Maneuver",
+      Description: "",
+      MemAddr: "0xH0400=1S0xH0401=2_C:0xH0500=1_M:0xH0501=4",
+    },
+  ]);
+  assert.deepEqual(compiled, []);
+});
+
+// ---------------------------------------------------------------------------
+// Telling a room counter from a whole-run one
+// ---------------------------------------------------------------------------
+
+/** Three dungeons keyed off one byte, plus two counters that ignore it. */
+const ROOMED = [
+  { ID: 1, Title: "Chests A", Description: "", MemAddr: "0xH0400=10_A:0xH0500_M:0xH0501=4" },
+  { ID: 2, Title: "Chests B", Description: "", MemAddr: "0xH0400=12_A:0xH0500_M:0xH0502=4" },
+  { ID: 3, Title: "Chests C", Description: "", MemAddr: "0xH0400=14_A:0xH0500_M:0xH0503=4" },
+  { ID: 4, Title: "All items", Description: "", MemAddr: "0xH0401=1_M:0xH0504=56" },
+];
+
+test("the byte many trackers gate on with different values is the place selector", () => {
+  // No per-game configuration, and there must not be any: the HUD sees hundreds
+  // of sets and RA publishes no schema for what an address means. The shape of
+  // the set gives it away instead.
+  const compiled = compileTrackers(ROOMED);
+  const bound = Object.fromEntries(compiled.map((t) => [t.title, t.locationBound]));
+
+  assert.deepEqual(bound, {
+    "Chests A": true,
+    "Chests B": true,
+    "Chests C": true,
+    "All items": false,
+  });
+});
+
+test("an address only one tracker gates on is not a place", () => {
+  // The trap this threshold exists for: a whole-run counter often carries a gate
+  // of its own ("a game is actually running", written as a two- or three-way
+  // OrNext), and taking that for a room selector would mark it location-bound —
+  // the exact opposite of the truth.
+  const compiled = compileTrackers([
+    ...ROOMED,
+    { ID: 5, Title: "Loner", Description: "", MemAddr: "0xH0700=1_M:0xH0505=9" },
+  ]);
+  assert.equal(compiled.find((t) => t.title === "Loner")?.locationBound, false);
+});
+
+test("a set too small to reveal a selector leaves every counter global", () => {
+  // Degrades to the ordering that existed before this: closest to done first.
+  const compiled = compileTrackers(ROOMED.slice(0, 2));
+  assert.deepEqual(compiled.map((t) => t.locationBound), [false, false]);
+});
+
+test("an inequality gate is not evidence of a place", () => {
+  // `!=` is how sets write "not on the file-select screen" -- shared by every
+  // achievement, and saying nothing about where you are.
+  const compiled = compileTrackers([
+    { ID: 1, Title: "A", Description: "", MemAddr: "0xH0400!=85_M:0xH0501=4" },
+    { ID: 2, Title: "B", Description: "", MemAddr: "0xH0400!=85_M:0xH0502=4" },
+    { ID: 3, Title: "C", Description: "", MemAddr: "0xH0400!=85_M:0xH0503=4" },
+  ]);
+  assert.deepEqual(compiled.map((t) => t.locationBound), [false, false, false]);
+});

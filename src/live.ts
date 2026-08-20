@@ -24,6 +24,7 @@ import {
   createMemoryReader,
   peekFrom,
   planSpans,
+  spanBytes,
 } from "./core-memory.ts";
 import {
   type CompiledLeaderboard,
@@ -31,6 +32,7 @@ import {
   compileLeaderboards,
   formatValue,
   leaderboardAddresses,
+  valueMilliseconds,
 } from "./leaderboards.ts";
 import {
   type RichPresenceScript,
@@ -51,6 +53,21 @@ import {
   readChallenges,
 } from "./challenges.ts";
 import {
+  type ProximityEntry,
+  type ProximityReading,
+  compileProximity,
+  proximityAddresses,
+  readProximity,
+} from "./proximity.ts";
+import { NO_LEADERBOARD_STATS, type History } from "./history.ts";
+import {
+  describeCondition,
+  fetchCodeNotes,
+  indexCodeNotes,
+  readCachedCodeNotes,
+  writeCachedCodeNotes,
+} from "./code-notes.ts";
+import {
   type ConnectCredentials,
   fetchPatch,
   readCachedPatch,
@@ -61,6 +78,7 @@ import type {
   HudChallenge,
   HudGameAchievement,
   HudLeaderboard,
+  HudNearby,
   HudTracker,
 } from "./state.ts";
 
@@ -80,6 +98,8 @@ export type LiveReading = {
   trackers: HudTracker[];
   leaderboards: HudLeaderboard[];
   challenges: HudChallenge[];
+  /** Empty unless the proximity radar is enabled. */
+  nearby: HudNearby[];
   memory: { available: boolean; reason: string | null };
 };
 
@@ -89,8 +109,13 @@ const EMPTY: LiveReading = {
   trackers: [],
   leaderboards: [],
   challenges: [],
+  nearby: [],
   memory: { available: false, reason: "no game loaded" },
 };
+
+function log(message: string): void {
+  console.log(`${new Date().toISOString()} ${message}`);
+}
 
 /**
  * How long a locally computed rich presence stays in the comparison window.
@@ -108,11 +133,33 @@ export class LiveLayer {
   private readonly config: Config;
   private readonly reader: MemoryReader;
   private readonly attempts = new AttemptTracker();
+  /**
+   * The session log, when one is open. Optional by construction: history is a
+   * convenience, and a state directory that cannot be written must cost the
+   * player their attempt counters and nothing else.
+   */
+  private readonly sessionHistory: History | null;
 
   private gameId: number | null = null;
   private script: RichPresenceScript | null = null;
   private trackables: TrackableAchievement[] = [];
   private challengeables: ChallengeAchievement[] = [];
+  /**
+   * Every trigger in the set, when the radar is on.
+   *
+   * Mutually exclusive with `challengeables`: a trigger must be advanced exactly
+   * once per poll or its hit counters double, and the radar's pass already
+   * reports which achievements are primed. See `src/proximity.ts`.
+   */
+  private proximities: ProximityEntry[] = [];
+  /**
+   * Address -> the set author's own name for it, when the radar is on.
+   *
+   * Empty is the normal degraded state, not a failure: a game nobody has mapped,
+   * or an unreachable Connect API. Every condition then keeps its raw
+   * expression, which is what the radar showed before code notes existed.
+   */
+  private codeNotes = new Map<number, string>();
   private leaderboards = new Map<number, CompiledLeaderboard>();
   private spans: Span[] = [];
 
@@ -120,8 +167,15 @@ export class LiveLayer {
   private richPresenceAt: number | null = null;
   private readings: { id: number; current: number; target: number }[] = [];
   private primed: number[] = [];
+  private near: ProximityReading[] = [];
   private available = false;
   private reason: string | null = "no game loaded";
+
+  /** Cost accounting, reported on `RA_LIVE_STATS_MS`. See `report()`. */
+  private polls = 0;
+  private readMs = 0;
+  private evalMs = 0;
+  private nextReportAt = 0;
 
   /** Recently emitted local strings, for the server cross-check below. */
   private history: { at: number; text: string }[] = [];
@@ -134,9 +188,10 @@ export class LiveLayer {
    * otherwise, and a subsystem that can only be exercised by launching a game
    * is a subsystem that stops being exercised.
    */
-  constructor(config: Config, reader?: MemoryReader) {
+  constructor(config: Config, reader?: MemoryReader, history: History | null = null) {
     this.config = config;
-    this.reader = reader ?? createMemoryReader(config.commandPort);
+    this.reader = reader ?? createMemoryReader(config.commandPort, config.memoryConcurrency);
+    this.sessionHistory = history;
   }
 
   /**
@@ -163,10 +218,17 @@ export class LiveLayer {
       }
       try {
         patch = await fetchPatch(gameId, credentials, signal);
-        await writeCachedPatch(this.config.patchCacheDir, gameId, patch);
       } catch (error) {
         this.reason = (error as Error).message;
         return;
+      }
+      try {
+        await writeCachedPatch(this.config.patchCacheDir, gameId, patch);
+      } catch (error) {
+        // The layer works without the cache; only the next start pays for it.
+        // Saying so out loud is the point -- a silent failure here hid an
+        // unwritable cache directory for several commits.
+        log(`patch cache not written for game ${gameId}: ${String(error)}`);
       }
     }
 
@@ -184,7 +246,14 @@ export class LiveLayer {
       trackerAddresses(this.trackables, addresses);
     }
 
-    if (this.config.challenges) {
+    // The radar is a superset of the challenge indicators and reports them from
+    // the same pass, so exactly one of the two paths compiles.
+    if (this.config.proximity) {
+      this.proximities = compileProximity(patch.Achievements);
+      proximityAddresses(this.proximities, addresses);
+      // Only the radar renders conditions, so only the radar pays for the notes.
+      await this.loadCodeNotes(gameId, credentials, signal);
+    } else if (this.config.challenges) {
       this.challengeables = compileChallenges(patch.Achievements);
       challengeAddresses(this.challengeables, addresses);
     }
@@ -197,8 +266,56 @@ export class LiveLayer {
       leaderboardAddresses(compiled, addresses);
     }
 
-    this.spans = planSpans(addresses);
+    this.spans = planSpans(addresses, this.config.memoryBudgetBytes);
     this.reason = this.spans.length === 0 ? "nothing to read for this game" : null;
+    this.nextReportAt = Date.now() + this.config.liveStatsMs;
+
+    // The measurement the proximity radar is meant to be decided on: how many
+    // addresses the compiled set actually touches, what the planner coalesces
+    // that into, and how much of the per-poll budget it spends. Printed once per
+    // game rather than per poll, because none of it moves in between -- and
+    // under the same switch as the periodic report, so `RA_LIVE_STATS_MS=0`
+    // means one thing rather than two.
+    if (this.config.liveStatsMs === 0) return;
+    const triggers = this.config.proximity
+      ? `${this.proximities.length} triggers (radar)`
+      : `${this.challengeables.length} triggers (challenges)`;
+    log(
+      `live: game ${gameId} -> ${addresses.size} addresses, ${this.spans.length} spans, ` +
+        `${spanBytes(this.spans)}/${this.config.memoryBudgetBytes} bytes per poll; ` +
+        `${triggers}, ${this.trackables.length} trackers, ${this.leaderboards.size} leaderboards`,
+    );
+  }
+
+  /**
+   * Names for this game's addresses, cached on disk beside the patch.
+   *
+   * Every failure path here is a shrug: the radar keeps working and shows raw
+   * expressions. It is logged rather than swallowed for the same reason the
+   * patch cache is -- a silent catch on that one hid an unwritable directory for
+   * several commits.
+   */
+  private async loadCodeNotes(
+    gameId: number,
+    credentials: ConnectCredentials | null,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let notes = await readCachedCodeNotes(this.config.patchCacheDir, gameId);
+
+    if (!notes && credentials) {
+      try {
+        notes = await fetchCodeNotes(gameId, credentials, signal);
+        try {
+          await writeCachedCodeNotes(this.config.patchCacheDir, gameId, notes);
+        } catch (error) {
+          log(`code notes cache not written for game ${gameId}: ${String(error)}`);
+        }
+      } catch (error) {
+        log(`code notes unavailable for game ${gameId}: ${(error as Error).message}`);
+      }
+    }
+
+    this.codeNotes = notes ? indexCodeNotes(notes) : new Map();
   }
 
   clear(): void {
@@ -206,12 +323,18 @@ export class LiveLayer {
     this.script = null;
     this.trackables = [];
     this.challengeables = [];
+    this.proximities = [];
+    this.codeNotes.clear();
     this.leaderboards.clear();
     this.spans = [];
     this.richPresence = null;
     this.richPresenceAt = null;
     this.readings = [];
     this.primed = [];
+    this.near = [];
+    this.polls = 0;
+    this.readMs = 0;
+    this.evalMs = 0;
     this.available = false;
     this.reason = "no game loaded";
     this.history = [];
@@ -220,7 +343,13 @@ export class LiveLayer {
     this.attempts.clear();
   }
 
-  /** Apply the leaderboard transitions RetroArch just logged. */
+  /**
+   * Apply the leaderboard transitions RetroArch just logged.
+   *
+   * Also the only place an attempt can be written to the session log: the events
+   * carry the exact brackets, and only this layer holds the compiled definition
+   * that says what unit the submitted figure is in.
+   */
   applyLeaderboardEvents(events: LeaderboardEvent[], now = Date.now()): void {
     if (!this.config.leaderboards) return;
     for (const event of events) {
@@ -228,15 +357,37 @@ export class LiveLayer {
         const compiled = this.leaderboards.get(event.leaderboardId);
         // An unknown id means the set moved under the cache; a title-only entry
         // would render a timer with no unit, so it is dropped instead.
-        if (compiled) this.attempts.start(compiled, now);
+        if (compiled) {
+          this.attempts.start(compiled, now);
+          this.sessionHistory?.attemptStarted(event.leaderboardId, now);
+        }
         continue;
       }
       if (event.kind === "submitted") {
         // Replace our approximation with the figure RetroArch actually sent.
         this.attempts.submit(event.leaderboardId, event.formatted, now);
+        const format = this.leaderboards.get(event.leaderboardId)?.format ?? null;
+        this.sessionHistory?.attemptClosed(
+          event.leaderboardId,
+          "submitted",
+          {
+            value: event.raw,
+            valueMs: format === null ? null : valueMilliseconds(format, event.raw),
+            formatted: event.formatted,
+          },
+          now,
+        );
         continue;
       }
       this.attempts.stop(event.leaderboardId);
+      // A cancelled attempt still happened: "your fourth try tonight" counts the
+      // ones you abandoned, which is most of them.
+      this.sessionHistory?.attemptClosed(
+        event.leaderboardId,
+        "canceled",
+        { value: null, valueMs: null, formatted: null },
+        now,
+      );
     }
   }
 
@@ -248,9 +399,16 @@ export class LiveLayer {
   async poll(now = Date.now()): Promise<void> {
     if (this.gameId === null || this.spans.length === 0) return;
 
-    if (!(await this.reader.read(this.spans))) {
+    const startedAt = performance.now();
+    const ok = await this.reader.read(this.spans);
+    const readAt = performance.now();
+    this.polls += 1;
+    this.readMs += readAt - startedAt;
+
+    if (!ok) {
       this.available = false;
       this.reason = this.reader.unavailableReason();
+      this.report(now);
       return;
     }
 
@@ -272,10 +430,49 @@ export class LiveLayer {
     }
 
     this.readings = this.trackables.length > 0 ? readTrackers(this.trackables, peek) : [];
+
     // Every compiled trigger is advanced, not just the ones on screen: the hit
     // counters and resets only stay in step if the machine sees every sample.
-    this.primed = this.challengeables.length > 0 ? readChallenges(this.challengeables, peek) : [];
+    if (this.proximities.length > 0) {
+      const pass = readProximity(this.proximities, peek, {
+        maxUnmet: this.config.proximityMaxUnmet,
+        // Two seconds of un-paused polls at the default cadence. Long enough that
+        // walking through a room does not populate the radar, short enough that
+        // standing in the right one fills it before you leave.
+        minActivePolls: Math.max(1, Math.round(2000 / this.config.memoryIntervalMs)),
+      });
+      this.primed = pass.primed;
+      this.near = pass.nearby;
+    } else {
+      this.primed =
+        this.challengeables.length > 0 ? readChallenges(this.challengeables, peek) : [];
+    }
+
     if (this.attempts.size > 0) this.attempts.refreshValues(this.leaderboards, peek);
+
+    this.evalMs += performance.now() - readAt;
+    this.report(now);
+  }
+
+  /**
+   * Report what the live layer costs, on its own slow cadence.
+   *
+   * The read and the evaluation are separated on purpose: they have different
+   * fixes. A large read figure means the span plan is wrong or RetroArch is
+   * struggling to service the requests; a large evaluation figure means too many
+   * triggers were compiled, which is the proximity radar's dial.
+   */
+  private report(now: number): void {
+    if (this.config.liveStatsMs === 0 || this.polls === 0 || now < this.nextReportAt) return;
+    log(
+      `live: ${this.polls} polls, read ${(this.readMs / this.polls).toFixed(1)} ms avg, ` +
+        `eval ${(this.evalMs / this.polls).toFixed(2)} ms avg, ` +
+        `${this.spans.length} spans / ${spanBytes(this.spans)} bytes per poll`,
+    );
+    this.polls = 0;
+    this.readMs = 0;
+    this.evalMs = 0;
+    this.nextReportAt = now + this.config.liveStatsMs;
   }
 
   /**
@@ -351,11 +548,28 @@ export class LiveLayer {
       });
     }
 
-    // Closest to done first: that is the one worth acting on before you leave
-    // the room, which is the whole reason the counter is on screen.
-    trackers.sort((a, b) => b.pct - a.pct || a.title.localeCompare(b.title));
+    // Where you are standing first, then closest to done.
+    //
+    // "Closest to done" alone was the rule, and it was written for room counters:
+    // finish the chests before you leave. A whole-run counter breaks it -- "obtain
+    // all key items" sat at 91 % permanently and took the top slot from the
+    // dungeon actually on screen. Location-bound counters therefore sort above
+    // global ones, and the original rule orders each block; see
+    // `markLocationBound` in `src/trackers.ts` for how the two are told apart.
+    const boundToPlace = (id: number) => (byId.get(id)?.locationBound ? 1 : 0);
+    trackers.sort(
+      (a, b) =>
+        boundToPlace(b.id) - boundToPlace(a.id) ||
+        b.pct - a.pct ||
+        a.title.localeCompare(b.title),
+    );
 
-    const byChallengeId = new Map(this.challengeables.map((entry) => [entry.id, entry]));
+    // One index over whichever set was compiled: the radar path carries the same
+    // titles and badges, it simply holds every achievement rather than a subset.
+    const compiled: ChallengeAchievement[] =
+      this.proximities.length > 0 ? this.proximities : this.challengeables;
+    const byChallengeId = new Map(compiled.map((entry) => [entry.id, entry]));
+
     const challenges: HudChallenge[] = [];
     for (const id of this.primed) {
       if (earned.has(id)) continue;
@@ -373,25 +587,81 @@ export class LiveLayer {
       });
     }
 
+    // Measured achievements are already drawn above with a real counter
+    // ("3/7 chests"), which is a far better answer than anything the radar can
+    // say about the same trigger -- its remaining condition is an accumulator
+    // tail, and "total = 56" next to an existing "51/56" is noise. Deduplicated
+    // against every reading rather than the displayed slice, so an achievement
+    // cannot move between the two blocks as the tracker list is trimmed.
+    const measured = new Set(this.readings.map((entry) => entry.id));
+
+    const nearby: HudNearby[] = [];
+    for (const reading of this.near) {
+      if (measured.has(reading.id)) continue;
+      // An achievement already earned in the mode being played is not something
+      // to be "close to"; the same rule the trackers and challenges follow.
+      if (earned.has(reading.id)) continue;
+      const entry = byChallengeId.get(reading.id);
+      if (!entry) continue;
+
+      // Only rows the radar can actually explain. A condition it cannot name is
+      // one the player cannot act on, and `total = 56` next to an achievement
+      // title reads as a bug in the panel rather than as a hint -- which is
+      // exactly how it was received. See the header of `src/code-notes.ts`.
+      const described: (string | null)[] = reading.conditions.map((condition) =>
+        describeCondition(condition, this.codeNotes),
+      );
+      if (described.some((text) => text === null)) continue;
+
+      nearby.push({
+        id: reading.id,
+        title: entry.title,
+        description: entry.description,
+        badgeUrl: entry.badgeName
+          ? (mediaUrl(`/Badge/${entry.badgeName}.png`) ?? null)
+          : null,
+        url: achievementPageUrl(reading.id),
+        type: entry.type ?? "",
+        unmet: reading.unmet,
+        total: reading.total,
+        conditions: described as string[],
+      });
+    }
+
     return {
       richPresence: this.distrusted ? null : this.richPresence,
       richPresenceAt: this.distrusted ? null : this.richPresenceAt,
       trackers: trackers.slice(0, this.config.trackerMax),
       challenges: challenges.slice(0, this.config.trackerMax),
-      leaderboards: this.attempts.list(now).map((attempt): HudLeaderboard => ({
-        id: attempt.id,
-        title: attempt.title,
-        description: attempt.description,
-        format: attempt.format,
-        anchorAt: attempt.running ? new Date(attempt.anchorAt).toISOString() : null,
-        running: attempt.running,
-        elapsedMs: attempt.elapsedMs,
-        value: attempt.submitted
-          ?? (attempt.value === null ? null : formatValue(attempt.format, attempt.value)),
-        // A submitted figure and a RAM reading are both real; only the clock is
-        // an approximation, and only it earns the "~" the panel draws.
-        exact: attempt.submitted !== null || attempt.value !== null,
-      })),
+      nearby: nearby.slice(0, this.config.proximityMax),
+      leaderboards: this.attempts.list(now).map((attempt): HudLeaderboard => {
+        // Memoised in `src/history.ts`: this runs on every publish, but the
+        // answer only changes when an attempt opens or closes.
+        const stats =
+          this.sessionHistory?.statsFor(
+            attempt.id,
+            this.leaderboards.get(attempt.id)?.lowerIsBetter ?? true,
+          ) ?? NO_LEADERBOARD_STATS;
+
+        return {
+          id: attempt.id,
+          title: attempt.title,
+          description: attempt.description,
+          format: attempt.format,
+          anchorAt: attempt.running ? new Date(attempt.anchorAt).toISOString() : null,
+          running: attempt.running,
+          elapsedMs: attempt.elapsedMs,
+          value: attempt.submitted
+            ?? (attempt.value === null ? null : formatValue(attempt.format, attempt.value)),
+          // A submitted figure and a RAM reading are both real; only the clock is
+          // an approximation, and only it earns the "~" the panel draws.
+          exact: attempt.submitted !== null || attempt.value !== null,
+          attempts: stats.attempts,
+          bestMs: stats.bestMs,
+          medianMs: stats.medianMs,
+          recent: stats.recent,
+        };
+      }),
       memory: { available: this.available, reason: this.reason },
     };
   }

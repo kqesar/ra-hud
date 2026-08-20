@@ -6,6 +6,7 @@ import {
   formatValue,
   parseFormat,
   readLeaderboardValue,
+  valueMilliseconds,
   valueSection,
 } from "./leaderboards.ts";
 import { parseLeaderboardLines } from "./retroarch-log.ts";
@@ -178,4 +179,42 @@ test("pausing does not disturb an attempt that already finished", () => {
   tracker.submit(moldorm!.id, "1:02.35", 63_350);
   tracker.setPaused(true, 64_000);
   assert.equal(tracker.list(64_100)[0]?.elapsedMs, 62_350);
+});
+
+test("a value is converted to milliseconds only when it measures time", () => {
+  // The session history keeps durations in one unit so a best and a median mean
+  // something across attempts. The scales have to match `formatValue` exactly,
+  // and RA's MILLISECS is in fact centiseconds -- the trap this pins.
+  assert.equal(valueMilliseconds("TIMESECS", 90), 90_000);
+  assert.equal(valueMilliseconds("FRAMES", 966), 16_100);
+  assert.equal(valueMilliseconds("MILLISECS", 1610), 16_100);
+  // A score has no duration, and inventing one would put a "record 0:42.00" next
+  // to a rupee count.
+  assert.equal(valueMilliseconds("SCORE", 4200), null);
+  assert.equal(valueMilliseconds("VALUE", 12), null);
+});
+
+test("a leaderboard carries which direction counts as an improvement", () => {
+  const [board] = compileLeaderboards([
+    {
+      ID: 1,
+      Title: "Boss Rush",
+      Format: "FRAMES",
+      Mem: "STA:0xH0010=1::CAN:0=1::SUB:0xH0010=2::VAL:M:0=0",
+    },
+  ]);
+  // Every time-formatted board wants the smallest figure, and RA omits the flag
+  // often enough that the fallback is what actually runs.
+  assert.equal(board?.lowerIsBetter, true);
+
+  const [score] = compileLeaderboards([
+    {
+      ID: 2,
+      Title: "High Score",
+      Format: "SCORE",
+      Mem: "STA:0xH0010=1::CAN:0=1::SUB:0xH0010=2::VAL:0xH0020",
+      LowerIsBetter: false,
+    },
+  ]);
+  assert.equal(score?.lowerIsBetter, false);
 });

@@ -60,6 +60,31 @@ Singleton {
    * says the attempt is dead (you took a hit, used the wrong weapon).
    */
   readonly property var challenges: hasData && data.challenges ? data.challenges : []
+  /**
+   * Achievements the proximity radar puts within reach: every condition of the
+   * trigger holds but one or two. Empty unless RA_PROXIMITY is on.
+   *
+   * `conditions` on each row is what is still missing, in the set author's own
+   * words -- RA's code notes, resolved daemon-side (src/code-notes.ts). A row the
+   * daemon could not name is never published, so this is always readable.
+   */
+  readonly property var nearby: hasData && data.nearby ? data.nearby : []
+  /**
+   * What this sitting has produced: unlocks, points and wall time, from the
+   * daemon's local session log. RA keeps none of this.
+   */
+  readonly property var sessionStats:
+    hasData && data.session && data.session.stats ? data.session.stats : null
+  /**
+   * One-shot achievements most players already had by the point you have
+   * reached. A pace estimate, not proof the run has lost them -- the wording on
+   * screen has to stay as careful as `src/missables.ts` is.
+   */
+  readonly property var missablesBehind:
+    hasData && data.missables ? data.missables.behind : []
+  /** Un-earned missables in total, whatever the radar concludes about them. */
+  readonly property int missablesRemaining:
+    hasData && data.missables ? data.missables.remaining : 0
   /** True when the daemon can read emulated RAM; false disables both of the above. */
   readonly property bool memoryAvailable: hasData && data.memory ? data.memory.available === true : false
   readonly property var session: hasData && data.session ? data.session : null
@@ -99,7 +124,10 @@ Singleton {
   function parseText(txt) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 6) {
+      // Must move in lockstep with SCHEMA_VERSION in src/state.ts. The panel
+      // refuses a payload it does not understand rather than drawing nonsense,
+      // so forgetting this bump blanks the HUD entirely.
+      if (parsed && parsed.schemaVersion === 8) {
         root.data = parsed;
       } else {
         console.warn("ra-hud: unsupported state schemaVersion, ignoring");

@@ -49,6 +49,17 @@ test("the total budget is enforced by dropping spans, never by truncating one", 
   for (const span of spans) assert.equal(span.length, 4096, "spans are kept whole");
 });
 
+test("the budget is a knob, not a constant", () => {
+  // RA_MEMORY_BUDGET_BYTES exists so a set the proximity radar makes expensive
+  // can be given room, or reined in, without editing the planner.
+  const addresses = new Map<number, number>();
+  for (let i = 0; i < 8; i += 1) addresses.set(i * 0x10_000, 4096);
+
+  assert.equal(planSpans(addresses).length, 4, "the default budget fits four");
+  assert.equal(planSpans(addresses, 32 * 1024).length, 8);
+  assert.equal(planSpans(addresses, 4096).length, 1);
+});
+
 test("no addresses means no requests", () => {
   assert.deepEqual(planSpans(new Map()), []);
 });

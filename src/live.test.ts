@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -113,6 +113,14 @@ async function configWithCachedPatch(overrides: Partial<Config> = {}): Promise<C
     leaderboards: true,
     trackerMax: 3,
     patchCacheDir: cacheDir,
+    proximity: false,
+    proximityMaxUnmet: 1,
+    proximityMax: 3,
+    memoryBudgetBytes: 16 * 1024,
+    memoryConcurrency: 8,
+    liveStatsMs: 0,
+    history: false,
+    historyPath: join(cacheDir, "history.db"),
     ...overrides,
   };
 }
@@ -133,10 +141,15 @@ test("assembles rich presence and trackers from a cached patch and a RAM snapsho
   assert.match(reading.memory.reason ?? "", /^unreadable: /);
   assert.equal(reading.richPresence, memory.expectedRichPresence);
 
-  // Closest to done first, capped at three: 3/4, 1/2, 8/24, then 0/6 is cut.
+  // Where you are standing first, then closest to done, capped at three.
+  //
+  // The three room counters gate on 0xH0101 -- four trackers, two distinct
+  // values -- which is what marks that byte as the set's room selector, so they
+  // outrank the whole-run "Sigil Collector" even at 0/6. That is the point: a
+  // counter you can still act on beats a global one you cannot.
   assert.deepEqual(
     reading.trackers.map((tracker) => `${tracker.current}/${tracker.target} ${tracker.title}`),
-    ["3/4 Vault Plunderer", "1/2 Sealed Door", "8/24 Sigil Collector"],
+    ["3/4 Vault Plunderer", "1/2 Sealed Door", "0/6 Empty Cellar"],
   );
   assert.equal(reading.trackers[0]?.pct, 75);
   assert.equal(reading.trackers[0]?.url, "https://retroachievements.org/achievement/9001");
@@ -186,7 +199,7 @@ test("an achievement already earned in the mode being played shows no tracker", 
   ];
   assert.deepEqual(
     live.reading(earnedInHardcore, true).trackers.map((t) => t.title),
-    ["Sealed Door", "Sigil Collector", "Empty Cellar"],
+    ["Sealed Door", "Empty Cellar", "Sigil Collector"],
   );
 
   // The same unlock in softcore does not count while playing hardcore.
@@ -195,7 +208,7 @@ test("an achievement already earned in the mode being played shows no tracker", 
   ];
   assert.deepEqual(
     live.reading(earnedInSoftcore, true).trackers.map((t) => t.title),
-    ["Vault Plunderer", "Sealed Door", "Sigil Collector"],
+    ["Vault Plunderer", "Sealed Door", "Empty Cellar"],
   );
 });
 
@@ -337,4 +350,196 @@ test("clearing forgets the game entirely", async () => {
   assert.deepEqual(reading.leaderboards, []);
   assert.equal(reading.richPresence, null);
   assert.equal(reading.memory.reason, "no game loaded");
+});
+
+// ---------------------------------------------------------------------------
+// The two features wired through the assembly, rather than in isolation
+// ---------------------------------------------------------------------------
+
+/**
+ * A minimal patch of our own, so the radar has something unambiguous to find.
+ *
+ * The shared fixture set is built around measured achievements; what is being
+ * checked here is the seam -- that a compiled trigger reaches `HudNearby`, and
+ * that a leaderboard event reaches the session log and comes back as stats on
+ * the same row the panel already draws.
+ */
+async function configWithRadarPatch(overrides: Partial<Config> = {}): Promise<Config> {
+  const base = await configWithCachedPatch(overrides);
+  await writeFile(
+    join(base.patchCacheDir, "900.json"),
+    JSON.stringify({
+      ID: 900,
+      Title: "Radar Quest",
+      Achievements: [
+        {
+          ID: 7001,
+          Title: "Cellar Cleared",
+          Description: "Open all six chests in the cellar.",
+          // In the right room (0x0101 = 3), six chests still to open.
+          MemAddr: "0xH0101=3_0xH0231=6",
+          Points: 10,
+          BadgeName: "700001",
+          Flags: 3,
+          Type: "missable",
+        },
+        {
+          ID: 7002,
+          Title: "Elsewhere Entirely",
+          Description: "Two rooms away and two conditions short.",
+          MemAddr: "0xH0101=9_0xH0231=6",
+          Points: 10,
+          Flags: 3,
+        },
+      ],
+      Leaderboards: [
+        {
+          ID: 65174,
+          Title: "Cellar Speedrun",
+          Description: "Clear the cellar without stopping.",
+          Format: "TIME",
+          Mem: "STA:0xH0010=1::CAN:0=1::SUB:0xH0010=2::VAL:M:0=0",
+        },
+      ],
+    }),
+    "utf8",
+  );
+
+  // The set author's names for those two addresses. Without them the radar
+  // refuses to draw the row at all -- an unexplainable condition is not a hint
+  // -- so this is not decoration, it is what makes the feature exist.
+  await mkdir(join(base.patchCacheDir, "notes"), { recursive: true });
+  await writeFile(
+    join(base.patchCacheDir, "notes", "900.json"),
+    JSON.stringify({
+      fetchedAt: Date.now(),
+      notes: [
+        { address: 0x0101, note: "[8-bit] Current room" },
+        { address: 0x0231, note: "[8-bit] Cellar chests opened\r\n0x00=none" },
+      ],
+    }),
+    "utf8",
+  );
+  return base;
+}
+
+test("the radar reaches the panel, and does not carry the rest of the game with it", async () => {
+  const config = await configWithRadarPatch({
+    proximity: true,
+    proximityMaxUnmet: 1,
+    // The engagement filter is satisfied by the run of un-paused polls below;
+    // one poll is enough here because nothing in this patch pauses.
+    memoryIntervalMs: 2000,
+  });
+  const live = new LiveLayer(config, fixtureReader());
+  await live.setGame(900, null);
+  await live.poll();
+
+  const nearby = live.reading(noneEarned, true).nearby;
+  assert.deepEqual(nearby.map((entry) => entry.id), [7001]);
+  assert.equal(nearby[0]?.unmet, 1);
+  assert.equal(nearby[0]?.total, 2);
+  // The set author's own words for that address, from RA's code notes -- and
+  // the size marker stripped, because the condition already knows its width.
+  assert.deepEqual(nearby[0]?.conditions, ["Cellar chests opened = 6"]);
+  // The title and badge come from the same compiled entry the challenge
+  // indicators use, so the radar path must not lose them.
+  assert.equal(nearby[0]?.title, "Cellar Cleared");
+  assert.equal(nearby[0]?.type, "missable");
+});
+
+test("an achievement already earned is not something to be close to", async () => {
+  const config = await configWithRadarPatch({ proximity: true });
+  const live = new LiveLayer(config, fixtureReader());
+  await live.setGame(900, null);
+  await live.poll();
+
+  const earned: HudGameAchievement[] = [
+    {
+      id: 7001, title: "Cellar Cleared", description: "", points: 10, trueRatio: 0,
+      type: "missable", badgeUrl: null, url: "", unlocked: true, unlockedAt: "…",
+      hardcore: true, rarityPct: null, rarityHardcorePct: null, displayOrder: 0,
+    },
+  ];
+  assert.deepEqual(live.reading(earned, true).nearby, []);
+});
+
+test("the radar off leaves nearby empty and the challenge path untouched", async () => {
+  const config = await configWithRadarPatch();
+  const live = new LiveLayer(config, fixtureReader());
+  await live.setGame(900, null);
+  await live.poll();
+
+  assert.deepEqual(live.reading(noneEarned, true).nearby, []);
+});
+
+test("leaderboard attempts are logged and come back as stats on the row", async () => {
+  const { History } = await import("./history.ts");
+  const history = History.open(":memory:");
+  history.startSession(
+    { gameId: 900, system: "super_nes", game: "Radar Quest", hardcore: true },
+    0,
+  );
+
+  const live = new LiveLayer(await configWithRadarPatch(), fixtureReader(), history);
+  await live.setGame(900, null);
+
+  // A cancelled run, then a submitted one -- the shape of every boss attempt.
+  live.applyLeaderboardEvents(
+    [{ kind: "started", leaderboardId: 65174, title: null }],
+    1000,
+  );
+  live.applyLeaderboardEvents(
+    [{ kind: "canceled", leaderboardId: 65174, title: null }],
+    9000,
+  );
+  live.applyLeaderboardEvents(
+    [{ kind: "started", leaderboardId: 65174, title: null }],
+    10_000,
+  );
+  live.applyLeaderboardEvents(
+    [{
+      kind: "submitted", leaderboardId: 65174, title: null,
+      formatted: "0:16.10", raw: 966,
+    }],
+    26_100,
+  );
+
+  const [row] = live.reading(noneEarned, true, 26_200).leaderboards;
+  assert.equal(row?.attempts, 2, "the abandoned run counts as a try");
+  // TIME is frames at 60 Hz, so 966 frames is 16.10 s -- the same scale the
+  // panel's clock renders.
+  assert.equal(row?.bestMs, 16_100);
+  assert.equal(row?.medianMs, null, "one result is not a distribution");
+  assert.deepEqual(row?.recent, [966]);
+  history.close();
+});
+
+test("a row the radar cannot explain is dropped, not printed raw", async () => {
+  // The feature was rejected twice on exactly this: `0xH0231=6` first, then
+  // `total = 56`. A radar that only shows what it can name is smaller and worth
+  // reading; one that shows everything reads as broken.
+  const config = await configWithRadarPatch({ proximity: true });
+  // A patch whose one nearby achievement reads an address with no code note.
+  await writeFile(
+    join(config.patchCacheDir, "901.json"),
+    JSON.stringify({
+      ID: 901,
+      Title: "Unmapped Quest",
+      Achievements: [
+        {
+          ID: 7003, Title: "Nameless", Description: "", Flags: 3,
+          MemAddr: "0xH0101=3_0xH0232=6",
+        },
+      ],
+      Leaderboards: [],
+    }),
+    "utf8",
+  );
+
+  const live = new LiveLayer(config, fixtureReader());
+  await live.setGame(901, null);
+  await live.poll();
+
+  assert.deepEqual(live.reading(noneEarned, true).nearby, []);
 });

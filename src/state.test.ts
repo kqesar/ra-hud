@@ -1,5 +1,6 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { NO_MISSABLES } from "./missables.ts";
 import {
   applyPendingUnlocks,
   pendingUnlockFrom,
@@ -184,7 +185,12 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     retroarchRunning: true,
     contentLoaded: true,
     detection: "command-interface",
-    session: { system: "super_nes", game: "Vault Quest", startedAt: "2026-08-19T11:00:00.000Z" },
+    session: {
+      system: "super_nes",
+      game: "Vault Quest",
+      startedAt: "2026-08-19T11:00:00.000Z",
+      stats: { unlocks: 0, points: 0, elapsedMs: 3_600_000 },
+    },
     syncing: false,
     stale: false,
     hardcore: true,
@@ -205,6 +211,8 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     trackers: [],
     leaderboards: [],
     challenges: [],
+    nearby: [],
+    missables: NO_MISSABLES,
     memory: { available: true, reason: null },
     ...overrides,
   };
@@ -254,6 +262,7 @@ test("a running leaderboard clock does not republish on its own", () => {
     id: 65174, title: "Boss Rush Speedrun", description: "", format: "FRAMES",
     anchorAt: "2026-08-19T11:59:00.000Z", running: true, elapsedMs: 0,
     value: null, exact: false,
+    attempts: 1, bestMs: null, medianMs: null, recent: [],
   };
   strictEqual(
     stateFingerprint(hudState({ leaderboards: [leaderboard] })),

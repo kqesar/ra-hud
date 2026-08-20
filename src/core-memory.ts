@@ -50,8 +50,23 @@ export type Span = { base: number; length: number };
 const MERGE_GAP = 512;
 /** RetroArch answers this much in one datagram; beyond it the reply is dropped. */
 const MAX_SPAN = 4096;
-/** Total budget per poll. At 4 Hz this bounds the load on RetroArch's main loop. */
-const MAX_TOTAL = 16 * 1024;
+/**
+ * Default total budget per poll. At 4 Hz this bounds the load on RetroArch's
+ * main loop.
+ *
+ * It is a safety valve, not a target: the proximity radar compiles every trigger
+ * in a set rather than the handful that carry a `Trigger` condition, which raises
+ * the address count well past what the figures above were measured on. Coalescing
+ * absorbs most of that, but a pathological set should degrade by losing spans
+ * rather than by drowning the emulator, so the ceiling stays -- and
+ * `RA_MEMORY_BUDGET_BYTES` moves it for anyone who has measured their own set.
+ */
+export const DEFAULT_MAX_TOTAL = 16 * 1024;
+
+/** Bytes fetched per poll by a plan, for the load figures the daemon logs. */
+export function spanBytes(spans: Span[]): number {
+  return spans.reduce((sum, span) => sum + span.length, 0);
+}
 
 /**
  * Turn a map of address -> width into the fewest spans that cover all of it.
@@ -60,7 +75,10 @@ const MAX_TOTAL = 16 * 1024;
  * pathological set degrades by losing whole trackers instead of by returning
  * plausible-looking wrong bytes for the ones it keeps.
  */
-export function planSpans(addresses: Map<number, number>): Span[] {
+export function planSpans(
+  addresses: Map<number, number>,
+  maxTotal: number = DEFAULT_MAX_TOTAL,
+): Span[] {
   const sorted = [...addresses.entries()].sort((a, b) => a[0] - b[0]);
   const spans: Span[] = [];
 
@@ -81,7 +99,7 @@ export function planSpans(addresses: Map<number, number>): Span[] {
   let total = 0;
   const budgeted: Span[] = [];
   for (const span of spans) {
-    if (total + span.length > MAX_TOTAL) break;
+    if (total + span.length > maxTotal) break;
     total += span.length;
     budgeted.push(span);
   }
@@ -136,13 +154,33 @@ export type MemoryReader = {
 const REPLY_TIMEOUT_MS = 400;
 
 /**
+ * How many memory requests may be in flight at once.
+ *
+ * Reads used to be strictly sequential -- `await request(...)` in a `for` loop --
+ * so a plan of four spans cost four round trips end to end, and the whole poll
+ * was bounded by the slowest of them plus the sum of the rest. Nothing required
+ * that: the reply matcher already discriminates on the echoed address, so
+ * several answers arriving interleaved were never ambiguous.
+ *
+ * It is *bounded* rather than unbounded because the transport is UDP with no
+ * flow control. Firing thirty datagrams at once risks overrunning the receive
+ * buffer on either side, and RetroArch services every request on its main loop:
+ * a burst that large competes with the frame the player is watching. Eight keeps
+ * the round trips overlapped without turning a HUD refresh into a stutter.
+ */
+export const DEFAULT_CONCURRENCY = 8;
+
+/**
  * One long-lived socket for the whole session.
  *
  * Creating a socket per read is what the presence probe deliberately avoids, and
  * this path runs four times a second rather than every two seconds -- the cost
  * would be far more visible here.
  */
-export function createMemoryReader(port: number): MemoryReader {
+export function createMemoryReader(
+  port: number,
+  concurrency: number = DEFAULT_CONCURRENCY,
+): MemoryReader {
   let socket: Socket | null = null;
   let bound: Promise<void> | null = null;
   let command: "READ_CORE_MEMORY" | "READ_CORE_RAM" | null = null;
@@ -153,6 +191,9 @@ export function createMemoryReader(port: number): MemoryReader {
     if (bound) return bound;
     socket = createSocket("udp4");
     socket.on("error", () => {});
+    // One `message` listener per in-flight request. Node warns past ten, and the
+    // warning would be noise rather than a leak: they are removed on settle.
+    socket.setMaxListeners(concurrency * 2 + 8);
     bound = new Promise<void>((resolve) => socket!.bind(0, resolve));
     return bound;
   }
@@ -211,6 +252,35 @@ export function createMemoryReader(port: number): MemoryReader {
     return false;
   }
 
+  /**
+   * Fetch a batch of spans with at most `inFlight` requests outstanding.
+   *
+   * A short answer is treated as no answer: `peek` bounds-checks against the
+   * span it was promised, so a truncated buffer would read garbage past its end
+   * rather than throw.
+   */
+  async function fetchSpans(
+    spans: Span[],
+    verb: string,
+    inFlight: number,
+  ): Promise<Map<number, Buffer>> {
+    const answers = new Map<number, Buffer>();
+    let next = 0;
+
+    const worker = async (): Promise<void> => {
+      for (let index = next++; index < spans.length; index = next++) {
+        const span = spans[index]!;
+        const buffer = await request(verb, span.base, span.length);
+        if (buffer && buffer.length >= span.length) answers.set(span.base, buffer);
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(Math.max(1, inFlight), spans.length) }, worker),
+    );
+    return answers;
+  }
+
   return {
     async read(spans: Span[]): Promise<boolean> {
       if (spans.length === 0) {
@@ -222,19 +292,22 @@ export function createMemoryReader(port: number): MemoryReader {
       await ensureSocket();
       if (!command && !(await chooseCommand(spans[0]!))) return false;
 
-      const current = new Map<number, Buffer>();
-      const answered: Span[] = [];
-      const missing: string[] = [];
+      const current = await fetchSpans(spans, command!, concurrency);
 
-      for (const span of spans) {
-        const buffer = await request(command!, span.base, span.length);
-        if (!buffer || buffer.length < span.length) {
-          missing.push(`0x${span.base.toString(16)}`);
-          continue;
-        }
-        current.set(span.base, buffer);
-        answered.push(span);
+      // A datagram dropped under load is not the same as an unmapped address.
+      // Retrying the stragglers one at a time distinguishes the two: a span that
+      // stays silent with the channel to itself really is unreadable, whereas one
+      // that answers on the second try was simply lost in the burst.
+      const stragglers = spans.filter((span) => !current.has(span.base));
+      if (stragglers.length > 0) {
+        const retried = await fetchSpans(stragglers, command!, 1);
+        for (const [base, buffer] of retried) current.set(base, buffer);
       }
+
+      const answered = spans.filter((span) => current.has(span.base));
+      const missing = spans
+        .filter((span) => !current.has(span.base))
+        .map((span) => `0x${span.base.toString(16)}`);
 
       // A span that did not answer is left out of the snapshot rather than
       // filled with stale bytes, so `peek` throws for it and the one tracker

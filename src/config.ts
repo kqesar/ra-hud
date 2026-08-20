@@ -71,15 +71,70 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("true")
     .transform((value) => value === "true"),
-  /** How many trackers the bar has room for. */
-  RA_TRACKER_MAX: z.coerce.number().int().min(1).max(10).default(3),
+  /**
+   * How many trackers the bar has room for -- also the cap on challenge
+   * indicators. Six rather than three: the pillarbox has the vertical space, and
+   * three was cutting the dungeon you are standing in as soon as a whole-run
+   * counter appeared.
+   */
+  RA_TRACKER_MAX: z.coerce.number().int().min(1).max(10).default(6),
   /** Where the achievement logic fetched from the Connect API is cached. */
   RA_PATCH_CACHE_DIR: z.string().min(1).optional(),
+  /**
+   * Proximity radar: achievements you are one condition away from.
+   *
+   * Off by default, and deliberately so. It compiles *every* trigger in a set
+   * rather than the handful carrying a `Trigger` condition, which raises the
+   * address count past what the span planner's figures were measured on, and its
+   * two noise filters are heuristics that want tuning against a real session.
+   * The daemon logs the span count and bytes per poll for the set you are
+   * playing (`RA_LIVE_STATS_MS`), so this is a switch to flip once you have
+   * looked at your own numbers rather than a default to inherit.
+   */
+  RA_PROXIMITY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+  /**
+   * The noise dial. 1 means "one condition away" and nothing else; every step up
+   * admits a great deal more of the game you are not currently standing in.
+   */
+  RA_PROXIMITY_MAX_UNMET: z.coerce.number().int().min(1).max(5).default(1),
+  /** How many radar rows the bar has room for. */
+  RA_PROXIMITY_MAX: z.coerce.number().int().min(1).max(10).default(3),
+  /**
+   * Ceiling on the bytes read from emulated RAM per poll. A safety valve on a
+   * pathological set, not a target -- see `src/core-memory.ts`.
+   */
+  RA_MEMORY_BUDGET_BYTES: z.coerce.number().int().min(1024).default(16 * 1024),
+  /**
+   * Memory requests in flight at once. Bounded because the transport is UDP with
+   * no flow control and RetroArch services every request on its main loop.
+   */
+  RA_MEMORY_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(8),
+  /**
+   * How often the live layer reports what it costs (span count, bytes per poll,
+   * evaluation time). 0 turns it off. Values below 10 s are raised to 10 s: this
+   * is a measurement aid, not a trace.
+   */
+  RA_LIVE_STATS_MS: z.coerce.number().int().min(0).default(60_000),
+  /** Local session history: attempts per boss, unlocks and points tonight. */
+  RA_HISTORY: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** Where that history lives. Holds no secret. */
+  RA_HISTORY_PATH: z.string().min(1).optional(),
 });
 
 function defaultStatePath(): string {
   const stateHome = process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state");
   return join(stateHome, "ra-hud", "state.json");
+}
+
+function defaultHistoryPath(): string {
+  const stateHome = process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state");
+  return join(stateHome, "ra-hud", "history.db");
 }
 
 function defaultPatchCacheDir(): string {
@@ -107,6 +162,15 @@ export type Config = {
   leaderboards: boolean;
   trackerMax: number;
   patchCacheDir: string;
+  proximity: boolean;
+  proximityMaxUnmet: number;
+  proximityMax: number;
+  memoryBudgetBytes: number;
+  memoryConcurrency: number;
+  /** 0 disables the live-layer cost report entirely. */
+  liveStatsMs: number;
+  history: boolean;
+  historyPath: string;
 };
 
 export function loadConfig(): Config {
@@ -143,5 +207,13 @@ export function loadConfig(): Config {
     leaderboards: env.RA_LEADERBOARDS,
     trackerMax: env.RA_TRACKER_MAX,
     patchCacheDir: env.RA_PATCH_CACHE_DIR ?? defaultPatchCacheDir(),
+    proximity: env.RA_PROXIMITY,
+    proximityMaxUnmet: env.RA_PROXIMITY_MAX_UNMET,
+    proximityMax: env.RA_PROXIMITY_MAX,
+    memoryBudgetBytes: env.RA_MEMORY_BUDGET_BYTES,
+    memoryConcurrency: env.RA_MEMORY_CONCURRENCY,
+    liveStatsMs: env.RA_LIVE_STATS_MS === 0 ? 0 : Math.max(env.RA_LIVE_STATS_MS, 10_000),
+    history: env.RA_HISTORY,
+    historyPath: env.RA_HISTORY_PATH ?? defaultHistoryPath(),
   };
 }

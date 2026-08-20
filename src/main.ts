@@ -3,13 +3,21 @@ import {
   fetchCompletionProgress,
   fetchConsoleIcons,
   fetchGameProgress,
+  fetchGameProgression,
   fetchUserGameProgress,
   fetchUserSummary,
   RaApiError,
   type GameCounters,
   type GameProgress,
+  type GameProgression,
   type UserSummary,
 } from "./ra-api.ts";
+import {
+  NO_MISSABLES,
+  readCachedProgression,
+  toHudMissables,
+  writeCachedProgression,
+} from "./missables.ts";
 import { acquireSingleInstanceLock } from "./lock.ts";
 import {
   getStatus,
@@ -19,6 +27,7 @@ import {
 } from "./retroarch.ts";
 import { createLogTail, resolveLogPath } from "./retroarch-log.ts";
 import { LiveLayer } from "./live.ts";
+import { History, NO_SESSION_STATS } from "./history.ts";
 import { titlesLikelyMatch } from "./titles.ts";
 import {
   applyPendingUnlocks,
@@ -59,6 +68,10 @@ const LOOP_MS = 250;
 const PAUSED_MEMORY_INTERVAL_MS = 1_000;
 const PRESENCE_POLL_MS = 2_000;
 const MAX_BACKOFF_MS = 10 * 60_000;
+/** Floor applied when RA answers 429, regardless of how few failures preceded it. */
+const THROTTLED_BACKOFF_MS = 5 * 60_000;
+/** How far before a session's start an RA-stamped unlock may still belong to it. */
+const CLOCK_SKEW_TOLERANCE_MS = 60_000;
 /**
  * Unlocks arrive in clusters: one trigger often cascades into two or three.
  * After any unlock, run the sentinel hard for a while so the follow-ups land
@@ -88,6 +101,19 @@ const CONSOLE_ICONS_POLL_MS = 24 * 60 * 60_000;
 let lastSummary: UserSummary | null = null;
 let lastAchievements: HudGameAchievement[] = [];
 let lastAchievementsGameId: number | null = null;
+/**
+ * Median unlock times for the current game, and the game and mode they describe.
+ *
+ * Held rather than refetched because they are near-static, and keyed by mode
+ * because RA computes a different median for the hardcore population -- flipping
+ * the emulator's mode mid-session must invalidate them, not silently reuse the
+ * other population's figures.
+ */
+let lastProgression: GameProgression | null = null;
+let lastProgressionKey: string | null = null;
+let nextProgressionAllowedAt = 0;
+/** A set with no progression data will not grow one this session. Ask rarely. */
+const PROGRESSION_RETRY_MS = 10 * 60_000;
 let lastConsoles: HudConsole[] = [];
 let nextConsolesAllowedAt = 0;
 let consoleIcons = new Map<number, string>();
@@ -124,7 +150,26 @@ let pendingUnlocks: PendingUnlock[] = [];
  * have been fetched, and inert forever if RetroArch will not answer a memory
  * read -- the panel then shows exactly what it showed before this existed.
  */
-const live = new LiveLayer(config);
+/**
+ * The session log, or null when it could not be opened.
+ *
+ * Deliberately not fatal. History is a convenience laid on top of a HUD that
+ * worked without it; a read-only state directory or a corrupt file must cost the
+ * player their attempt counters, not their panel.
+ */
+const history = openHistory();
+
+function openHistory(): History | null {
+  if (!config.history) return null;
+  try {
+    return History.open(config.historyPath);
+  } catch (error) {
+    log(`session history disabled: ${String(error)}`);
+    return null;
+  }
+}
+
+const live = new LiveLayer(config, undefined, history);
 let nextMemoryAt = 0;
 /** RetroArch's own RA credentials, needed for the Connect API. Never logged. */
 let connectCredentials: { username: string; token: string } | null = null;
@@ -210,6 +255,8 @@ function emptyState(retroarchRunning: boolean): HudState {
     trackers: [],
     leaderboards: [],
     challenges: [],
+    nearby: [],
+    missables: NO_MISSABLES,
     memory: { available: false, reason: null },
   };
 }
@@ -229,6 +276,13 @@ function hiddenState(retroarchRunning: boolean): HudState {
       trackers: [],
       leaderboards: [],
       challenges: [],
+      // Same reasoning: "one condition away" describes emulated RAM that is no
+      // longer being emulated.
+      nearby: [],
+      // The radar describes a run in progress. With no game loaded there is no
+      // run, and a warning about a door you may already have walked past is
+      // exactly the kind of stale claim the rest of this block exists to avoid.
+      missables: NO_MISSABLES,
       memory: { available: false, reason: "no game loaded" },
     };
   }
@@ -293,6 +347,9 @@ function buildState(status: RetroArchStatus): HudState {
             system: status.system,
             game: status.game,
             startedAt: sessionStartedAt.toISOString(),
+            // Memoised in `src/history.ts`; only the elapsed figure is computed
+            // here, and it is one subtraction.
+            stats: history?.sessionStats() ?? NO_SESSION_STATS,
           }
         : null,
     syncing,
@@ -332,6 +389,12 @@ function buildState(status: RetroArchStatus): HudState {
     trackers: reading.trackers,
     leaderboards: reading.leaderboards,
     challenges: reading.challenges,
+    nearby: reading.nearby,
+    // Computed from the merged list, so an unlock RetroArch has announced but RA
+    // has not confirmed already counts towards your position on the clock.
+    missables: listIsCurrent
+      ? toHudMissables(merged.achievements, lastProgression, state.hardcore)
+      : NO_MISSABLES,
     memory: reading.memory,
     game:
       state.game && reading.richPresence !== null
@@ -362,9 +425,14 @@ function backOffAfterFailure(error: unknown, what: string): void {
   const reason = error instanceof RaApiError ? error.message : String(error);
   log(`${what} failed (${consecutiveFailures}): ${reason}`);
 
-  const delay = Math.min(
-    config.pollIntervalMs * 2 ** (consecutiveFailures - 1),
-    MAX_BACKOFF_MS,
+  // A 429 is not a blip. RA publishes no rate limit and sends no `Retry-After`,
+  // and it throttles readily -- a handful of daemon restarts inside a few
+  // minutes is enough to earn one. Retrying that on the ordinary curve is what
+  // turns a brief throttle into a sustained one, so it gets its own floor.
+  const throttled = error instanceof RaApiError && error.status === 429;
+  const delay = Math.max(
+    throttled ? THROTTLED_BACKOFF_MS : 0,
+    Math.min(config.pollIntervalMs * 2 ** (consecutiveFailures - 1), MAX_BACKOFF_MS),
   );
   const until = Date.now() + delay;
   nextSummaryAllowedAt = Math.max(nextSummaryAllowedAt, until);
@@ -448,6 +516,11 @@ async function drainLogTail(): Promise<void> {
     if (pendingUnlocks.some((p) => p.id === event.achievementId)) continue;
 
     pendingUnlocks.push(pendingUnlockFrom(known, hardcoreMode ?? false, new Date()));
+    history?.recordUnlock({
+      achievementId: known.id,
+      points: known.points,
+      hardcore: hardcoreMode ?? false,
+    });
     detected = true;
     log(`local unlock: ${known.title} (#${known.id}, ${known.points} pts)`);
   }
@@ -497,6 +570,7 @@ async function refreshLive(
   const gameId = lastPublished?.syncing === false ? (lastSummary?.LastGameID ?? null) : null;
   if (gameId !== null && gameId !== liveGameId) {
     liveGameId = gameId;
+    history?.noteSessionGame(gameId);
     await live.setGame(gameId, connectCredentials, signal);
   }
 
@@ -513,6 +587,41 @@ async function refreshLive(
   if (now < nextMemoryAt) return;
   nextMemoryAt = now + (status.paused ? PAUSED_MEMORY_INTERVAL_MS : config.memoryIntervalMs);
   await live.poll(now);
+}
+
+/**
+ * Log unlocks the server reports for the current session.
+ *
+ * The log tap is the fast path and normally gets there first, but it is optional
+ * -- `RA_LOG_TAIL=false`, or RetroArch not logging to a file at all. Without this
+ * backstop the session line would sit at zero for anyone in that configuration,
+ * which is a broken feature rather than a degraded one. Duplicates are free: the
+ * primary key on `unlock` makes the second report of the same unlock a no-op.
+ */
+function recordServerUnlocks(): void {
+  if (!history || sessionStartedAt === null) return;
+
+  // RA stamps unlocks to the second, in its own clock. A machine a few seconds
+  // ahead of the server would drop an unlock earned in the first moments of a
+  // session for being "before" it, so the boundary is deliberately soft. Being
+  // generous costs nothing: the primary key on `unlock` makes a duplicate free,
+  // and the previous session's rows live under a different session id.
+  const floor = sessionStartedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS;
+
+  for (const achievement of lastAchievements) {
+    if (!achievement.unlocked) continue;
+    const at = parseRaDate(achievement.unlockedAt);
+    // Earned in an earlier sitting: not this session's doing.
+    if (!at || at.getTime() < floor) continue;
+    history.recordUnlock(
+      {
+        achievementId: achievement.id,
+        points: achievement.points,
+        hardcore: achievement.hardcore,
+      },
+      at.getTime(),
+    );
+  }
 }
 
 /** The three RA calls, each on its own schedule. */
@@ -592,6 +701,7 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
       const progress: GameProgress = await fetchGameProgress(config, gameId, signal);
       lastAchievements = toHudAchievements(progress);
       lastAchievementsGameId = gameId;
+      recordServerUnlocks();
       gameSetWanted = false;
       noteApiSuccess();
       nextGameSetAllowedAt = Date.now() + config.pollIntervalMs;
@@ -599,6 +709,56 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
     } catch (error) {
       backOffAfterFailure(error, "game set poll");
     }
+  }
+
+  await refreshProgression(gameId, signal);
+}
+
+/**
+ * The mode the medians must describe.
+ *
+ * `retroarch.cfg` answers this outright in the normal case; the unlock heuristic
+ * only carries the first moments after a cold start, and mirrors what
+ * `buildState` concludes so the radar never quotes the other population.
+ */
+function effectiveHardcore(): boolean {
+  return hardcoreMode ?? (lastCounters?.NumAchievedHardcore ?? 0) > 0;
+}
+
+/**
+ * Median unlock times for the current game, for the missable radar.
+ *
+ * Deliberately outside the shared backoff: this is an optional embellishment on
+ * one game, and a set RA has no progression data for must not slow down the
+ * summary and sentinel polls the rest of the panel depends on. A failure costs
+ * the radar and nothing else, and is retried on the next cadence.
+ */
+async function refreshProgression(gameId: number, signal: AbortSignal): Promise<void> {
+  const hardcore = effectiveHardcore();
+  const key = `${gameId}:${hardcore}`;
+  if (key === lastProgressionKey || Date.now() < nextProgressionAllowedAt) return;
+
+  const cached = await readCachedProgression(config.patchCacheDir, gameId, hardcore);
+  if (cached) {
+    lastProgression = cached;
+    lastProgressionKey = key;
+    return;
+  }
+
+  try {
+    const progression = await fetchGameProgression(config, gameId, hardcore, signal);
+    lastProgression = progression;
+    lastProgressionKey = key;
+    log(`progression: ${progression.Achievements?.length ?? 0} medians for game ${gameId}`);
+    try {
+      await writeCachedProgression(config.patchCacheDir, gameId, hardcore, progression);
+    } catch (error) {
+      // The radar works without the cache; only the next start pays for it.
+      log(`progression cache not written: ${String(error)}`);
+    }
+  } catch (error) {
+    nextProgressionAllowedAt = Date.now() + PROGRESSION_RETRY_MS;
+    log(`progression unavailable for game ${gameId}: ${String(error)}`);
   }
 }
 
@@ -624,6 +784,7 @@ async function tick(signal: AbortSignal): Promise<void> {
 
   // Not running, or sitting in the menus: hide immediately and never call RA.
   if (status.kind === "absent" || status.kind === "menu") {
+    if (sessionKey !== "") history?.endSession();
     sessionStartedAt = null;
     sessionKey = "";
     gameIdBeforeSession = null;
@@ -652,6 +813,12 @@ async function tick(signal: AbortSignal): Promise<void> {
       sessionStartedAt = new Date();
       gameIdBeforeSession = lastSummary?.LastGameID ?? null;
       log(`session started: ${key}`);
+      // The RA game id is not known yet -- that is the whole reason `syncing`
+      // exists -- so the row starts without one and `refreshLive` fills it in.
+      history?.startSession(
+        { gameId: null, system: status.system, game: status.game, hardcore: effectiveHardcore() },
+        sessionStartedAt.getTime(),
+      );
       // A new game invalidates everything we were holding about the last one.
       pendingUnlocks = [];
       lastCounters = null;
@@ -714,8 +881,11 @@ async function main(): Promise<void> {
       `sentinelInterval=${config.sentinelIntervalMs}ms ` +
       `presenceInterval=${PRESENCE_POLL_MS}ms cmdPort=${config.commandPort} ` +
       `logTail=${config.logTail} memoryInterval=${config.memoryIntervalMs}ms ` +
+      `memoryConcurrency=${config.memoryConcurrency} ` +
       `localRichPresence=${config.localRichPresence} trackers=${config.trackers} ` +
-      `leaderboards=${config.leaderboards} state=${config.statePath}`,
+      `leaderboards=${config.leaderboards} ` +
+      `proximity=${config.proximity}${config.proximity ? `(<=${config.proximityMaxUnmet})` : ""} ` +
+      `history=${history !== null} state=${config.statePath}`,
   );
 
   while (running) {
@@ -725,6 +895,7 @@ async function main(): Promise<void> {
   }
 
   live.close();
+  history?.close();
   releaseLock();
   log("stopped");
 }

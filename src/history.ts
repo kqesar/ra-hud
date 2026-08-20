@@ -1,0 +1,450 @@
+/**
+ * Local session memory: what happened tonight, which nothing else keeps.
+ *
+ * `state.json` is a snapshot -- it says what is true now and forgets it a moment
+ * later. RetroAchievements keeps only your personal best. Neither can answer the
+ * questions a player actually asks mid-session: how many times have I fought
+ * this boss, am I getting faster, how much have I earned since I sat down.
+ *
+ * Everything here is written from signals the daemon already receives. There is
+ * no new data source and no new network call:
+ *
+ *   sessions   the `contentLoaded` transitions `src/main.ts` already detects
+ *   unlocks    `UnlockEvent` off RetroArch's log, plus the server payload as a
+ *              backstop for anyone running with `RA_LOG_TAIL=false`
+ *   attempts   `LeaderboardEvent`, which already brackets an attempt exactly and
+ *              carries the figure RetroArch submitted
+ *
+ * ## Why SQLite, and why the built-in one
+ *
+ * The read pattern is "median of the values for this leaderboard in this
+ * session", which is a query, not a scan. `node:sqlite` ships inside Node 24, so
+ * it costs no dependency, no build step and no native module to rebuild after a
+ * Node upgrade -- verified to run under the sandboxed systemd unit with a bare
+ * `node src/main.ts` and no extra flag, which was the condition for choosing it
+ * over an append-only JSONL journal.
+ *
+ * `DatabaseSync` is synchronous, and that is fine *here* and nowhere else: every
+ * write is one row on a transition the player caused (a game loaded, an unlock,
+ * an attempt ending), never anything on the 250 ms poll loop. Reads on that loop
+ * are served from the memo below, so the hot path touches no statement at all.
+ *
+ * ## Migration discipline
+ *
+ * Forward-only, in code, one entry per schema revision in `MIGRATIONS`. Never
+ * edit an existing entry: a database in the field has already run it, so an edit
+ * changes what new installs get and nothing else, which is how two machines end
+ * up with silently different schemas. Add an entry instead.
+ *
+ * The file holds no secret -- ids, timestamps, points and times -- and lives at
+ * `~/.local/state/ra-hud/history.db`, already inside the unit's `ReadWritePaths`.
+ */
+
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+
+/** How many past values the sparkline gets. Enough to read a trend, not a chart. */
+const RECENT_ATTEMPTS = 8;
+
+export type AttemptOutcome = "started" | "canceled" | "submitted";
+
+/** Per-leaderboard aggregates, for the current session only. */
+export type LeaderboardStats = {
+  /** Attempts this session, including the one running right now. */
+  attempts: number;
+  /** Best submitted time this session, in ms. Null off a time-formatted board. */
+  bestMs: number | null;
+  /** Median submitted time this session, in ms. Null before two results. */
+  medianMs: number | null;
+  /** Raw submitted values, oldest first, for the sparkline. */
+  recent: number[];
+};
+
+export const NO_LEADERBOARD_STATS: LeaderboardStats = {
+  attempts: 0,
+  bestMs: null,
+  medianMs: null,
+  recent: [],
+};
+
+export type SessionStats = {
+  unlocks: number;
+  points: number;
+  elapsedMs: number;
+};
+
+export const NO_SESSION_STATS: SessionStats = { unlocks: 0, points: 0, elapsedMs: 0 };
+
+/**
+ * Schema revisions, applied in order. Append only -- see the header.
+ *
+ * Times are epoch milliseconds rather than ISO strings: they sort correctly as
+ * integers, subtract without parsing, and the only consumer is this file.
+ */
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE session (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER,
+    game_id    INTEGER,
+    system     TEXT NOT NULL,
+    game       TEXT NOT NULL,
+    hardcore   INTEGER NOT NULL
+  );
+
+  CREATE TABLE unlock (
+    session_id     INTEGER NOT NULL REFERENCES session(id),
+    achievement_id INTEGER NOT NULL,
+    at             INTEGER NOT NULL,
+    points         INTEGER NOT NULL,
+    hardcore       INTEGER NOT NULL,
+    -- The log tap and the server payload both report the same unlock. Recording
+    -- it from either without double counting is the whole reason for this key.
+    PRIMARY KEY (session_id, achievement_id)
+  ) WITHOUT ROWID;
+
+  CREATE TABLE attempt (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id     INTEGER NOT NULL REFERENCES session(id),
+    leaderboard_id INTEGER NOT NULL,
+    started_at     INTEGER NOT NULL,
+    ended_at       INTEGER,
+    outcome        TEXT NOT NULL,
+    -- The submitted figure as RA counts it, whatever the unit.
+    value          REAL,
+    -- The same figure in milliseconds, when the board measures time at all.
+    value_ms       INTEGER,
+    formatted      TEXT
+  );
+
+  CREATE INDEX attempt_by_board ON attempt (session_id, leaderboard_id, started_at);
+  `,
+];
+
+type SessionInfo = {
+  gameId: number | null;
+  system: string;
+  game: string;
+  hardcore: boolean;
+};
+
+/**
+ * The session history.
+ *
+ * One instance per daemon, holding at most one open session. Every method is a
+ * no-op when there is no open session, so callers never have to guard: a
+ * leaderboard event arriving between two games is simply not history.
+ */
+export class History {
+  private readonly db: DatabaseSync;
+  private readonly statements: {
+    insertSession: StatementSync;
+    endSession: StatementSync;
+    setSessionGame: StatementSync;
+    endDangling: StatementSync;
+    insertUnlock: StatementSync;
+    insertAttempt: StatementSync;
+    closeAttempt: StatementSync;
+    countAttempts: StatementSync;
+    submittedValues: StatementSync;
+    recentValues: StatementSync;
+    sessionTotals: StatementSync;
+  };
+
+  private sessionId: number | null = null;
+  private sessionStartedAt = 0;
+  /**
+   * Aggregates are recomputed only when an attempt closes or an unlock lands,
+   * never on the 250 ms loop that reads them. Both caches are invalidated by
+   * the writes above, which is the only thing that can change an answer.
+   */
+  private readonly boardCache = new Map<number, LeaderboardStats>();
+  private totalsCache: { unlocks: number; points: number } | null = null;
+
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    migrate(db);
+
+    this.statements = {
+      insertSession: db.prepare(
+        `INSERT INTO session (started_at, game_id, system, game, hardcore)
+         VALUES (?, ?, ?, ?, ?)`,
+      ),
+      endSession: db.prepare(`UPDATE session SET ended_at = ? WHERE id = ?`),
+      setSessionGame: db.prepare(
+        `UPDATE session SET game_id = ? WHERE id = ? AND game_id IS NULL`,
+      ),
+      // A daemon killed mid-session leaves ended_at NULL. Close those against
+      // the last thing that actually happened in them, so a crash does not
+      // inflate a session to however long the machine stayed off.
+      endDangling: db.prepare(
+        `UPDATE session SET ended_at = COALESCE(
+           (SELECT MAX(at) FROM unlock WHERE unlock.session_id = session.id),
+           (SELECT MAX(COALESCE(ended_at, started_at)) FROM attempt
+              WHERE attempt.session_id = session.id),
+           started_at)
+         WHERE ended_at IS NULL`,
+      ),
+      insertUnlock: db.prepare(
+        `INSERT OR IGNORE INTO unlock (session_id, achievement_id, at, points, hardcore)
+         VALUES (?, ?, ?, ?, ?)`,
+      ),
+      insertAttempt: db.prepare(
+        `INSERT INTO attempt (session_id, leaderboard_id, started_at, outcome)
+         VALUES (?, ?, ?, 'started')`,
+      ),
+      // Only the newest still-open attempt on that board: RetroArch can restart
+      // one without cancelling the previous, and closing them all would turn a
+      // single result into several.
+      closeAttempt: db.prepare(
+        `UPDATE attempt
+            SET ended_at = ?, outcome = ?, value = ?, value_ms = ?, formatted = ?
+          WHERE id = (SELECT id FROM attempt
+                       WHERE session_id = ? AND leaderboard_id = ? AND ended_at IS NULL
+                    ORDER BY started_at DESC LIMIT 1)`,
+      ),
+      countAttempts: db.prepare(
+        `SELECT COUNT(*) AS n FROM attempt WHERE session_id = ? AND leaderboard_id = ?`,
+      ),
+      submittedValues: db.prepare(
+        `SELECT value_ms FROM attempt
+          WHERE session_id = ? AND leaderboard_id = ?
+            AND outcome = 'submitted' AND value_ms IS NOT NULL
+       ORDER BY value_ms ASC`,
+      ),
+      recentValues: db.prepare(
+        `SELECT value FROM attempt
+          WHERE session_id = ? AND leaderboard_id = ?
+            AND outcome = 'submitted' AND value IS NOT NULL
+       ORDER BY started_at DESC LIMIT ?`,
+      ),
+      sessionTotals: db.prepare(
+        `SELECT COUNT(*) AS unlocks, COALESCE(SUM(points), 0) AS points
+           FROM unlock WHERE session_id = ?`,
+      ),
+    };
+
+    this.statements.endDangling.run();
+  }
+
+  /**
+   * Open the database at `path`, creating its directory.
+   *
+   * Throws if the file cannot be opened -- a read-only state directory, a
+   * corrupt file. The caller decides that history is optional; this function
+   * does not decide it for them by returning a silently inert object.
+   */
+  static open(path: string): History {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    const db = new DatabaseSync(path);
+    // WAL keeps a write from blocking the panel's reads, and NORMAL trades an
+    // fsync per commit for one per checkpoint. The worst case is losing the last
+    // few seconds of a session log after a power cut, which is the right trade
+    // for a file whose entire content is a convenience.
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA synchronous = NORMAL");
+    db.exec("PRAGMA foreign_keys = ON");
+    return new History(db);
+  }
+
+  /** Begin a session, closing any previous one at the same instant. */
+  startSession(info: SessionInfo, now = Date.now()): void {
+    this.endSession(now);
+    const result = this.statements.insertSession.run(
+      now,
+      info.gameId,
+      info.system,
+      info.game,
+      info.hardcore ? 1 : 0,
+    );
+    this.sessionId = Number(result.lastInsertRowid);
+    this.sessionStartedAt = now;
+    this.boardCache.clear();
+    this.totalsCache = null;
+  }
+
+  /**
+   * Attach the RA game id once it is known.
+   *
+   * A session starts the instant RetroArch loads content, which is up to a couple
+   * of minutes before RA agrees on which game that is. Recording the id we held
+   * at that moment would label the session with the *previous* game, so the
+   * column starts null and is filled in exactly once.
+   */
+  noteSessionGame(gameId: number): void {
+    if (this.sessionId === null) return;
+    this.statements.setSessionGame.run(gameId, this.sessionId);
+  }
+
+  endSession(now = Date.now()): void {
+    if (this.sessionId === null) return;
+    this.statements.endSession.run(now, this.sessionId);
+    this.sessionId = null;
+    this.boardCache.clear();
+    this.totalsCache = null;
+  }
+
+  /**
+   * Record an unlock, once.
+   *
+   * Both the log tap and the server payload report the same unlock, seconds or
+   * minutes apart; the primary key makes the second one a no-op rather than a
+   * duplicate that would double the session's point total.
+   */
+  recordUnlock(
+    unlock: { achievementId: number; points: number; hardcore: boolean },
+    at = Date.now(),
+  ): void {
+    if (this.sessionId === null) return;
+    const result = this.statements.insertUnlock.run(
+      this.sessionId,
+      unlock.achievementId,
+      at,
+      unlock.points,
+      unlock.hardcore ? 1 : 0,
+    );
+    if (result.changes > 0) this.totalsCache = null;
+  }
+
+  attemptStarted(leaderboardId: number, now = Date.now()): void {
+    if (this.sessionId === null) return;
+    this.statements.insertAttempt.run(this.sessionId, leaderboardId, now);
+    this.boardCache.delete(leaderboardId);
+  }
+
+  /**
+   * An attempt ended, either cancelled or submitted.
+   *
+   * `value` is RA's own figure and `valueMs` the same thing in milliseconds when
+   * the board measures time; a cancelled attempt carries neither, because there
+   * is no result to record -- only the fact that you tried.
+   */
+  attemptClosed(
+    leaderboardId: number,
+    outcome: Exclude<AttemptOutcome, "started">,
+    result: { value: number | null; valueMs: number | null; formatted: string | null },
+    now = Date.now(),
+  ): void {
+    if (this.sessionId === null) return;
+    this.statements.closeAttempt.run(
+      now,
+      outcome,
+      result.value,
+      result.valueMs,
+      result.formatted,
+      this.sessionId,
+      leaderboardId,
+    );
+    this.boardCache.delete(leaderboardId);
+  }
+
+  /**
+   * Aggregates for one leaderboard in the current session.
+   *
+   * Read on every publish, so it is memoised: the underlying query only becomes
+   * stale when an attempt opens or closes, and both of those invalidate the
+   * entry rather than letting the 250 ms loop pay for a query it cannot change.
+   */
+  statsFor(leaderboardId: number, lowerIsBetter = true): LeaderboardStats {
+    if (this.sessionId === null) return NO_LEADERBOARD_STATS;
+
+    const cached = this.boardCache.get(leaderboardId);
+    if (cached) return cached;
+
+    const attempts = Number(
+      (this.statements.countAttempts.get(this.sessionId, leaderboardId) as
+        | { n: number }
+        | undefined)?.n ?? 0,
+    );
+
+    // Already sorted ascending by the query, so the median is an index and the
+    // best is whichever end of the array the board counts as an improvement.
+    const times = (
+      this.statements.submittedValues.all(this.sessionId, leaderboardId) as {
+        value_ms: number;
+      }[]
+    ).map((row) => Number(row.value_ms));
+
+    const recent = (
+      this.statements.recentValues.all(
+        this.sessionId,
+        leaderboardId,
+        RECENT_ATTEMPTS,
+      ) as { value: number }[]
+    )
+      .map((row) => Number(row.value))
+      .reverse();
+
+    const stats: LeaderboardStats = {
+      attempts,
+      bestMs: times.length === 0 ? null : (lowerIsBetter ? times[0]! : times.at(-1)!),
+      // One result is a reading, not a distribution: publishing it as a median
+      // would put an authoritative-looking figure next to the run that produced
+      // it and say nothing the figure itself did not already say.
+      medianMs: times.length < 2 ? null : median(times),
+      recent,
+    };
+
+    this.boardCache.set(leaderboardId, stats);
+    return stats;
+  }
+
+  /** Unlocks, points and wall time for the current session. */
+  sessionStats(now = Date.now()): SessionStats {
+    if (this.sessionId === null) return NO_SESSION_STATS;
+
+    if (!this.totalsCache) {
+      const row = this.statements.sessionTotals.get(this.sessionId) as
+        | { unlocks: number; points: number }
+        | undefined;
+      this.totalsCache = {
+        unlocks: Number(row?.unlocks ?? 0),
+        points: Number(row?.points ?? 0),
+      };
+    }
+
+    // Elapsed time is arithmetic on a number we already hold, so it stays out of
+    // the memo: caching it would mean either a stale clock or no memo at all.
+    return { ...this.totalsCache, elapsedMs: Math.max(0, now - this.sessionStartedAt) };
+  }
+
+  close(now = Date.now()): void {
+    this.endSession(now);
+    this.db.close();
+  }
+}
+
+/** Lower median of an ascending array. `xs` must hold at least one value. */
+function median(xs: number[]): number {
+  const middle = Math.floor(xs.length / 2);
+  return xs.length % 2 === 1 ? xs[middle]! : Math.round((xs[middle - 1]! + xs[middle]!) / 2);
+}
+
+/**
+ * Bring a database up to the current schema.
+ *
+ * Every migration runs inside one transaction with its own version bump, so an
+ * interrupted upgrade leaves the database on the last complete revision rather
+ * than half-way through one.
+ */
+function migrate(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)`);
+  const row = db.prepare(`SELECT MAX(version) AS version FROM schema_version`).get() as
+    | { version: number | null }
+    | undefined;
+  const current = Number(row?.version ?? 0);
+
+  for (let version = current; version < MIGRATIONS.length; version += 1) {
+    db.exec("BEGIN");
+    try {
+      db.exec(MIGRATIONS[version]!);
+      db.prepare(`INSERT INTO schema_version (version) VALUES (?)`).run(version + 1);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}

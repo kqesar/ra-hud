@@ -18,6 +18,12 @@ Item {
   property string subtitle: ""
   /** Right-hand figure: "3/5", "1:02.35". */
   property string figure: ""
+  /**
+   * A always-visible second line, dim and small: "4 essais · record 0:16.10".
+   * Distinct from `subtitle`, which only appears on hover -- a note is worth
+   * screen space of its own, a description is not.
+   */
+  property string note: ""
   /** 0-1, or a negative value to hide the bar (a timer has no known total). */
   property real fraction: -1
   property color accent: Theme.accent
@@ -30,6 +36,21 @@ Item {
    * quarter of a second is exactly the kind of thing that erodes trust in a HUD.
    */
   property bool exact: true
+  /**
+   * Past values for this row, oldest first -- the attempts you have already made
+   * at this leaderboard tonight. Fewer than two points is not a trend, so the
+   * sparkline stays hidden rather than drawing a single bar that means nothing.
+   *
+   * A Row of thin Rectangles rather than a Canvas: a Canvas allocates an FBO and
+   * repaints through the scene graph's slow path, which is a lot of machinery for
+   * eight bars in a 291 px bar that is redrawn whenever an attempt ends.
+   */
+  property var spark: []
+  /**
+   * True when a smaller value is the better one, which is every speedrun board.
+   * It decides which end of the range gets the accent colour.
+   */
+  property bool sparkLowerIsBetter: true
 
   implicitHeight: content.implicitHeight
 
@@ -93,6 +114,20 @@ Item {
       }
     }
 
+    Text {
+      width: parent.width
+      text: row.note
+      color: Theme.textDim
+      font.pixelSize: Theme.fontTiny
+      // Wraps rather than elides: on a radar row this line carries the actual
+      // answer ("Bombs possessed ↑"), and half of it is not an answer. Two lines
+      // is the ceiling -- past that the bar has no room for the rows below.
+      wrapMode: Text.WordWrap
+      maximumLineCount: 2
+      elide: Text.ElideRight
+      visible: text !== ""
+    }
+
     Rectangle {
       width: parent.width
       height: Theme.raBarHeight
@@ -109,6 +144,45 @@ Item {
         height: parent.height
         radius: parent.radius
         color: row.accent
+      }
+    }
+
+    // Attempt history. Normalised over its own range, so the shape is the
+    // information -- these are frames, seconds or points depending on the board,
+    // and no shared scale exists between them.
+    Row {
+      id: sparkline
+      width: parent.width
+      height: 14
+      spacing: 2
+      visible: row.spark !== undefined && row.spark.length > 1
+
+      readonly property real lowest: Math.min.apply(null, row.spark)
+      readonly property real highest: Math.max.apply(null, row.spark)
+
+      Repeater {
+        model: sparkline.visible ? row.spark : []
+
+        Rectangle {
+          // Equal share of the width, minus the spacing between bars.
+          width: Math.max(2, (sparkline.width - (row.spark.length - 1) * sparkline.spacing)
+                             / row.spark.length)
+          // A flat run must not collapse to nothing: identical attempts are a
+          // real result, and an empty strip would read as missing data.
+          readonly property real fraction: sparkline.highest === sparkline.lowest
+            ? 1
+            : (modelData - sparkline.lowest) / (sparkline.highest - sparkline.lowest)
+          height: Math.max(2, sparkline.height * (0.25 + 0.75 * (row.sparkLowerIsBetter
+            ? 1 - fraction
+            : fraction)))
+          anchors.bottom: parent.bottom
+          radius: 1
+          // The best attempt of the evening is the one worth spotting at a glance.
+          color: (row.sparkLowerIsBetter ? modelData === sparkline.lowest
+                                         : modelData === sparkline.highest)
+            ? row.accent
+            : Theme.tinted(row.accent, 0.35)
+        }
       }
     }
 

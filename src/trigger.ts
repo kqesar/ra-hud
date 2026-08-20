@@ -117,6 +117,42 @@ type GroupOutcome = {
   primedMet: boolean;
   reset: boolean;
   paused: boolean;
+  /**
+   * Positions of the conditions that are currently false.
+   *
+   * `evaluateGroup` already knows exactly which condition dropped `met`; keeping
+   * the indexes rather than discarding them is what makes "one condition away"
+   * expressible. Indexes rather than the conditions themselves so the array
+   * stays cheap to rebuild four times a second.
+   */
+  unmet: number[];
+  /** How many conditions were judged, i.e. could have appeared in `unmet`. */
+  total: number;
+};
+
+/** What a trigger is waiting on, for the proximity radar. */
+export type TriggerDetail = {
+  /** Conditions still keeping this trigger from firing. */
+  unmet: number;
+  /** Conditions judged in total, so `unmet` can be read as a fraction. */
+  total: number;
+  /**
+   * Those conditions themselves, so the caller can render them.
+   *
+   * The conditions rather than their serialised text: `src/code-notes.ts` turns
+   * `0xH00f343>d0xH00f343` into `Bombs possessed ↑` and needs the parsed operands
+   * to do it. `condition.source` still carries the raw form for the addresses RA
+   * has no note for.
+   */
+  conditions: Condition[];
+  /**
+   * At least one hit counter has advanced.
+   *
+   * The radar's evidence-of-engagement test: a trigger whose counters have moved
+   * is one this session has actually interacted with, as opposed to one that is
+   * merely "not currently false" because you are on the other side of the map.
+   */
+  hits: boolean;
 };
 
 /**
@@ -131,6 +167,8 @@ function evaluateGroup(conditions: Condition[], hits: number[], peek: Peek): Gro
   let primedMet = true;
   let reset = false;
   let paused = false;
+  const unmet: number[] = [];
+  let total = 0;
 
   let addend = 0;
   let chain: { value: boolean; op: "and" | "or" } | null = null;
@@ -214,14 +252,16 @@ function evaluateGroup(conditions: Condition[], hits: number[], peek: Peek): Gro
       continue;
     }
 
+    total += 1;
     if (!satisfied) {
       met = false;
+      unmet.push(index);
       // A Trigger condition is the one thing allowed to be unmet while primed.
       if (flag !== "Trigger") primedMet = false;
     }
   }
 
-  return { met, primedMet, reset, paused };
+  return { met, primedMet, reset, paused, unmet, total };
 }
 
 /**
@@ -234,6 +274,9 @@ export class TriggerRuntime {
   private readonly trigger: CompiledTrigger;
   private readonly coreHits: number[];
   private readonly altHits: number[][];
+  /** Last poll's verdicts, kept so `detail()` costs nothing extra. */
+  private lastCore: GroupOutcome | null = null;
+  private lastAlts: GroupOutcome[] = [];
 
   constructor(trigger: CompiledTrigger) {
     this.trigger = trigger;
@@ -258,6 +301,12 @@ export class TriggerRuntime {
       evaluateGroup(alt, this.altHits[index]!, peek),
     );
 
+    // Recorded before any early return: a paused or reset trigger is exactly the
+    // case the radar wants to describe, so its outcome must not be the stale one
+    // from whenever it last ran to completion.
+    this.lastCore = core;
+    this.lastAlts = alts;
+
     // A pause freezes the counters where they are; it does not clear them, so
     // the check comes before the reset and before anything else is concluded.
     if (core.paused || alts.some((alt) => alt.paused)) return "paused";
@@ -279,6 +328,47 @@ export class TriggerRuntime {
 
   reset(): void {
     this.clearHits();
+    this.lastCore = null;
+    this.lastAlts = [];
+  }
+
+  /**
+   * What this trigger is waiting on, as of the last `evaluate`.
+   *
+   * The core group must hold *and* one alt group must hold, so the honest count
+   * is the core's unmet conditions plus those of the alt that is closest -- the
+   * one the player is most plausibly working towards. Reporting the sum over
+   * every alt would make a set with four routes to the same achievement look
+   * four times further away than it is.
+   *
+   * Null before the first evaluation, and after a `reset()` dropped the state.
+   */
+  detail(): TriggerDetail | null {
+    const core = this.lastCore;
+    if (!core) return null;
+
+    let unmet = core.unmet.length;
+    let total = core.total;
+    const conditions = core.unmet.map((index) => this.trigger.core[index]!);
+
+    if (this.lastAlts.length > 0) {
+      let best = 0;
+      for (let index = 1; index < this.lastAlts.length; index += 1) {
+        if (this.lastAlts[index]!.unmet.length < this.lastAlts[best]!.unmet.length) {
+          best = index;
+        }
+      }
+      const alt = this.lastAlts[best]!;
+      unmet += alt.unmet.length;
+      total += alt.total;
+      for (const index of alt.unmet) conditions.push(this.trigger.alts[best]![index]!);
+    }
+
+    const hits =
+      this.coreHits.some((count) => count > 0) ||
+      this.altHits.some((counts) => counts.some((count) => count > 0));
+
+    return { unmet, total, conditions, hits };
   }
 }
 

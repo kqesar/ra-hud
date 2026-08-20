@@ -28,16 +28,30 @@ export type ChallengeAchievement = {
   runtime: TriggerRuntime;
 };
 
+/**
+ * RA reserves a block of very high ids for the client-integrity achievements it
+ * injects into every set ("Warning: Unknown Emulator"). Never real achievements.
+ */
 const LOCAL_ACHIEVEMENT_ID_FLOOR = 100_000_000;
 
 /**
- * Compile every achievement that can produce a challenge indicator.
+ * Compile the achievements of a set into live triggers.
  *
- * Only triggers carrying a `Trigger` condition qualify, which is rcheevos' own
- * rule: without one there is no "everything but the last step is done" state to
- * report, and the achievement would either be unmet or already unlocked.
+ * Shared with the proximity radar (`src/proximity.ts`), which wants the same
+ * compilation with one filter removed. The two filters that stay in both cases
+ * are not preferences: an id above the floor is RA's own anti-cheat entry, and
+ * `Flags !== 3` is an unofficial or demoted achievement RetroArch does not track
+ * either.
+ *
+ * `requireTrigger` is the one that differs. A `Trigger` condition is rcheevos'
+ * rule for a challenge *indicator*: without one there is no "everything but the
+ * last step is done" state to report. The radar has no such requirement -- it
+ * counts unmet conditions, which every trigger has.
  */
-export function compileChallenges(achievements: PatchAchievement[]): ChallengeAchievement[] {
+export function compileTriggerAchievements(
+  achievements: PatchAchievement[],
+  { requireTrigger }: { requireTrigger: boolean },
+): ChallengeAchievement[] {
   const compiled: ChallengeAchievement[] = [];
 
   for (const achievement of achievements) {
@@ -45,7 +59,8 @@ export function compileChallenges(achievements: PatchAchievement[]): ChallengeAc
     if (achievement.Flags != null && achievement.Flags !== 3) continue;
 
     const trigger = tryCompileTrigger(achievement.MemAddr ?? "");
-    if (!trigger || !trigger.hasTrigger) continue;
+    if (!trigger) continue;
+    if (requireTrigger && !trigger.hasTrigger) continue;
 
     compiled.push({
       id: achievement.ID,
@@ -59,6 +74,11 @@ export function compileChallenges(achievements: PatchAchievement[]): ChallengeAc
   }
 
   return compiled;
+}
+
+/** Every achievement that can produce a challenge indicator. */
+export function compileChallenges(achievements: PatchAchievement[]): ChallengeAchievement[] {
+  return compileTriggerAchievements(achievements, { requireTrigger: true });
 }
 
 export function challengeAddresses(

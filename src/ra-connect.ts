@@ -160,15 +160,21 @@ export async function readCachedPatch(
   }
 }
 
+/**
+ * Throws rather than swallowing, and the caller logs the reason.
+ *
+ * A cache that cannot be written is a slower start, not a failure -- but it must
+ * not be *invisible*. Swallowing here hid a stale systemd unit missing
+ * `ReadWritePaths=%C/ra-hud` for several commits: the patch cache had been
+ * unwritable the whole time and the daemon silently refetched the logic from the
+ * Connect API on every restart. One line of output would have ended that.
+ * `writeCachedProgression` in `src/missables.ts` already works this way.
+ */
 export async function writeCachedPatch(
   directory: string,
   gameId: number,
   patch: PatchData,
 ): Promise<void> {
-  try {
-    await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, `${gameId}.json`), JSON.stringify(patch), "utf8");
-  } catch {
-    // A cache that cannot be written is a slower start, not a failure.
-  }
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, `${gameId}.json`), JSON.stringify(patch), "utf8");
 }

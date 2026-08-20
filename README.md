@@ -11,6 +11,30 @@ the achievements you are still missing — plus RA's per-console progression
 breakdown and your site rank. Every row links to its RA page, and the filter and
 sort choices persist across restarts.
 
+It also warns about one-shot achievements you have probably walked past: RA
+publishes how long the median player takes to unlock each achievement, which is
+enough to place you on that clock and flag the missables most players already had
+by the point you have reached. It is a pace estimate, not proof the run has lost
+them, and the panel says so — see
+[docs/architecture.md](docs/architecture.md#the-missable-radar).
+
+It keeps a local memory of the sitting, which neither `state.json` nor
+RetroAchievements does: how many times you have attempted a leaderboard tonight,
+your best and median of the evening as a sparkline next to the running clock, and
+what the session has earned so far. It lives in a SQLite file at
+`~/.local/state/ra-hud/history.db`, holds no secret, and is written entirely from
+signals the daemon already receives — see
+[docs/architecture.md](docs/architecture.md#local-session-memory).
+
+An optional proximity radar lists the achievements you are one condition away
+from, by compiling every trigger in the set rather than only the ones RetroArch
+draws a challenge indicator for — and it says what the missing condition *is*,
+in the set author's own words ("Bombs possessed ↑"), by resolving the addresses
+against RetroAchievements' code notes. A condition it cannot name is not shown at
+all. It is off by default (`RA_PROXIMITY`) while its noise filters are tuned
+against real sessions — see
+[docs/architecture.md](docs/architecture.md#the-proximity-radar).
+
 The panel appears only while a game is actually loaded — not in the RetroArch
 menus — and RetroArch keeps exclusive fullscreen throughout.
 
@@ -53,6 +77,12 @@ kscreen-doctor -o                      # find the output name
 systemctl --user enable --now ra-hud.service ra-hud-panel.service
 ```
 
+Re-run `./scripts/install-service.sh` after upgrading Node **and after any pull
+that touches `systemd/*.service.in`**. The units are sandboxed with
+`ProtectHome=read-only` and an explicit `ReadWritePaths`, so a stale installed
+unit does not fail loudly — it silently denies the daemon a directory it expects
+to write, such as its on-disk caches.
+
 ## Development
 
 ```bash
@@ -60,11 +90,16 @@ pnpm dev                # daemon, tsx watch
 qs -p shell/shell.qml   # panel, hot-reloads QML on save
 pnpm probe              # dump the raw API payload
 pnpm typecheck
-pnpm test               # title-matching unit tests
+pnpm test               # unit tests: parsers, triggers, aggregates, state contract
 ```
 
 The panel reads a single JSON file, so it can be developed with no network and
-no credentials by hand-editing `~/.local/state/ra-hud/state.json`.
+no credentials by hand-editing `~/.local/state/ra-hud/state.json`. Worth driving
+the edge cases that way: no missable flagged, a sparkline with a single point, an
+empty `nearby`.
+
+The session log is a plain SQLite file, so `sqlite3
+~/.local/state/ra-hud/history.db` answers questions the panel does not ask.
 
 ## Documentation
 

@@ -41,6 +41,8 @@ flowchart LR
     PROC["/proc scan"] -.->|"fallback: alive?"| D
     D -->|"Zod validation"| D
     D -->|"atomic write<br/>tmp + rename"| J[("~/.local/state/<br/>ra-hud/state.json")]
+    D -->|"sessions · unlocks · attempts<br/>on transitions only"| H[("~/.local/state/<br/>ra-hud/history.db")]
+    H -->|"aggregates, memoised"| D
     J -->|"FileView watchChanges"| Q["Quickshell<br/>wlr-layer-shell, overlay layer"]
     Q --> L["left bar<br/>game · rich presence · profile"]
     Q --> R["right bar<br/>progress · latest unlock<br/>filterable achievement list"]
@@ -426,6 +428,31 @@ answer is **left out of the snapshot** rather than filled with stale bytes, so
 `peek` throws for it and only the items that needed it disappear — one unmapped
 address must not blank the panel.
 
+The 16 KB per-poll ceiling is a safety valve rather than a target, and
+`RA_MEMORY_BUDGET_BYTES` moves it. It matters mainly to the proximity radar,
+which compiles every trigger in a set instead of the handful carrying a `Trigger`
+condition; the daemon logs the address count, span count and bytes per poll for
+the set you are actually playing so the decision rests on your numbers rather
+than on the ones measured here.
+
+### Reading spans concurrently
+
+Reads used to be strictly sequential — `await request(...)` in a `for` loop — so a
+plan of nine spans cost nine round trips end to end and the poll was bounded by
+their sum. Nothing required that: the reply matcher already discriminates on the
+address RetroArch echoes back, so interleaved answers were never ambiguous.
+
+Up to `RA_MEMORY_CONCURRENCY` requests (default 8) are now in flight at once. It
+is *bounded* rather than unbounded for two reasons that both point the same way:
+the transport is UDP with no flow control, so a burst can overrun a receive
+buffer on either side; and RetroArch services every request on its main loop, so
+a large burst competes with the frame the player is watching.
+
+A span that does not answer in the burst is retried once, alone. That
+distinguishes the two failure modes that used to look identical: a datagram lost
+under load answers on the second try, whereas an address the core does not map
+stays silent with the channel to itself and is correctly reported unreadable.
+
 `delta` and `prior` resolve against the previous *poll*, 250 ms back, not the
 previous frame. Edge-detecting conditions therefore rarely fire, which makes a
 rich-presence line fail to match and fall through to a more general one. That is
@@ -494,7 +521,7 @@ figures, measured by compiling each set:
 
 | Game | Rich presence | Measured trackers | Leaderboards |
 |---|---|---|---|
-| Zelda: A Link to the Past | 23 lines | 15/16 | 16/16 |
+| Zelda: A Link to the Past | 23 lines | 17/18 | 16/16 |
 | Super Mario World | 1 line | 24/27 | 76/76 |
 | Donkey Kong Country | 1 line | **3/14** | 10/10 |
 | Donkey Kong Country 2 | 1 line | **0/20** | 2/2 |
@@ -506,6 +533,62 @@ design. Measured trackers vary wildly: DKC's counters are `AddHits` over
 per-frame events ("collect N bananas"), which is a count we cannot reproduce, so
 they are refused rather than shown wrong. That is the set's authoring style, not
 a defect here, and nothing short of frame-accurate evaluation would change it.
+
+ALttP's figure moved from 15/16 to 17/18 once three bugs in *this* code were
+found, all of which had looked like set-authoring style. They are worth naming,
+because each one hides as "that achievement just does not have a tracker":
+
+- **`Measured` may live in an alt group.** The compiler read the core group only,
+  so two achievements produced no counter at all. Alt groups are now candidates,
+  each prefixed with the core group so its outer gate still applies, and the
+  first candidate whose gate is open wins — sets write the same measurement twice
+  under mutually exclusive gates, and taking the first unconditionally would hide
+  the counter half the time.
+- **`AndNext`/`OrNext` must chain into the following condition.** Each link used
+  to be judged alone, which is right for AND and fatal for OR: the Light World
+  chest counter is gated on `O:MapID=0_MapID=255` — overworld *or* indoors — and
+  exactly one branch is ever true, so the gate was permanently shut. The Dark
+  World counter, gated on two plain conditions, worked; that asymmetry is what
+  disguised a loop bug as a property of one achievement.
+- **A `delta` comparison before the measurement is not a display gate.**
+  `d(total) > 51 AND d(total) < 56` is how a set makes an achievement fire once,
+  at the transition to 56. Honouring it as a gate showed a fifty-six step counter
+  only during its last four steps. A display gate answers "is this counter
+  meaningful *now*", which no edge test can. The accumulator feeding such a
+  condition is tracked too, because the condition itself often reads a bare `0`
+  and the `delta` is invisible on it.
+
+The remaining ALttP gap is genuine: "Masonry Maneuver" measures an `AddHits`
+chain over flying tiles, which is the DKC case above.
+
+### Which counter goes first: where you are, then how close you are
+
+Trackers used to sort by percentage alone — finish the chests before you leave
+the room. That rule was written for room counters and a whole-run counter breaks
+it: "obtain all key items" sits at 91 % permanently and took the top slot from
+the dungeon actually on screen.
+
+So location-bound counters sort above global ones, and the original rule orders
+each block. The interesting part is telling the two apart **without knowing the
+game**. There is no per-game configuration here and there must not be: the HUD
+sees hundreds of sets and RA publishes no schema for what an address means.
+
+What RA does publish is the set, and its shape gives the answer away: **an
+address that many trackers gate on, each against a different constant, is the
+byte the set uses to say which place you are in.** The thresholds are three
+trackers and two distinct values — two trackers can share an unrelated flag by
+coincidence, three with differing values cannot.
+
+On A Link to the Past that finds `0x00040c` (the code notes call it "Map ID"),
+gated on by 14 of 16 trackers with 15 distinct values, while every other address
+is used by one or two. The two counters left global are "obtain all key items"
+and the map-completion one — exactly right.
+
+Two details keep it honest. `!=` comparisons are excluded, because that is how
+sets write "not on the file-select screen", which every achievement shares and
+which says nothing about location. And a set too small to produce a
+discriminator leaves every counter global, degrading to the previous ordering
+rather than guessing.
 
 ### The server as an oracle
 
@@ -542,6 +625,297 @@ The daemon publishes an **anchor timestamp**, not an elapsed value, and the pane
 advances the clock itself. Rewriting `state.json` four times a second purely to
 move a timer would defeat the fingerprint that keeps repaints rare.
 
+## The missable radar
+
+RA tags an achievement `missable` when a single playthrough can put it out of
+reach. The panel already carried that tag on every row, which is worth little
+mid-run: a flat list of 38 missables does not answer *is it too late for this
+one?*
+
+### Placing the player on RA's clock
+
+`API_GetGameProgression` publishes, per achievement, the **median time to unlock**
+counted from when a player first touched the set. That is the only clock RA
+exposes, and it is enough to locate the player on it:
+
+```
+position       = p90( medians of the achievements already earned )
+flag a missable if it is un-earned and its median < position
+```
+
+No knowledge of the game's geography is needed, which is the point — the same
+code works for every set RA has progression data for.
+
+```mermaid
+flowchart LR
+  A[HudGameAchievement list<br/>type + unlocked, per user] --> C[toHudMissables]
+  B[API_GetGameProgression<br/>median unlock times] --> C
+  C --> D{"median &lt; position?"}
+  D -- yes, sample big enough --> E["behind[] — shown as a warning"]
+  D -- no --> F[silent]
+  D -- sample too thin --> F
+```
+
+### Why p90 rather than the maximum
+
+The maximum is the obvious estimator and it is fragile: one lucky early unlock of
+a normally-late achievement drags the apparent position hours forward and flags
+most of the set. p90 discards that tail. Both were run against a real session
+(game 355, 46 of 109 earned) and produced the **same single flag** out of 23
+un-earned missables, so the robust estimator costs nothing here and bounds the
+damage on sets where the tail is worse.
+
+### What the radar may not claim
+
+This is a **pace** signal, not proof of a lockout. RA does not publish, and
+cannot publish, "this is now impossible" — that lives in game state no API
+exposes. So the panel says *probably* past, in amber rather than the red used for
+hardcore, and `src/missables.ts` refuses to sharpen the claim beyond what the
+data carries. Overstating it once would make the block ignorable forever.
+
+### Sample sizes are small, and travel with the answer
+
+The medians behind ALttP's set rest on **11 to 53 players each**, against 46,416
+distinct players overall. That is far thinner than the unlock-rate figures on the
+same page. Below `MIN_SAMPLE` (15) an achievement is reported `unknown` rather
+than judged, and the sample size is published so the panel can show what a claim
+rests on. The threshold is deliberately low: a bar tuned for a well-populated
+statistic would discard every late achievement and blind the radar exactly where
+a run is most expensive to redo.
+
+### Cost
+
+One request per game and mode, cached on disk for seven days under
+`$XDG_CACHE_HOME/ra-hud/patch/progression/`. Mode is part of the cache key
+because `h=1` selects a different population, not a different view of the same
+one. A failure is retried every ten minutes and costs the radar only: the medians
+are an embellishment on one game and must never delay the summary and sentinel
+polls the rest of the panel depends on.
+
+## Local session memory
+
+`state.json` is a snapshot: it says what is true now and forgets it a moment
+later. RetroAchievements keeps lifetime totals and a personal best. Neither can
+answer the questions a player actually asks in the middle of an evening — how
+many times have I fought this boss, am I getting faster, how much have I earned
+since I sat down.
+
+`src/history.ts` keeps that, in a SQLite database at
+`~/.local/state/ra-hud/history.db`. It is already inside the systemd unit's
+`ReadWritePaths`, and it holds no secret: ids, timestamps, points and times.
+
+### No new data source
+
+Every write is driven from a signal the daemon already receives. Nothing here
+adds a request, a poll or a file to watch.
+
+| Written | From |
+|---|---|
+| session boundaries | the `contentLoaded` transitions `src/main.ts` already detects |
+| unlocks | `UnlockEvent` off RetroArch's log, with the server payload as a backstop |
+| attempts | `LeaderboardEvent`, which brackets an attempt exactly and carries the submitted figure |
+
+The unlock backstop matters more than it looks. The log tap is optional
+(`RA_LOG_TAIL=false`, or RetroArch simply not logging to a file), and without a
+second source the session line would sit at zero for anyone in that
+configuration — a broken feature rather than a degraded one. Both paths write the
+same row, and the primary key on `(session_id, achievement_id)` makes the second
+report a no-op instead of doubling the evening's point total.
+
+### Schema
+
+```sql
+session(id, started_at, ended_at, game_id, system, game, hardcore)
+unlock (session_id, achievement_id, at, points, hardcore)   -- PK on the pair
+attempt(id, session_id, leaderboard_id, started_at, ended_at,
+        outcome, value, value_ms, formatted)
+```
+
+Times are epoch milliseconds, not ISO strings: they sort as integers, subtract
+without parsing, and the only consumer is that file.
+
+`game_id` starts null. A session begins the instant RetroArch loads content,
+which is up to a couple of minutes before RA agrees on *which* game that is —
+that lag is the whole reason `syncing` exists. Recording the id held at that
+moment would label the session with the previous game, so the column is filled in
+exactly once, later.
+
+`attempt` carries the value twice. `value` is RA's own figure in whatever unit
+the board uses; `value_ms` is the same figure in milliseconds, and only exists
+for a time-formatted board. A best and a median need one unit to be comparable;
+a score board contributes attempt counts and a sparkline, but no "record".
+
+### Migration discipline
+
+Forward-only, in code, one entry per revision in `MIGRATIONS`, each applied in
+its own transaction with its own version bump — an interrupted upgrade leaves the
+database on the last complete revision rather than half-way through one.
+
+**Never edit an existing entry.** A database in the field has already run it, so
+an edit changes what new installs get and nothing else, which is exactly how two
+machines end up with silently different schemas. Add an entry.
+
+### Why SQLite, and why the built-in one
+
+The read pattern is "median of the values for this leaderboard in this session",
+which is a query rather than a scan — the case a JSONL journal with in-memory
+aggregates handles worst. `node:sqlite` ships inside Node 24, so it costs no
+dependency, no build step and no native module to rebuild after a Node upgrade.
+
+The condition for choosing it over the JSONL fallback was that it had to run
+**under the sandboxed systemd unit with a bare `node src/main.ts` and no extra
+flag**. On Node 24.19 it does, with no experimental warning; the fallback was not
+needed.
+
+`DatabaseSync` is synchronous, which is acceptable *here* and would not be
+elsewhere. Every write is one row on a transition the player caused — a game
+loaded, an unlock, an attempt ending — and never anything on the 250 ms poll
+loop. `journal_mode = WAL` and `synchronous = NORMAL` trade an fsync per commit
+for one per checkpoint; the worst case is losing the last few seconds of a
+session log to a power cut, which is the right trade for a file whose entire
+content is a convenience.
+
+### Aggregates are read on the hot path, so they are memoised
+
+`statsFor` runs on every publish, four times a second. Its answer can only change
+when an attempt opens or closes, and both of those invalidate the entry rather
+than letting the loop pay for a query it cannot change. The session totals are
+memoised the same way; only the elapsed figure is computed each time, and it is
+one subtraction.
+
+### What it refuses to claim
+
+A single result is a reading, not a distribution. `medianMs` stays null until
+there are two, because publishing the first attempt of the evening as a "median"
+would put an authoritative-looking figure next to the run that produced it and
+say nothing the figure itself did not already say.
+
+Cancelled attempts count as attempts. Most attempts at a boss end in a reset, and
+"your fourth try tonight" has to include them or the number describes a different
+evening than the one you had.
+
+### Failure is not fatal
+
+A state directory that cannot be written, or a corrupt file, disables history and
+logs why. The panel then behaves exactly as it did before this existed: attempt
+counters vanish, everything else stays.
+
+## The proximity radar
+
+`compileChallenges` deliberately keeps only the achievements carrying a `Trigger`
+condition, because that is rcheevos' rule for a challenge *indicator*. On a
+typical set that is a handful out of a hundred, so most of a trigger engine that
+already works here never runs. `src/proximity.ts` compiles the rest and asks a
+different question of them: not "is this primed?" but **"how many conditions are
+still false?"**.
+
+One is the interesting answer. It is the difference between a player about to
+leave a room they cannot re-enter and one who is finished with it.
+
+**It is off by default** (`RA_PROXIMITY`). The two filters below are heuristics
+that want tuning against a real session, and compiling every trigger raises the
+address count past what the span planner's published figures were measured on.
+The daemon logs both numbers for the set you are playing, so this is a switch to
+flip once you have looked at your own, not a default to inherit.
+
+### Noise is the problem, not cost
+
+Almost every trigger in a set is unmet at any given moment, simply because you
+are elsewhere in the game. Two filters, both heuristic, both dials:
+
+- **`RA_PROXIMITY_MAX_UNMET`** (default 1). The strong one. "One condition
+  missing" is a claim worth reading; "eleven conditions missing" is the rest of
+  the game.
+- **Evidence of engagement.** Either a hit counter has advanced — proof this
+  session actually interacted with the trigger — or the trigger has been `active`
+  rather than `paused` for a run of consecutive polls (two seconds' worth at the
+  default cadence). Sets use `PauseIf` for exactly this purpose ("not in this
+  dungeon"), so a trigger that stays unpaused is one whose gate you are standing
+  inside.
+
+### One pass, two answers
+
+When the radar is on it feeds the challenge indicators too, and
+`readChallenges` is not called at all. That is not an optimisation: a trigger
+must be advanced **exactly once per poll** or every hit counter it carries
+doubles. `readProximity` therefore returns the primed ids alongside the rankings,
+and an achievement that is primed is never also listed as nearby — it is already
+on screen in the block above.
+
+### Per-condition detail
+
+`evaluateGroup` in `src/trigger.ts` always knew which condition dropped `met`; it
+simply discarded the information. It now returns `unmet` (positions) and `total`,
+and `TriggerRuntime.detail()` exposes the last poll's outcome. The change is
+purely additive — `readChallenges` is untouched.
+
+A trigger with alt groups reports the core's unmet conditions plus those of the
+**closest alt**, not the sum over all of them. A set offering four routes to the
+same achievement must not read as four times further away than it is.
+
+### Naming the conditions
+
+This feature shipped once asserting that RA published no naming for RAM
+addresses, so a condition could only ever be shown as `0xH00f343>d0xH00f343`.
+**That was wrong**, and it made the radar close to useless — the first person to
+hover a row said so immediately.
+
+Set developers annotate addresses in RA's Memory Inspector, and the Connect API's
+`dorequest.php?r=codenotes2` returns those annotations: 736 of them for A Link to
+the Past, covering 86 % of the addresses a full trigger compilation reads. The
+same condition then renders `Bombs possessed ↑`. See `src/code-notes.ts`.
+
+A note is free text in whatever style its author chose. Three things have to be
+done to it before it fits a 291 px bar:
+
+- **take the first line only** — the rest is usually a value enumeration
+  (`0x01=Player select`, …), which is a reference table, not a HUD row;
+- **strip the size marker** — `[8-bit] X`, `X [16-Bit]` and `(32) X` all occur,
+  and the condition already knows its own width;
+- **name the bit** when the condition reads one — a note describes the whole
+  byte, so "Pendants obtained" and "Pendants obtained bit 2" are different claims
+  and the trigger is making the second.
+
+### The radar only shows what it can explain
+
+A condition that cannot be named honestly is dropped, and the whole row with it.
+This is the rule that makes the block worth reading, and it was learned twice
+from the same reaction — a row nobody can parse reads as a bug in the panel, not
+as a hint. Refused:
+
+- **Any operand with no code note.** Half a name is not a name; mixing the two
+  vocabularies in one string is worse than either alone.
+- **A `Measured` condition, and any accumulator tail.** `M:0xQ00f248=35` is
+  thirty-four chest bits summed, not "bit 4 equals 35"; `M:0=56` is a thirty-two
+  term chain, not zero equalling fifty-six. Progress belongs in the tracker
+  block, which renders it correctly as `24/35`.
+- **A scaled term** (`0xH0204*0.125`), which has no short honest rendering.
+
+The count leads regardless, because it is the part that is always readable.
+
+### Why most "one away" triggers are edge tests, and why that is fine
+
+Measured on a real set mid-dungeon: 3 triggers at one unmet condition, 63 at two,
+22 at three. Nearly every one of the 3 was waiting on an edge — `X > d(X)`, which
+is how RA writes "you picked the item up".
+
+Our `delta` is the previous *poll*, 250 ms back, not the previous frame, so that
+edge is essentially never observed and the trigger stays one condition short
+indefinitely. That looked like a reason to filter these out. It is not: the row
+is a true statement of what is missing, it is the most actionable thing the radar
+can say once the address is named, and it clears on its own — RetroArch's own
+rcheevos does see the frame, the unlock lands, and the earned filter drops the
+row.
+
+Filtering them would have removed exactly the rows worth reading. Naming them was
+the fix.
+
+### It is best-effort, like the challenge indicators
+
+Same reason: rcheevos evaluates every emulated frame and we sample a few times a
+second. See *Challenge indicators* above for which way that errs. Nothing here is
+published as exact.
+
 ## Single instance
 
 Two daemons writing the same state file interleave their writes; the panel then
@@ -568,6 +942,10 @@ second instance exits immediately with a clear message.
 | `src/leaderboards.ts` | Leaderboard `VAL:` compilation, RA value formats, attempt clocks |
 | `src/core-memory.ts` | `READ_CORE_RAM` client, address-span planner, snapshot + previous snapshot |
 | `src/ra-connect.ts` | Connect API `r=patch` client, schema, on-disk cache |
+| `src/missables.ts` | Missable radar: position on RA's median clock, and its on-disk cache |
+| `src/proximity.ts` | Proximity radar: every trigger compiled, ranked by unmet conditions |
+| `src/code-notes.ts` | RA code notes: per-address names, and rendering a condition with them |
+| `src/history.ts` | Local session log: sessions, unlocks, leaderboard attempts, and their aggregates |
 | `src/live.ts` | Assembles the four above into the panel-facing view |
 | `src/titles.test.ts` | Its test cases, including the sequel-number trap |
 | `src/main.ts` | The loop: presence gating, backoff, publishing, signal handling |
@@ -577,11 +955,11 @@ second instance exits immediately with a clear message.
 | `shell/GamePanel.qml` | Left bar content |
 | `shell/AchievementPanel.qml` | Right bar: progress, filters, sort, list |
 | `shell/AchievementRow.qml` | One achievement row; opens its RA page on click |
-| `shell/TrackerRow.qml` | One item in progress: a measured counter or a running timer |
+| `shell/TrackerRow.qml` | One item in progress: a measured counter, a running timer, a radar row; draws the attempt sparkline |
 | `shell/Chip.qml` | Filter/sort toggle |
 | `shell/ConsoleProgress.qml` | One console row of the progression breakdown |
 | `shell/Prefs.qml` | Filter/sort choices persisted across restarts |
-| `shell/Fmt.qml` | Presentation helpers (thousands separators) |
+| `shell/Fmt.qml` | Presentation helpers (thousands separators, clocks, coarse playtimes) |
 | `shell/Links.qml` | Singleton: `xdg-open` wrapper |
 | `shell/Theme.qml` | Colours and metrics |
 | `shell/shell.qml` | Entry point; instantiates two bars per selected screen |
@@ -593,13 +971,15 @@ understand rather than rendering garbage. Bump it on any breaking change.
 
 ```jsonc
 {
-  "schemaVersion": 6,
+  "schemaVersion": 8,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
   "detection": "command-interface",   // | "rich-presence-freshness" | "none"
   "session": { "system": "super_nes", "game": "Congo's Caper (USA)",
-               "startedAt": "2026-08-18T15:25:50.089Z" },
+               "startedAt": "2026-08-18T15:25:50.089Z",
+               // this sitting, from the local session log -- RA keeps none of it
+               "stats": { "unlocks": 3, "points": 45, "elapsedMs": 4321000 } },
   "syncing": false,           // true = RA still describes the previous game
   "stale": false,             // true = API unreachable, values are the last good ones
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
@@ -645,8 +1025,37 @@ understand rather than rendering garbage. Bump it on any breaking change.
       "running": true,         // false => `elapsedMs` is the frozen value
       "elapsedMs": 0,
       "value": null,           // set only for RAM-backed leaderboards
-      "exact": false }         // false => wall clock, rendered with a "~"
+      "exact": false,          // false => wall clock, rendered with a "~"
+      // This session's attempts at this board -- see *Local session memory*.
+      "attempts": 4,
+      "bestMs": 16100,         // null off a time-formatted board
+      "medianMs": 17250,       // null until there are two results
+      "recent": [966, 1102, 1035] }   // raw submitted values, oldest first
   ],
+  // Achievements a condition or two from firing. Empty unless RA_PROXIMITY is
+  // on -- see *The proximity radar*.
+  "nearby": [
+    { "id": 312940, "title": "…", "description": "…",
+      "badgeUrl": "…", "url": "…", "type": "progression",
+      "unmet": 1, "total": 6,
+      // What is still missing, in the set author's own words, resolved from RA's
+      // code notes. A row whose conditions could not all be named is not
+      // published at all.
+      "conditions": ["Bombs possessed ↑"] }
+  ],
+  // One-shot achievements most players already had by the point you have
+  // reached. A pace estimate, never a lockout proof -- see *The missable radar*.
+  "missables": {
+    "behind": [               // shown as a warning; empty is the common case
+      { "id": 4321, "title": "To the Hereafter", "description": "…",
+        "badgeUrl": "…", "url": "…",
+        "medianSeconds": 19476,   // when players usually unlock it
+        "sampleSize": 51,         // players behind that median; small = weak claim
+        "status": "behind" }
+    ],
+    "remaining": 22,          // un-earned missables in total, however judged
+    "positionSeconds": 19559  // p90 of your earned medians; null = nothing earned
+  },
   // Trackers and local rich presence both depend on this; a panel showing
   // neither can be diagnosed from the state file alone.
   "memory": { "available": true, "reason": null }
@@ -738,10 +1147,18 @@ screen — otherwise a game change would briefly list the previous game's set.
 | `RA_MEMORY_INTERVAL_MS` | `250` | emulated-RAM read cadence; minimum 100 |
 | `RA_LOCAL_RICH_PRESENCE` | `true` | compute rich presence locally instead of reading RA's stale copy |
 | `RA_TRACKERS` | `true` | measured-achievement progress trackers |
-| `RA_TRACKER_MAX` | `3` | how many of each the bar has room for |
+| `RA_TRACKER_MAX` | `6` | how many trackers, and how many challenge indicators, the bar has room for |
 | `RA_CHALLENGES` | `true` | challenge indicators (best-effort; see above) |
 | `RA_LEADERBOARDS` | `true` | leaderboard attempt timers |
 | `RA_PATCH_CACHE_DIR` | `$XDG_CACHE_HOME/ra-hud/patch` | achievement logic cache, one file per game |
+| `RA_PROXIMITY` | `false` | proximity radar; off until you have read your own span figures |
+| `RA_PROXIMITY_MAX_UNMET` | `1` | the noise dial; 1 means "one condition away" and nothing else |
+| `RA_PROXIMITY_MAX` | `3` | how many radar rows the bar has room for |
+| `RA_MEMORY_BUDGET_BYTES` | `16384` | ceiling on bytes read from emulated RAM per poll |
+| `RA_MEMORY_CONCURRENCY` | `8` | memory requests in flight at once; 1 restores the old sequential read |
+| `RA_LIVE_STATS_MS` | `60000` | how often the live layer logs what it costs; `0` disables |
+| `RA_HISTORY` | `true` | local session log (attempts per boss, unlocks and points tonight) |
+| `RA_HISTORY_PATH` | `$XDG_STATE_HOME/ra-hud/history.db` | holds no secret |
 | `RA_HUD_SCREEN` | unset | panel-side; e.g. `DP-2`. Unset = every screen |
 | `RA_HUD_ASPECT` | `1.3333` | panel-side; content aspect ratio |
 
@@ -787,14 +1204,33 @@ Five reductions keep this honest:
   is already struggling. Capped at 10 minutes; the panel keeps showing the last
   good values flagged `stale` rather than blanking.
 
+### 429 is a signal, not a blip
+
+RA publishes no rate limit and sends no `Retry-After`, but it *does* throttle
+readily: a handful of daemon restarts inside a few minutes was enough to earn
+HTTP 429 on `API_GetGameProgression` during development. Retrying that on the
+ordinary backoff curve — which starts at one poll interval — is how a brief
+throttle becomes a sustained one, so `RaApiError` carries the status code and a
+429 gets a five-minute floor regardless of how few failures preceded it.
+
+The practical consequence for anything added from here: **caching is mandatory,
+not an optimisation.** Both on-disk caches (the Connect patch, the progression
+medians) exist for that reason, and the failure to write either one is logged
+rather than swallowed — a silent `catch` on the patch cache hid an unwritable
+directory for several commits, during which the daemon refetched the logic from
+RA on every restart.
+
 The floor on `RA_SENTINEL_INTERVAL_MS` (5 s, enforced by the schema) exists so
 that no configuration can turn this into something aggressive by accident.
 
 The memory read is not RA traffic at all — it is local UDP to RetroArch — but it
 has its own budget, and it is the stricter one: every request is serviced on
 RetroArch's main loop, so the cost lands on the player's frame timing rather than
-on somebody else's server. Hence the address planner, the 16 KB per-poll cap, and
-the 100 ms floor on `RA_MEMORY_INTERVAL_MS`.
+on somebody else's server. Hence the address planner, the 16 KB per-poll cap, the
+bound on how many requests may be in flight at once, and the 100 ms floor on
+`RA_MEMORY_INTERVAL_MS`. `RA_LIVE_STATS_MS` reports what that actually costs on
+your set — read time, evaluation time, spans and bytes per poll — so the budget
+can be adjusted from measurements rather than from guesses.
 
 The Connect API is spent once per game and cached on disk, which is strictly
 lighter than RetroArch's own behaviour: it makes the identical request at every
@@ -1009,6 +1445,16 @@ the core's aspect ratio changes.
 - **Challenge indicators are best-effort**, unlike everything else here. They can
   appear late, and one whose failure condition is true for a single frame can
   linger. `RA_MEMORY_INTERVAL_MS` trades CPU for fidelity on both counts.
+- **The proximity radar is limited by how well a set was mapped.** Conditions are
+  named from RA's code notes, written by hand per address; coverage was 86 % on A
+  Link to the Past and will be lower on a less-loved set. A row whose conditions
+  cannot all be named is not shown, so a poorly mapped game yields a quiet radar
+  rather than an unreadable one. It is also off by default, and its two noise
+  filters are heuristics that want tuning — see *The proximity radar*.
+- **The session log starts when the daemon does.** History is keyed to sessions
+  the daemon observed; a game played while it was stopped is not in it, and
+  nothing can reconstruct that afterwards. Restarting the daemon mid-game starts
+  a new session rather than resuming the old one.
 - **`AddAddress` pointer chains are not followed yet.** An achievement whose
   addresses are computed from a pointer needs a second read pass before the real
   addresses are known. Nothing on ALttP uses it; games with dynamic entity

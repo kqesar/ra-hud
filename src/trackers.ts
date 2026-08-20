@@ -14,6 +14,10 @@
  * Only the conditions up to the `Measured` one are read; everything after it is
  * the trigger tail that decides whether the achievement actually fires, which is
  * RetroArch's job.
+ *
+ * The `Measured` condition does not have to live in the core group. When it does
+ * not, every alt group carrying one is a candidate and the core group supplies
+ * the outer gate -- see `compileMeasurementGroups`.
  */
 
 import {
@@ -35,7 +39,29 @@ export type TrackableAchievement = {
   badgeName: string | null;
   /** RA's `progression` / `missable` / `win_condition`, or null. */
   type: string | null;
-  conditions: Condition[];
+  /**
+   * True when this counter describes a *place* rather than the whole run.
+   *
+   * "Open all chests in the Tower of Hera" stops mattering the moment you leave;
+   * "obtain all key items" never does. The panel has room for a handful of rows,
+   * so the ones tied to where you are standing come first — see
+   * `markLocationBound` for how they are told apart, which is not by name.
+   */
+  locationBound: boolean;
+  /**
+   * Every place this achievement's measurement can come from, in trigger order.
+   *
+   * Usually one: the core group. But a `Measured` condition is allowed to live in
+   * an **alt group**, and a set that does so often provides several -- ALttP's
+   * "obtain all key items" carries the same thirty-two term sum twice, gated on
+   * two mutually exclusive states, so exactly one applies at any moment. Reading
+   * only the core group missed those achievements entirely; reading only the
+   * first alt would show the counter half the time.
+   *
+   * An alt candidate carries the core group's conditions ahead of its own, so
+   * the core's context gate (is a game even running?) still applies.
+   */
+  groups: Condition[][];
 };
 
 export type TrackerReading = {
@@ -77,22 +103,8 @@ export function compileTrackers(achievements: PatchAchievement[]): TrackableAchi
     // Flags 5 = unofficial/demoted: RetroArch does not track these either.
     if (achievement.Flags != null && achievement.Flags !== 3) continue;
 
-    const core = splitAltGroups(achievement.MemAddr ?? "")[0] ?? "";
-    if (!/(^|_)[MG]:/.test(core)) continue;
-
-    let conditions: Condition[];
-    try {
-      conditions = parseConditionGroup(core);
-    } catch (error) {
-      if (!(error instanceof UnsupportedExpression)) throw error;
-      continue;
-    }
-
-    // The parser now accepts hit targets and ResetIf, because the challenge
-    // indicator in `src/trigger.ts` needs them. A *measurement* must not use
-    // them: its number is published as fact, and a hit count we sample at 4 Hz
-    // is not one. Refusing here keeps the two paths honest independently.
-    if (!isStateless(conditions)) continue;
+    const groups = compileMeasurementGroups(achievement.MemAddr ?? "");
+    if (groups.length === 0) continue;
 
     compiled.push({
       id: achievement.ID,
@@ -100,11 +112,150 @@ export function compileTrackers(achievements: PatchAchievement[]): TrackableAchi
       description: achievement.Description,
       badgeName: achievement.BadgeName ?? null,
       type: achievement.Type ?? null,
-      conditions,
+      locationBound: false,
+      groups,
     });
   }
 
+  markLocationBound(compiled);
   return compiled;
+}
+
+/**
+ * A gate condition of the form `<memory> = <constant>`.
+ *
+ * Only these are evidence of a place. `!=` is excluded deliberately: sets use it
+ * for guards like "not on the file-select screen", which every achievement
+ * shares and which says nothing about where you are.
+ */
+type GateEquality = { address: number; value: number };
+
+function gateEqualities(group: Condition[]): GateEquality[] {
+  const found: GateEquality[] = [];
+
+  for (const condition of group) {
+    // Everything past the measurement is the trigger tail, not a gate.
+    if (condition.flag === "Measured") break;
+    if (condition.flag === "AddSource" || condition.flag === "SubSource") continue;
+    if (!condition.compare || condition.compare.op !== "=") continue;
+    if (condition.left.scale || condition.compare.right.scale) continue;
+    if (condition.left.operand.kind !== "memory") continue;
+    if (condition.compare.right.operand.kind !== "constant") continue;
+    found.push({
+      address: condition.left.operand.address,
+      value: condition.compare.right.operand.value,
+    });
+  }
+
+  return found;
+}
+
+/**
+ * How many trackers must gate on one address before it counts as a place.
+ *
+ * Two is not enough: a pair of achievements can share an unrelated flag by
+ * coincidence. Three with differing values is a set deliberately using that byte
+ * to say *which* place you are in.
+ */
+const DISCRIMINATOR_MIN_TRACKERS = 3;
+const DISCRIMINATOR_MIN_VALUES = 2;
+
+/**
+ * Decide which counters are tied to a location, without knowing the game.
+ *
+ * There is no per-game configuration here and there must not be: the HUD sees
+ * hundreds of sets and RA publishes no schema for what an address means. What it
+ * does publish is the set itself, and the shape gives the answer away — **an
+ * address that many trackers gate on, each against a different constant, is the
+ * byte the set uses to distinguish rooms.**
+ *
+ * Measured on A Link to the Past: `0x00040c` (the code notes call it "Map ID")
+ * is gated on by 14 of the 16 trackers with 15 distinct values, and everything
+ * else is used by one or two. The two counters left global are "obtain all key
+ * items" and the map-completion one, which is exactly right.
+ *
+ * A set too small to produce a discriminator leaves every counter global, and
+ * the ordering degrades to what it was before this existed.
+ */
+function markLocationBound(trackers: TrackableAchievement[]): void {
+  const usage = new Map<number, { trackers: Set<number>; values: Set<number> }>();
+
+  for (const tracker of trackers) {
+    for (const group of tracker.groups) {
+      for (const { address, value } of gateEqualities(group)) {
+        let entry = usage.get(address);
+        if (!entry) usage.set(address, (entry = { trackers: new Set(), values: new Set() }));
+        entry.trackers.add(tracker.id);
+        entry.values.add(value);
+      }
+    }
+  }
+
+  const discriminators = new Set(
+    [...usage]
+      .filter(
+        ([, entry]) =>
+          entry.trackers.size >= DISCRIMINATOR_MIN_TRACKERS &&
+          entry.values.size >= DISCRIMINATOR_MIN_VALUES,
+      )
+      .map(([address]) => address),
+  );
+  if (discriminators.size === 0) return;
+
+  for (const tracker of trackers) {
+    tracker.locationBound = tracker.groups.some((group) =>
+      gateEqualities(group).some(({ address }) => discriminators.has(address)),
+    );
+  }
+}
+
+const MEASURED = /(^|_)[MG]:/;
+
+/**
+ * Every group of a trigger that carries a measurement we are willing to publish.
+ *
+ * Returns an empty list -- meaning "no tracker" -- for the ordinary cases:
+ * a trigger with no `Measured` condition at all, one using a construct the
+ * parser refuses, or one whose measurement is stateful.
+ */
+function compileMeasurementGroups(memAddr: string): Condition[][] {
+  const raw = splitAltGroups(memAddr);
+  const coreRaw = raw[0] ?? "";
+  if (raw.length === 0) return [];
+
+  let core: Condition[];
+  try {
+    core = parseConditionGroup(coreRaw);
+  } catch (error) {
+    if (!(error instanceof UnsupportedExpression)) throw error;
+    return [];
+  }
+
+  // The core group measures: the common case, and the alts are then the trigger
+  // tail rather than alternative measurements.
+  if (MEASURED.test(coreRaw)) return isStateless(core) ? [core] : [];
+
+  const candidates: Condition[][] = [];
+  for (const altRaw of raw.slice(1)) {
+    if (!MEASURED.test(altRaw)) continue;
+    let alt: Condition[];
+    try {
+      alt = parseConditionGroup(altRaw);
+    } catch (error) {
+      if (!(error instanceof UnsupportedExpression)) throw error;
+      continue;
+    }
+    const candidate = [...core, ...alt];
+    // The parser accepts hit targets and ResetIf because the challenge indicator
+    // in `src/trigger.ts` needs them. A *measurement* must not use them: its
+    // number is published as fact, and a hit count sampled at 4 Hz is not one.
+    // This is what keeps "Masonry Maneuver" -- whose measurement is an AddHits
+    // chain over flying tiles -- correctly out of the tracker list.
+    if (!isStateless(candidate)) continue;
+    candidates.push(candidate);
+  }
+
+  return candidates;
 }
 
 /**
@@ -120,9 +271,18 @@ export function readTrackers(
   const readings: TrackerReading[] = [];
 
   for (const tracker of trackers) {
-    let measured;
+    // The first candidate whose gate is open wins. Alternative measurements are
+    // mutually exclusive by construction -- a set writes them to cover two states
+    // it cannot be in at once -- so "first open" is "the one that applies".
+    let measured: ReturnType<typeof measureTrigger> = null;
     try {
-      measured = measureTrigger(tracker.conditions, peek);
+      for (const group of tracker.groups) {
+        const candidate = measureTrigger(group, peek);
+        if (candidate?.gated) {
+          measured = candidate;
+          break;
+        }
+      }
     } catch {
       // An address outside the fetched spans: drop this one, keep the rest.
       continue;
@@ -146,6 +306,8 @@ export function trackerAddresses(
   trackers: TrackableAchievement[],
   into: Map<number, number> = new Map(),
 ): Map<number, number> {
-  for (const tracker of trackers) collectAddresses(tracker.conditions, into);
+  for (const tracker of trackers) {
+    for (const group of tracker.groups) collectAddresses(group, into);
+  }
   return into;
 }
