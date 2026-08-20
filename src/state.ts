@@ -17,8 +17,12 @@ import type { Config } from "./config.ts";
  * Keep it flat and pre-computed: the panel should render fields, not derive
  * them. `schemaVersion` exists so an older running panel can refuse a payload
  * it does not understand rather than draw nonsense.
+ *
+ * The contract is assembled here as one `HudState` and published as **two**
+ * files -- see `toSlowState` / `toLiveState` for why, and which field goes
+ * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export type HudAchievement = {
   id: number | null;
@@ -274,6 +278,123 @@ export type HudState = {
    */
   memory: { available: boolean; reason: string | null };
 };
+
+/* -------------------------------------------------------------------------- *
+ * The two files
+ *
+ * `HudState` above is how the daemon *thinks* about the panel: one object,
+ * assembled once per tick. It is not how the panel is *fed*.
+ *
+ * Publishing it as a single file coupled two things that change four orders of
+ * magnitude apart. The achievement set is ~58 KB and moves when an unlock lands;
+ * rich presence is a few dozen bytes and, on a set like A Link to the Past,
+ * embeds the player's heart count -- so every quarter-heart of damage rewrote
+ * the whole 60 KB payload. The panel then re-parsed all of it on the GUI thread,
+ * replaced its root object, re-evaluated every binding, re-filtered and re-sorted
+ * 109 achievements and reset the ListView model, destroying and rebuilding every
+ * delegate. Several dozen times a minute during a boss fight, sharing a GPU with
+ * a fullscreen emulator.
+ *
+ * So the same object is projected onto two files with two fingerprints:
+ *
+ *   state.json  slow  identity, progress, the achievement set, the library.
+ *                     Written on transitions. Stays pretty-printed: it is read
+ *                     by humans when something looks wrong.
+ *   live.json   fast  rich presence, trackers, timers, radar, session counters.
+ *                     Written whenever RAM says so. Compact: nobody reads it.
+ *
+ * Splitting the writes splits the reads too -- the panel keeps one FileView per
+ * file, so a heart lost no longer touches the achievement list at all.
+ * -------------------------------------------------------------------------- */
+
+/** Game identity, minus the rich presence that moves at RAM cadence. */
+export type HudSlowGame = Omit<
+  NonNullable<HudState["game"]>,
+  "richPresence" | "richPresenceAt" | "richPresenceSource"
+>;
+
+/** The slow half: `state.json`. Everything that changes on a transition. */
+export type HudSlowState = Omit<HudState, "game" | "session" | keyof HudLiveState> & {
+  schemaVersion: number;
+  updatedAt: string;
+  game: HudSlowGame | null;
+  /** Session identity. The counters that move live in `live.json`. */
+  session: Omit<NonNullable<HudState["session"]>, "stats"> | null;
+};
+
+/** The fast half: `live.json`. Everything computed from emulated RAM. */
+export type HudLiveState = {
+  schemaVersion: number;
+  updatedAt: string;
+  /**
+   * Which game these rows describe.
+   *
+   * Two files means two atomic writes, and a reader can catch the pair
+   * mid-swap. Every field below is meaningless against another game's
+   * achievement set, so the panel compares this to the slow file's game id and
+   * ignores the whole payload when they disagree. Without it, loading a new game
+   * would flash the previous one's trackers.
+   */
+  gameId: number | null;
+  richPresence: string;
+  richPresenceAt: string | null;
+  richPresenceSource: "local" | "server";
+  /** What this sitting has produced. See `src/history.ts`. */
+  sessionStats: { unlocks: number; points: number; elapsedMs: number } | null;
+  trackers: HudTracker[];
+  leaderboards: HudLeaderboard[];
+  challenges: HudChallenge[];
+  nearby: HudNearby[];
+  memory: { available: boolean; reason: string | null };
+};
+
+export function toSlowState(state: HudState): HudSlowState {
+  let game: HudSlowGame | null = null;
+  if (state.game) {
+    const { richPresence, richPresenceAt, richPresenceSource, ...identity } = state.game;
+    game = identity;
+  }
+  const session = state.session;
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: state.updatedAt,
+    retroarchRunning: state.retroarchRunning,
+    contentLoaded: state.contentLoaded,
+    detection: state.detection,
+    syncing: state.syncing,
+    stale: state.stale,
+    hardcore: state.hardcore,
+    hardcoreSource: state.hardcoreSource,
+    profile: state.profile,
+    game,
+    session: session
+      ? { system: session.system, game: session.game, startedAt: session.startedAt }
+      : null,
+    progress: state.progress,
+    recent: state.recent,
+    achievements: state.achievements,
+    consoles: state.consoles,
+    missables: state.missables,
+  };
+}
+
+export function toLiveState(state: HudState): HudLiveState {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: state.updatedAt,
+    gameId: state.game?.id ?? null,
+    richPresence: state.game?.richPresence ?? "",
+    richPresenceAt: state.game?.richPresenceAt ?? null,
+    richPresenceSource: state.game?.richPresenceSource ?? "server",
+    sessionStats: state.session?.stats ?? null,
+    trackers: state.trackers,
+    leaderboards: state.leaderboards,
+    challenges: state.challenges,
+    nearby: state.nearby,
+    memory: state.memory,
+  };
+}
 
 /** RA only ships a badge id; the CDN path is derived from it. */
 function badgeUrl(badgeName: string | null | undefined): string | null {
@@ -592,27 +713,58 @@ export function applyPendingUnlocks(
  * file in the same directory and renaming makes the swap atomic on the same
  * filesystem.
  */
-export async function writeState(path: string, state: HudState): Promise<void> {
+async function writeAtomic(path: string, payload: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+  await writeFile(tmp, payload, "utf8");
   await rename(tmp, path);
 }
 
-/** Cheap change detection so we do not trigger a QML repaint for nothing. */
-export function stateFingerprint(state: HudState): string {
+/** `state.json`. Pretty-printed: written rarely, and read by a human debugging. */
+export async function writeSlowState(path: string, state: HudState): Promise<void> {
+  await writeAtomic(path, `${JSON.stringify(toSlowState(state), null, 2)}\n`);
+}
+
+/**
+ * `live.json`. Compact on purpose: it is written whenever emulated RAM moves and
+ * nothing reads it by eye, so indentation would be a third of the bytes spent
+ * for no reader.
+ */
+export async function writeLiveState(path: string, state: HudState): Promise<void> {
+  await writeAtomic(path, `${JSON.stringify(toLiveState(state))}\n`);
+}
+
+/**
+ * Cheap change detection for `state.json`, so we do not trigger a QML repaint
+ * -- and a re-sort of the whole achievement list -- for nothing.
+ */
+export function slowFingerprint(state: HudState): string {
   return JSON.stringify({
     running: state.retroarchRunning,
     content: state.contentLoaded,
     syncing: state.syncing,
     game: state.game?.id ?? null,
-    rp: state.game?.richPresence ?? "",
-    rpAt: state.game?.richPresenceAt ?? "",
     progress: state.progress,
     recent: state.recent.map((a) => `${a.id}:${a.unlockedAt}`),
     achievements: state.achievements.length,
     unlocked: state.achievements.filter((a) => a.unlocked).length,
     consoles: state.consoles.map((c) => `${c.id}:${c.unfinished}/${c.beaten}/${c.mastered}`),
+    // Only the flagged ids: the medians behind them are static, so a change here
+    // means the set of warnings changed, which is the only thing worth a repaint.
+    missables: state.missables.behind.map((m) => m.id),
+    session: state.session ? `${state.session.game}:${state.session.startedAt}` : null,
+    rank: state.profile.rank,
+    points: state.profile.totalPoints,
+    stale: state.stale,
+    hardcore: state.hardcore,
+  });
+}
+
+/** Cheap change detection for `live.json`. */
+export function liveFingerprint(state: HudState): string {
+  return JSON.stringify({
+    game: state.game?.id ?? null,
+    rp: state.game?.richPresence ?? "",
     // Trackers move constantly while playing; the value is the whole point, so
     // it belongs in the fingerprint. The leaderboard clock deliberately does
     // not: `anchorAt` only moves on a pause or a new attempt, and the panel
@@ -626,17 +778,11 @@ export function stateFingerprint(state: HudState): string {
     // for the lifetime of the set, so only the count can actually change.
     nearby: state.nearby.map((n) => `${n.id}:${n.unmet}`),
     // Attempt totals move when an attempt opens or closes -- a handful of times
-    // an evening -- so they cost nothing here, unlike the running clock.
+    // an evening -- so they cost nothing here, unlike the running clock. The
+    // elapsed clock is deliberately absent: the panel ages it from `startedAt`.
     session: state.session
-      ? `${state.session.game}:${state.session.stats.unlocks}:${state.session.stats.points}`
+      ? `${state.session.stats.unlocks}:${state.session.stats.points}`
       : null,
-    // Only the flagged ids: the medians behind them are static, so a change here
-    // means the set of warnings changed, which is the only thing worth a repaint.
-    missables: state.missables.behind.map((m) => m.id),
     memory: state.memory.available,
-    rank: state.profile.rank,
-    points: state.profile.totalPoints,
-    stale: state.stale,
-    hardcore: state.hardcore,
   });
 }

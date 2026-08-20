@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { retroarchConfigCandidates } from "./retroarch.ts";
 
@@ -31,6 +31,13 @@ const envSchema = z.object({
   RA_RETROARCH_LOG: z.string().min(1).optional(),
   RA_RECENT_COUNT: z.coerce.number().int().min(0).max(50).default(5),
   RA_STATE_PATH: z.string().min(1).optional(),
+  /**
+   * The fast half of the state contract -- see the "two files" block in
+   * `src/state.ts`. Defaults to `live.json` beside `RA_STATE_PATH`, which is
+   * what you want in every layout; the override exists for the same reason
+   * `RA_STATE_PATH` does.
+   */
+  RA_LIVE_PATH: z.string().min(1).optional(),
   // RetroArch's UDP command interface (network_cmd_port in retroarch.cfg).
   RA_COMMAND_PORT: z.coerce.number().int().min(1).max(65535).default(55355),
   // Fallback only: how recent RichPresenceMsgDate must be for us to believe a
@@ -151,6 +158,7 @@ export type Config = {
   logPath?: string;
   recentCount: number;
   statePath: string;
+  livePath: string;
   commandPort: number;
   richPresenceFreshnessMs: number;
   /** Probe order for retroarch.cfg; an explicit setting collapses it to one. */
@@ -186,6 +194,8 @@ export function loadConfig(): Config {
   }
 
   const env = result.data;
+  const statePath = env.RA_STATE_PATH ?? defaultStatePath();
+
   return {
     username: env.RA_USERNAME,
     apiKey: env.RA_API_KEY,
@@ -194,7 +204,8 @@ export function loadConfig(): Config {
     logTail: env.RA_LOG_TAIL,
     ...(env.RA_RETROARCH_LOG ? { logPath: env.RA_RETROARCH_LOG } : {}),
     recentCount: env.RA_RECENT_COUNT,
-    statePath: env.RA_STATE_PATH ?? defaultStatePath(),
+    statePath,
+    livePath: env.RA_LIVE_PATH ?? join(dirname(statePath), "live.json"),
     commandPort: env.RA_COMMAND_PORT,
     richPresenceFreshnessMs: env.RA_RP_FRESHNESS_MS,
     retroarchConfigPaths: env.RA_RETROARCH_CONFIG

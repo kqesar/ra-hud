@@ -103,6 +103,7 @@ async function configWithCachedPatch(overrides: Partial<Config> = {}): Promise<C
     logTail: true,
     recentCount: 5,
     statePath: join(cacheDir, "state.json"),
+    livePath: join(cacheDir, "live.json"),
     commandPort: 55355,
     richPresenceFreshnessMs: 300_000,
     retroarchConfigPaths: [],

@@ -81,7 +81,7 @@ Item {
         anchors.leftMargin: Theme.pad + 6
         text: HudState.syncing
           ? "Synchronisation avec RetroAchievements…"
-          : (HudState.game ? HudState.game.richPresence : "")
+          : HudState.richPresence
         color: HudState.syncing ? Theme.textDim : Theme.text
         font.pixelSize: Theme.fontBody
         wrapMode: Text.WordWrap

@@ -40,10 +40,12 @@ flowchart LR
     SRV -->|"HTTPS poll, 60 s<br/>API_GetUserSummary<br/>API_GetGameInfoAndUserProgress"| D["ra-hud daemon<br/>Node 24 · TypeScript"]
     PROC["/proc scan"] -.->|"fallback: alive?"| D
     D -->|"Zod validation"| D
-    D -->|"atomic write<br/>tmp + rename"| J[("~/.local/state/<br/>ra-hud/state.json")]
+    D -->|"atomic write, on transition<br/>~58 KB"| J[("~/.local/state/<br/>ra-hud/state.json")]
+    D -->|"atomic write, at RAM cadence<br/>~1.5 KB"| LV[("~/.local/state/<br/>ra-hud/live.json")]
     D -->|"sessions · unlocks · attempts<br/>on transitions only"| H[("~/.local/state/<br/>ra-hud/history.db")]
     H -->|"aggregates, memoised"| D
     J -->|"FileView watchChanges"| Q["Quickshell<br/>wlr-layer-shell, overlay layer"]
+    LV -->|"FileView watchChanges"| Q
     Q --> L["left bar<br/>game · rich presence · profile"]
     Q --> R["right bar<br/>progress · latest unlock<br/>filterable achievement list"]
     Q -->|"click → xdg-open"| WEB["retroachievements.org"]
@@ -52,7 +54,7 @@ flowchart LR
 Two processes, one file between them. The split exists so that:
 
 - the API key never enters the QML process;
-- the panel can be developed and tested against a hand-written `state.json`,
+- the panel can be developed and tested against hand-written state files,
   with no network and no credentials;
 - a crash in either half does not take the other down.
 
@@ -410,7 +412,7 @@ Three properties are non-negotiable, and `src/ra-connect.ts` enforces them:
   RetroArch makes the identical request at the same moment; we must not be
   heavier than that.
 - **The token travels in the POST body**, never the query string, so no URL
-  carrying it can reach `journalctl`. It is never written to `state.json` or to
+  carrying it can reach `journalctl`. It is never written to a state file or to
   the cache.
 
 RA answers a request with no `User-Agent` with a bare `403`. The daemon sends
@@ -622,7 +624,7 @@ the player can read their result. A cancelled attempt vanishes at once — there
 no result to show.
 
 The daemon publishes an **anchor timestamp**, not an elapsed value, and the panel
-advances the clock itself. Rewriting `state.json` four times a second purely to
+advances the clock itself. Rewriting a state file four times a second purely to
 move a timer would defeat the fingerprint that keeps repaints rare.
 
 ## The missable radar
@@ -694,7 +696,7 @@ polls the rest of the panel depends on.
 
 ## Local session memory
 
-`state.json` is a snapshot: it says what is true now and forgets it a moment
+The state files are a snapshot: they say what is true now and forget it a moment
 later. RetroAchievements keeps lifetime totals and a personal best. Neither can
 answer the questions a player actually asks in the middle of an evening — how
 many times have I fought this boss, am I getting faster, how much have I earned
@@ -950,7 +952,7 @@ second instance exits immediately with a clear message.
 | `src/titles.test.ts` | Its test cases, including the sequel-number trap |
 | `src/main.ts` | The loop: presence gating, backoff, publishing, signal handling |
 | `src/probe.ts` | One-shot raw payload dump, for confirming field shapes |
-| `shell/HudState.qml` | Singleton: watches `state.json`, exposes parsed fields |
+| `shell/HudState.qml` | Singleton: watches both state files, exposes parsed fields |
 | `shell/SideBar.qml` | One pillarbox bar; computes its own width from screen geometry |
 | `shell/GamePanel.qml` | Left bar content |
 | `shell/AchievementPanel.qml` | Right bar: progress, filters, sort, list |
@@ -964,22 +966,57 @@ second instance exits immediately with a clear message.
 | `shell/Theme.qml` | Colours and metrics |
 | `shell/shell.qml` | Entry point; instantiates two bars per selected screen |
 
-## The `state.json` contract
+## The state contract: two files
 
-`schemaVersion` is checked by the panel, which ignores a payload it does not
-understand rather than rendering garbage. Bump it on any breaking change.
+`schemaVersion` is checked by the panel on **both** files, which ignores a
+payload it does not understand rather than rendering garbage. Bump it on any
+breaking change; `src/schema.test.ts` asserts the daemon and the panel agree.
+
+### Why two
+
+One file coupled two things that change four orders of magnitude apart.
+
+`state.json` is ~58 KB, almost all of it the achievement set, and it moves when
+an unlock lands. Rich presence is a few dozen bytes and moves constantly — on A
+Link to the Past the string embeds the player's heart count
+(`@Number(0xHf36c*0.125) ❤️`), so **every quarter-heart of damage rewrote the
+whole payload**. The panel then re-parsed 58 KB on the GUI thread, replaced its
+root object, re-evaluated every binding, re-filtered and re-sorted 109
+achievements and reset the ListView model — destroying and rebuilding every
+delegate, and losing the scroll position. Several dozen times a minute during a
+boss fight, sharing a GPU with a fullscreen emulator.
+
+The fingerprint was already doing its job; the problem was that one legitimate
+change dragged everything else with it. So the same in-memory `HudState` is
+projected onto two files with two fingerprints (`toSlowState` / `toLiveState` in
+`src/state.ts`), and the panel keeps one `FileView` per file.
+
+| | `state.json` | `live.json` |
+|---|---|---|
+| Holds | identity, progress, achievement set, library | everything computed from emulated RAM |
+| Written when | a transition happens | RAM says so |
+| Size | ~58 KB | ~1–2 KB |
+| Formatting | pretty-printed — humans read it while debugging | compact — nobody does |
+
+**The pairing hazard.** Two atomic writes can be observed mid-swap, and every
+live field is meaningless against another game's set. `live.json` therefore
+carries `gameId`, and the panel discards the whole live payload for a tick when
+it disagrees with the slow file's game id. The daemon writes the slow file first
+for the same reason: the worst case becomes one tick of *missing* rows rather
+than a tick of *wrong* ones.
+
+### `state.json` — the slow half
 
 ```jsonc
 {
-  "schemaVersion": 8,
+  "schemaVersion": 9,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
   "detection": "command-interface",   // | "rich-presence-freshness" | "none"
+  // Session identity only. The counters that move are in live.json.
   "session": { "system": "super_nes", "game": "Congo's Caper (USA)",
-               "startedAt": "2026-08-18T15:25:50.089Z",
-               // this sitting, from the local session log -- RA keeps none of it
-               "stats": { "unlocks": 3, "points": 45, "elapsedMs": 4321000 } },
+               "startedAt": "2026-08-18T15:25:50.089Z" },
   "syncing": false,           // true = RA still describes the previous game
   "stale": false,             // true = API unreachable, values are the last good ones
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
@@ -987,10 +1024,9 @@ understand rather than rendering garbage. Bump it on any breaking change.
   "profile": { "user": "…", "totalPoints": 270,
                "rank": 153974, "rankTotal": 159036, "topPct": 96.82,
                "avatarUrl": "…", "url": "https://retroachievements.org/user/…" },
+  // Identity only. Rich presence moves at RAM cadence and lives in live.json.
   "game":    { "id": 11278, "title": "…", "console": "…",
                "boxArtUrl": "…", "iconUrl": "…",
-               "richPresence": "…", "richPresenceAt": "2026-08-18 15:26:02",
-               "richPresenceSource": "local",   // | "server" -- see the oracle
                "url": "https://retroachievements.org/game/11278" },
   "progress":{ "earned": 0, "total": 14, "points": 0, "possiblePoints": 108,
                "earnedHardcore": 0, "pointsHardcore": 0 },
@@ -1008,6 +1044,38 @@ understand rather than rendering garbage. Bump it on any breaking change.
       "iconUrl": "https://static.retroachievements.org/assets/images/system/snes.png",
       "unfinished": 3, "beaten": 0, "mastered": 0, "total": 3 }
   ],
+  // One-shot achievements most players already had by the point you have
+  // reached. A pace estimate, never a lockout proof -- see *The missable radar*.
+  "missables": {
+    "behind": [               // shown as a warning; empty is the common case
+      { "id": 4321, "title": "To the Hereafter", "description": "…",
+        "badgeUrl": "…", "url": "…",
+        "medianSeconds": 19476,   // when players usually unlock it
+        "sampleSize": 51,         // players behind that median; small = weak claim
+        "status": "behind" }
+    ],
+    "remaining": 22,          // un-earned missables in total, however judged
+    "positionSeconds": 19559  // p90 of your earned medians; null = nothing earned
+  }
+}
+```
+
+### `live.json` — the fast half
+
+```jsonc
+{
+  "schemaVersion": 9,
+  "updatedAt": "2026-08-18T15:29:05.190Z",
+  // Which game these rows describe. A mismatch against state.json means the
+  // pair was caught mid-swap; the panel drops this payload for that tick.
+  "gameId": 11278,
+  "richPresence": "In the Tower of Hera • Master Sword & Hookshot • 10 ❤️",
+  "richPresenceAt": "2026-08-18 15:26:02",   // when the string *changed*
+  "richPresenceSource": "local",             // | "server" -- see the oracle
+  // This sitting, from the local session log -- RA keeps none of it. The
+  // elapsed clock is aged by the panel from `session.startedAt` in state.json,
+  // so it never forces a write of its own.
+  "sessionStats": { "unlocks": 3, "points": 45, "elapsedMs": 4321000 },
   "trackers": [                // measured achievements in progress, from RAM
     { "id": 312937, "title": "Hera's Treasure",
       "description": "Open all treasure chests in the Tower of Hera.",
@@ -1043,19 +1111,6 @@ understand rather than rendering garbage. Bump it on any breaking change.
       // published at all.
       "conditions": ["Bombs possessed ↑"] }
   ],
-  // One-shot achievements most players already had by the point you have
-  // reached. A pace estimate, never a lockout proof -- see *The missable radar*.
-  "missables": {
-    "behind": [               // shown as a warning; empty is the common case
-      { "id": 4321, "title": "To the Hereafter", "description": "…",
-        "badgeUrl": "…", "url": "…",
-        "medianSeconds": 19476,   // when players usually unlock it
-        "sampleSize": 51,         // players behind that median; small = weak claim
-        "status": "behind" }
-    ],
-    "remaining": 22,          // un-earned missables in total, however judged
-    "positionSeconds": 19559  // p90 of your earned medians; null = nothing earned
-  },
   // Trackers and local rich presence both depend on this; a panel showing
   // neither can be diagnosed from the state file alone.
   "memory": { "available": true, "reason": null }
@@ -1141,7 +1196,8 @@ screen — otherwise a game change would briefly list the previous game's set.
 | `RA_LOG_TAIL` | `true` | follow RetroArch's log for instant unlocks |
 | `RA_RETROARCH_LOG` | unset | explicit log file; otherwise derived from `retroarch.cfg` |
 | `RA_RECENT_COUNT` | `5` | unlocks shown in the right bar |
-| `RA_STATE_PATH` | `$XDG_STATE_HOME/ra-hud/state.json` | |
+| `RA_STATE_PATH` | `$XDG_STATE_HOME/ra-hud/state.json` | the slow half |
+| `RA_LIVE_PATH` | `live.json` beside `RA_STATE_PATH` | the fast half |
 | `RA_COMMAND_PORT` | `55355` | RetroArch's `network_cmd_port` |
 | `RA_RP_FRESHNESS_MS` | `300000` | fallback detection window |
 | `RA_MEMORY_INTERVAL_MS` | `250` | emulated-RAM read cadence; minimum 100 |
@@ -1195,9 +1251,10 @@ Five reductions keep this honest:
   unlock, counters moved, game changed), with a 60 s backstop.
 - **Bursting.** Unlocks arrive in clusters, so any unlock tightens the sentinel
   to 5 s for one minute, then it relaxes on its own.
-- **Fingerprinting.** `state.json` is rewritten only when a field the panel
-  actually shows has changed, so an unchanged tick costs zero disk writes and
-  zero QML repaints.
+- **Fingerprinting.** Each state file is rewritten only when a field the panel
+  actually shows *in that file* has changed, so an unchanged tick costs zero disk
+  writes and zero QML repaints — and a change confined to one half never drags
+  the other along. See *The state contract: two files*.
 - **Backoff.** Failures double the delay on *all three* API schedules together —
   a failure means RA is unreachable, not that one endpoint is unhappy, and
   letting each retry independently would multiply traffic against a server that
@@ -1282,7 +1339,7 @@ line containing a request URL a credential leak into `journalctl`.
 
 `retroarch.cfg` holds a **second** credential, `cheevos_token`, which the live
 layer needs for the Connect API. It is read into memory, sent only in a POST
-body, and never logged, never written to `state.json`, never written to the patch
+body, and never logged, never written to a state file, never written to the patch
 cache. Verify the same way:
 
 ```bash
@@ -1422,7 +1479,7 @@ the core's aspect ratio changes.
 - **Rich presence falls back to a ~3-minute lag** whenever the local evaluator
   cannot run: no Connect token, no network on first load of a game, a core that
   will not answer a memory read, a script using a refused construct, or the
-  server oracle having demoted us. `richPresenceSource` in `state.json` says
+  server oracle having demoted us. `richPresenceSource` in `live.json` says
   which of the two is on screen.
 - **The panel needs network.** Offline, it shows the last known state marked
   `stale`.
@@ -1525,7 +1582,8 @@ qs -p shell/shell.qml         # Quickshell reloads QML on save
 # inspect
 systemctl --user status ra-hud.service
 journalctl --user -u ra-hud.service -f
-cat ~/.local/state/ra-hud/state.json
+cat ~/.local/state/ra-hud/state.json     # slow half: identity, set, library
+cat ~/.local/state/ra-hud/live.json      # fast half: RAM-derived rows
 
 # confirm the live payload shape after an RA API change
 pnpm probe | less

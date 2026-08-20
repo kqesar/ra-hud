@@ -31,13 +31,15 @@ import { History, NO_SESSION_STATS } from "./history.ts";
 import { titlesLikelyMatch } from "./titles.ts";
 import {
   applyPendingUnlocks,
+  liveFingerprint,
   pendingUnlockFrom,
   SCHEMA_VERSION,
-  stateFingerprint,
+  slowFingerprint,
   toHudAchievements,
   toHudConsoles,
   toHudState,
-  writeState,
+  writeLiveState,
+  writeSlowState,
   type HudConsole,
   type HudGameAchievement,
   type HudState,
@@ -119,7 +121,8 @@ let nextConsolesAllowedAt = 0;
 let consoleIcons = new Map<number, string>();
 let nextConsoleIconsAllowedAt = 0;
 let lastPublished: HudState | null = null;
-let lastFingerprint = "";
+let lastSlowFingerprint = "";
+let lastLiveFingerprint = "";
 let nextSummaryAllowedAt = 0;
 let nextSentinelAllowedAt = 0;
 let nextGameSetAllowedAt = 0;
@@ -289,20 +292,44 @@ function hiddenState(retroarchRunning: boolean): HudState {
   return emptyState(retroarchRunning);
 }
 
+/**
+ * Write whichever half of the contract actually moved.
+ *
+ * The two files have their own fingerprints and are written independently --
+ * that separation is the whole point, see the "two files" block in
+ * `src/state.ts`. Only the slow half is logged: `live.json` moves whenever the
+ * player takes a hit, and a line per write would bury the journal.
+ *
+ * Order matters on a game change. The slow file carries the game identity the
+ * panel checks `live.gameId` against, so writing the live half first would leave
+ * a window where the panel sees new rows against the old identity and discards
+ * them. Slow first means the worst case is one tick of missing rows, not wrong
+ * ones.
+ */
 async function publish(state: HudState): Promise<void> {
-  const fingerprint = stateFingerprint(state);
-  if (fingerprint === lastFingerprint) return;
-  await writeState(config.statePath, state);
-  lastFingerprint = fingerprint;
+  const slow = slowFingerprint(state);
+  const live = liveFingerprint(state);
+  if (slow === lastSlowFingerprint && live === lastLiveFingerprint) return;
+
+  if (slow !== lastSlowFingerprint) {
+    await writeSlowState(config.statePath, state);
+    lastSlowFingerprint = slow;
+    log(
+      `state: running=${state.retroarchRunning} content=${state.contentLoaded} ` +
+        `(${state.detection}) game=${state.game?.title || "-"} ` +
+        `progress=${state.progress ? `${state.progress.earned}/${state.progress.total}` : "-"} ` +
+        `mode=${state.hardcore ? "hardcore" : "softcore"}(${state.hardcoreSource})` +
+        (state.syncing ? " [syncing]" : "") +
+        (state.stale ? " [stale]" : ""),
+    );
+  }
+
+  if (live !== lastLiveFingerprint) {
+    await writeLiveState(config.livePath, state);
+    lastLiveFingerprint = live;
+  }
+
   lastPublished = state;
-  log(
-    `state: running=${state.retroarchRunning} content=${state.contentLoaded} ` +
-      `(${state.detection}) game=${state.game?.title || "-"} ` +
-      `progress=${state.progress ? `${state.progress.earned}/${state.progress.total}` : "-"} ` +
-      `mode=${state.hardcore ? "hardcore" : "softcore"}(${state.hardcoreSource})` +
-      (state.syncing ? " [syncing]" : "") +
-      (state.stale ? " [stale]" : ""),
-  );
 }
 
 function buildState(status: RetroArchStatus): HudState {
@@ -401,9 +428,10 @@ function buildState(status: RetroArchStatus): HudState {
         ? {
             ...state.game,
             richPresence: reading.richPresence,
-            // When the string changed, not when it was last recomputed: this
-            // field is fingerprinted, and a moving timestamp would republish
-            // the whole state four times a second.
+            // When the string changed, not when it was last recomputed. The
+            // live fingerprint keys off the text alone, so this is no longer
+            // load-bearing -- but a timestamp that claims a freshness it does
+            // not have is still a lie the panel would repeat.
             richPresenceAt: new Date(reading.richPresenceAt ?? Date.now()).toISOString(),
             richPresenceSource: "local",
           }
@@ -885,7 +913,7 @@ async function main(): Promise<void> {
       `localRichPresence=${config.localRichPresence} trackers=${config.trackers} ` +
       `leaderboards=${config.leaderboards} ` +
       `proximity=${config.proximity}${config.proximity ? `(<=${config.proximityMaxUnmet})` : ""} ` +
-      `history=${history !== null} state=${config.statePath}`,
+      `history=${history !== null} state=${config.statePath} live=${config.livePath}`,
   );
 
   while (running) {

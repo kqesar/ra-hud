@@ -3,9 +3,10 @@ import { test } from "node:test";
 import { NO_MISSABLES } from "./missables.ts";
 import {
   applyPendingUnlocks,
+  liveFingerprint,
   pendingUnlockFrom,
   raTimestamp,
-  stateFingerprint,
+  slowFingerprint,
   SCHEMA_VERSION,
   type HudAchievement,
   type HudGameAchievement,
@@ -173,10 +174,14 @@ test("nothing pending is a pass-through, identical references included", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * The fingerprint is what keeps `state.json` from being rewritten on every tick.
- * That is not a micro-optimisation: the panel watches the file, so a needless
- * write rebuilds the achievement ListView, resets its scroll position and makes
- * a live list look broken. These cases pin both directions.
+ * The fingerprints are what keep the two state files from being rewritten on
+ * every tick. That is not a micro-optimisation: the panel watches both files, so
+ * a needless write to `state.json` rebuilds the achievement ListView and resets
+ * its scroll position, which makes a live list look broken.
+ *
+ * Which half a change lands in is the other half of the contract -- rich
+ * presence must never touch the slow file, an unlock must never be confined to
+ * the fast one. These cases pin both directions on both files.
  */
 function hudState(overrides: Partial<HudState> = {}): HudState {
   return {
@@ -221,17 +226,23 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
 test("a tick that changed nothing produces the same fingerprint", () => {
   // `updatedAt` moves every tick by construction and must never count.
   strictEqual(
-    stateFingerprint(hudState()),
-    stateFingerprint(hudState({ updatedAt: "2026-08-19T12:00:00.250Z" })),
+    slowFingerprint(hudState()),
+    slowFingerprint(hudState({ updatedAt: "2026-08-19T12:00:00.250Z" })),
+  );
+  strictEqual(
+    liveFingerprint(hudState()),
+    liveFingerprint(hudState({ updatedAt: "2026-08-19T12:00:00.250Z" })),
   );
 });
 
 test("recomputing the same rich presence does not republish", () => {
+  // Only the text counts. The timestamp says when the string last *changed*, so
+  // a moving one with identical text is a recomputation and nothing more.
   const before = hudState();
   const after = hudState({
-    game: { ...before.game!, richPresenceAt: "2026-08-19T11:59:00.000Z" },
+    game: { ...before.game!, richPresenceAt: "2026-08-19T12:00:00.000Z" },
   });
-  strictEqual(stateFingerprint(before), stateFingerprint(after));
+  strictEqual(liveFingerprint(before), liveFingerprint(after));
 });
 
 test("a rich presence that actually changed does republish", () => {
@@ -243,7 +254,29 @@ test("a rich presence that actually changed does republish", () => {
       richPresenceAt: "2026-08-19T12:00:00.000Z",
     },
   });
-  strictEqual(stateFingerprint(before) === stateFingerprint(after), false);
+  strictEqual(liveFingerprint(before) === liveFingerprint(after), false);
+});
+
+/**
+ * The reason the two files exist. On A Link to the Past the rich presence
+ * embeds the heart count, so this fires every time the player takes a hit; if it
+ * reached the slow file it would rewrite 58 KB of achievement set and rebuild
+ * the whole list, which is precisely the coupling the split removed.
+ */
+test("rich presence never touches the slow file", () => {
+  const before = hudState();
+  const after = hudState({
+    game: { ...before.game!, richPresence: "In the sunken library • 3 ❤️" },
+  });
+  strictEqual(slowFingerprint(before), slowFingerprint(after));
+});
+
+test("an unlock lands in the slow file, where the achievement list lives", () => {
+  const before = hudState({ achievements: [achievement(1)] });
+  const after = hudState({
+    achievements: [achievement(1, { unlocked: true, unlockedAt: "2026-08-19 12:00:00" })],
+  });
+  strictEqual(slowFingerprint(before) === slowFingerprint(after), false);
 });
 
 test("a tracker counter moving republishes", () => {
@@ -253,7 +286,9 @@ test("a tracker counter moving republishes", () => {
   };
   const before = hudState({ trackers: [tracker] });
   const after = hudState({ trackers: [{ ...tracker, current: 4, pct: 100 }] });
-  strictEqual(stateFingerprint(before) === stateFingerprint(after), false);
+  strictEqual(liveFingerprint(before) === liveFingerprint(after), false);
+  // ...and only in the fast file: a chest counter must not rebuild the list.
+  strictEqual(slowFingerprint(before), slowFingerprint(after));
 });
 
 test("a running leaderboard clock does not republish on its own", () => {
@@ -265,7 +300,7 @@ test("a running leaderboard clock does not republish on its own", () => {
     attempts: 1, bestMs: null, medianMs: null, recent: [],
   };
   strictEqual(
-    stateFingerprint(hudState({ leaderboards: [leaderboard] })),
-    stateFingerprint(hudState({ leaderboards: [{ ...leaderboard }] })),
+    liveFingerprint(hudState({ leaderboards: [leaderboard] })),
+    liveFingerprint(hudState({ leaderboards: [{ ...leaderboard }] })),
   );
 });

@@ -15,21 +15,43 @@ import { SCHEMA_VERSION } from "./state.ts";
  *
  * A comment on both sides asked people to remember. This asserts it instead.
  */
-const GUARD = /parsed\.schemaVersion === (\d+)/;
+const GUARD = /parsed\.schemaVersion === (\d+)/g;
 
 test("the QML panel accepts exactly the schema version the daemon writes", () => {
   const qml = readFileSync(new URL("../shell/HudState.qml", import.meta.url), "utf8");
-  const match = GUARD.exec(qml);
+  const versions = [...qml.matchAll(GUARD)].map((match) => Number(match[1]));
 
   assert.ok(
-    match,
+    versions.length > 0,
     "shell/HudState.qml no longer guards on schemaVersion, or does so in a shape " +
       "this test cannot read. Either is worth knowing about.",
   );
-  assert.equal(
-    Number(match[1]),
-    SCHEMA_VERSION,
-    `shell/HudState.qml accepts schemaVersion ${match[1]} but src/state.ts writes ` +
-      `${SCHEMA_VERSION}. Bump both together, or the panel blanks.`,
-  );
+
+  for (const version of versions) {
+    assert.equal(
+      version,
+      SCHEMA_VERSION,
+      `shell/HudState.qml accepts schemaVersion ${version} but src/state.ts writes ` +
+        `${SCHEMA_VERSION}. Bump both together, or the panel blanks.`,
+    );
+  }
+});
+
+/**
+ * The daemon writes two files and the panel reads two files. A guard that only
+ * covered one of them would let the other drift silently -- and a stale `live.json`
+ * guard blanks the live half only, which looks like a broken memory read rather
+ * than a version mismatch.
+ */
+test("both payloads are parsed through the same guarded path", () => {
+  const qml = readFileSync(new URL("../shell/HudState.qml", import.meta.url), "utf8");
+
+  for (const view of ["stateFile", "liveFile"]) {
+    assert.match(
+      qml,
+      new RegExp(`onLoaded:\\s*root\\.\\w+\\s*=\\s*root\\.parsePayload\\(${view}\\.text\\(`),
+      `shell/HudState.qml no longer routes ${view} through parsePayload, so its ` +
+        "payload is no longer version-checked.",
+    );
+  }
 });

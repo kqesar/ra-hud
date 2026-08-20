@@ -4,19 +4,36 @@ import Quickshell.Io
 import QtQuick
 
 /**
- * Reads the state file the daemon writes and exposes it to the panels.
+ * Reads the state files the daemon writes and exposes them to the panels.
  *
  * This is the only place that touches disk. The panel components stay pure
  * rendering: if a field is missing they show a fallback, never a crash.
+ *
+ * Two files, not one, and the split is the point. `state.json` is ~58 KB of
+ * achievement set and moves when an unlock lands; `live.json` is a couple of
+ * kilobytes and moves whenever emulated RAM does -- on A Link to the Past the
+ * rich presence embeds the heart count, so it moves every time the player takes
+ * a hit. Feeding both from one file meant every quarter-heart re-parsed 58 KB on
+ * the GUI thread and reset the achievement ListView, rebuilding every delegate.
+ * Two FileViews, two payloads, and the list now only rebuilds when the list
+ * actually changed. See the "two files" block in src/state.ts.
  */
 Singleton {
   id: root
 
+  readonly property string stateDir: {
+    const stateHome = Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state");
+    return stateHome + "/ra-hud";
+  }
+
   readonly property string statePath: {
     const explicit = Quickshell.env("RA_HUD_STATE_PATH");
-    if (explicit) return explicit;
-    const stateHome = Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state");
-    return stateHome + "/ra-hud/state.json";
+    return explicit ? explicit : root.stateDir + "/state.json";
+  }
+
+  readonly property string livePath: {
+    const explicit = Quickshell.env("RA_HUD_LIVE_PATH");
+    return explicit ? explicit : root.stateDir + "/live.json";
   }
 
   // Aspect ratio of the emulated content. 4:3 by default; override for other
@@ -31,8 +48,25 @@ Singleton {
   readonly property string screenName: Quickshell.env("RA_HUD_SCREEN") || ""
 
   property var data: null
+  property var liveData: null
 
   readonly property bool hasData: data !== null
+
+  /**
+   * Whether the fast payload describes the game the slow one does.
+   *
+   * Two files means two atomic writes, and this singleton can observe the pair
+   * mid-swap. Every live field is meaningless against another game's set, so a
+   * mismatch discards the whole live payload for one tick rather than painting
+   * the previous game's trackers over the new one's panel.
+   */
+  readonly property bool liveMatches: {
+    if (liveData === null || !hasData) return false;
+    const slowId = data.game ? data.game.id : null;
+    return liveData.gameId === slowId;
+  }
+
+  readonly property var live: liveMatches ? liveData : null
   // Visibility is keyed off contentLoaded, not retroarchRunning: no HUD while
   // the user is sitting in the RetroArch menus.
   readonly property bool active: hasData && data.contentLoaded === true
@@ -51,15 +85,15 @@ Singleton {
    * recomputed by the daemon from emulated RAM. The right bar covers the corner
    * RetroArch draws these in, which is why they are mirrored here.
    */
-  readonly property var trackers: hasData && data.trackers ? data.trackers : []
+  readonly property var trackers: live ? live.trackers : []
   /** Leaderboard attempts running right now. */
-  readonly property var leaderboards: hasData && data.leaderboards ? data.leaderboards : []
+  readonly property var leaderboards: live ? live.leaderboards : []
   /**
    * Achievements primed right now: attempts still winnable. RetroArch calls
    * these challenge indicators. A row disappearing is the information -- it
    * says the attempt is dead (you took a hit, used the wrong weapon).
    */
-  readonly property var challenges: hasData && data.challenges ? data.challenges : []
+  readonly property var challenges: live ? live.challenges : []
   /**
    * Achievements the proximity radar puts within reach: every condition of the
    * trigger holds but one or two. Empty unless RA_PROXIMITY is on.
@@ -68,13 +102,18 @@ Singleton {
    * words -- RA's code notes, resolved daemon-side (src/code-notes.ts). A row the
    * daemon could not name is never published, so this is always readable.
    */
-  readonly property var nearby: hasData && data.nearby ? data.nearby : []
+  readonly property var nearby: live ? live.nearby : []
   /**
    * What this sitting has produced: unlocks, points and wall time, from the
    * daemon's local session log. RA keeps none of this.
    */
-  readonly property var sessionStats:
-    hasData && data.session && data.session.stats ? data.session.stats : null
+  readonly property var sessionStats: live ? live.sessionStats : null
+  /**
+   * The string RetroArch computes and never shows. Lives in the fast payload:
+   * it is recomputed from emulated RAM four times a second, which is exactly
+   * why it must not sit next to the achievement set.
+   */
+  readonly property string richPresence: live ? live.richPresence : ""
   /**
    * One-shot achievements most players already had by the point you have
    * reached. A pace estimate, not proof the run has lost them -- the wording on
@@ -86,7 +125,7 @@ Singleton {
   readonly property int missablesRemaining:
     hasData && data.missables ? data.missables.remaining : 0
   /** True when the daemon can read emulated RAM; false disables both of the above. */
-  readonly property bool memoryAvailable: hasData && data.memory ? data.memory.available === true : false
+  readonly property bool memoryAvailable: live ? live.memory.available === true : false
   readonly property var session: hasData && data.session ? data.session : null
   // RA still describes the previous game: show what RetroArch reports, and say
   // we are waiting, rather than confidently displaying the wrong game.
@@ -121,20 +160,23 @@ Singleton {
     return game ? game.console : "";
   }
 
-  function parseText(txt) {
+  /**
+   * Parse one of the two payloads, or return null when it cannot be trusted.
+   *
+   * Both files carry the same `schemaVersion`. Must move in lockstep with
+   * SCHEMA_VERSION in src/state.ts -- the panel refuses a payload it does not
+   * understand rather than drawing nonsense, so forgetting this bump blanks the
+   * HUD entirely. `src/schema.test.ts` asserts the two stay in step.
+   */
+  function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      // Must move in lockstep with SCHEMA_VERSION in src/state.ts. The panel
-      // refuses a payload it does not understand rather than drawing nonsense,
-      // so forgetting this bump blanks the HUD entirely.
-      if (parsed && parsed.schemaVersion === 8) {
-        root.data = parsed;
-      } else {
-        console.warn("ra-hud: unsupported state schemaVersion, ignoring");
-      }
+      if (parsed && parsed.schemaVersion === 9) return parsed;
+      console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
-      console.warn("ra-hud: state file is not valid JSON:", e);
+      console.warn("ra-hud: " + label + " file is not valid JSON:", e);
     }
+    return null;
   }
 
   FileView {
@@ -144,7 +186,21 @@ Singleton {
     printErrors: false
 
     onFileChanged: stateFile.reload()
-    onLoaded: root.parseText(stateFile.text())
+    onLoaded: root.data = root.parsePayload(stateFile.text(), "state")
     onLoadFailed: root.data = null
+  }
+
+  FileView {
+    id: liveFile
+    path: root.livePath
+    watchChanges: true
+    printErrors: false
+
+    onFileChanged: liveFile.reload()
+    onLoaded: root.liveData = root.parsePayload(liveFile.text(), "live")
+    // A missing or unreadable fast payload is not fatal: the panel keeps the
+    // slow half and simply shows no live rows, which is what it did before the
+    // live layer existed.
+    onLoadFailed: root.liveData = null
   }
 }
