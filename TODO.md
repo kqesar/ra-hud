@@ -10,6 +10,38 @@ Full reasoning behind the plan, including the options that were rejected:
 
 ---
 
+## Second batch — 2026-08-20
+
+Plan: `~/.claude/plans/noble-mapping-journal.md`.
+
+- [x] **Two state files instead of one.** Rich presence embeds the heart count on
+  ALttP, so every quarter-heart rewrote 60 KB and rebuilt the achievement list.
+  Measured after the split, over 25 s of play: six writes of 436 bytes,
+  `state.json` untouched. Schema 8 → 9.
+- [x] **Artwork cached on disk**, `file://` to the panel. 114 files, 796 KB,
+  about a second. The QML process now makes no network request at all.
+- [x] **`pnpm coverage`** — what fraction of a set compiles, and why the rest
+  does not. Numbers below.
+- [x] **The ICI block** — what is playable in the room you are standing in.
+  47/110 achievements bound to 15 places on ALttP, at zero extra RAM reads.
+
+### Still open from that plan
+
+- [ ] **Lot UX** — left-bar overflow (a full bar overruns the console block),
+  unlock celebration, scroll indicator.
+- [ ] **Live leaderboard ranking** — PB, rank and the #1 time beside the running
+  clock. `API_GetGameLeaderboards` + `API_GetUserGameLeaderboards`, verified to
+  carry `TopEntry` / `UserEntry.Rank`.
+- [ ] **`AddAddress`** — see the coverage numbers; needs an arbitration.
+- [ ] **Empty alt groups** — unplanned, and nearly as large as AddAddress.
+  A trailing `S` in `MemAddr` discards the whole achievement (59 of GoldenEye's).
+  Not a parser tweak: an empty condition group is vacuously true, which the
+  proximity radar would read as "zero conditions missing" and surface as an
+  achievement about to fire. Needs a decision on what an empty group *means*
+  before it can be accepted.
+
+---
+
 ## Done
 
 - [x] **I — Missable radar.** `src/missables.ts` + `src/missables.test.ts`,
