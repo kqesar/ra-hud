@@ -9,6 +9,7 @@ import {
   valueMilliseconds,
   valueSection,
 } from "./leaderboards.ts";
+import { mergeStandings } from "./leaderboards.ts";
 import { parseLeaderboardLines } from "./retroarch-log.ts";
 import type { Peek } from "./rcheevos.ts";
 
@@ -217,4 +218,103 @@ test("a leaderboard carries which direction counts as an improvement", () => {
     },
   ]);
   assert.equal(score?.lowerIsBetter, false);
+});
+
+/* --- standings: RA's view of a board -------------------------------------- */
+
+test("the two leaderboard endpoints fold into one standing per board", () => {
+  const standings = mergeStandings(
+    {
+      Results: [
+        {
+          ID: 65174,
+          RankAsc: true,
+          Title: "Moldorm Speedrun",
+          Format: "FRAMES",
+          TopEntry: { User: "vani11a", Score: "960", FormattedScore: "0:16.00" },
+        },
+      ],
+    },
+    {
+      Results: [
+        {
+          ID: 65174,
+          RankAsc: true,
+          Format: "FRAMES",
+          UserEntry: { Score: 1080, FormattedScore: "0:18.00", Rank: 142 },
+        },
+      ],
+    },
+  );
+
+  const standing = standings.get(65174);
+  assert.equal(standing?.best, "0:18.00");
+  assert.equal(standing?.rank, 142);
+  assert.equal(standing?.top, "0:16.00");
+  assert.equal(standing?.topUser, "vani11a");
+  assert.equal(standing?.rankAsc, true);
+  // 1080 frames at 60 fps, so the panel can colour a running clock against it.
+  assert.equal(standing?.bestMs, 18_000);
+});
+
+/**
+ * `API_GetUserGameLeaderboards` only carries boards the player has submitted to,
+ * which on a fresh game is none of them. That is the normal case, not an error.
+ */
+test("a board you have never played still shows its number one", () => {
+  const standings = mergeStandings(
+    {
+      Results: [
+        {
+          ID: 900,
+          RankAsc: false,
+          Format: "VALUE",
+          TopEntry: { User: "someone", Score: "390490", FormattedScore: "390,490" },
+        },
+      ],
+    },
+    { Results: [] },
+  );
+
+  const standing = standings.get(900);
+  assert.equal(standing?.best, null);
+  assert.equal(standing?.rank, null);
+  assert.equal(standing?.top, "390,490");
+  // Absent RankAsc means higher wins, which is RA's own default.
+  assert.equal(standing?.rankAsc, false);
+  assert.equal(standing?.bestMs, null);
+});
+
+test("a board with neither a leader nor an entry is dropped", () => {
+  const standings = mergeStandings(
+    { Results: [{ ID: 42, Format: "VALUE", TopEntry: null }] },
+    { Results: [{ ID: 42, Format: "VALUE", UserEntry: null }] },
+  );
+  assert.equal(standings.size, 0);
+});
+
+test("a format this module cannot model keeps its figures and loses only the clock", () => {
+  const standings = mergeStandings(
+    { Results: [] },
+    {
+      Results: [
+        {
+          ID: 7,
+          Format: "SOMETHING_NEW",
+          UserEntry: { Score: 12, FormattedScore: "12 badgers", Rank: 3 },
+        },
+      ],
+    },
+  );
+
+  const standing = standings.get(7);
+  assert.equal(standing?.best, "12 badgers", "RA's own formatting is always shown");
+  assert.equal(standing?.rank, 3);
+  assert.equal(standing?.bestMs, null, "no comparison rather than a wrong one");
+});
+
+test("missing or malformed rows never throw", () => {
+  assert.equal(mergeStandings(null, null).size, 0);
+  assert.equal(mergeStandings({}, {}).size, 0);
+  assert.equal(mergeStandings({ Results: [{ Format: "FRAMES" }] }, null).size, 0);
 });

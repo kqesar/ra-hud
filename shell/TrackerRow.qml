@@ -24,6 +24,22 @@ Item {
    * screen space of its own, a description is not.
    */
   property string note: ""
+  /**
+   * A second dim line, below `note`.
+   *
+   * Split from it rather than concatenated because the two answer different
+   * questions and come from different places: `note` is this evening, kept by
+   * the daemon's own session log, while this carries where the board stands on
+   * RA. Running them together on one line made a row that read as one fact when
+   * it was two.
+   */
+  property string extraNote: ""
+  /**
+   * Overrides the figure's colour when it means something beyond the row's
+   * accent -- a running clock still under your personal best. Empty keeps the
+   * accent, which is the answer whenever no comparison is available.
+   */
+  property color figureColor: "transparent"
   /** 0-1, or a negative value to hide the bar (a timer has no known total). */
   property real fraction: -1
   property color accent: Theme.accent
@@ -108,9 +124,12 @@ Item {
         id: figureText
         anchors.right: parent.right
         text: (row.exact ? "" : "~") + row.figure
-        color: row.accent
+        color: row.figureColor.a > 0 ? row.figureColor : row.accent
         font.pixelSize: Theme.fontSmall
         font.bold: true
+        // A clock crossing your personal best should be noticed, not startle:
+        // it happens mid-attempt, in peripheral vision.
+        Behavior on color { ColorAnimation { duration: 250 } }
       }
     }
 
@@ -124,6 +143,15 @@ Item {
       // is the ceiling -- past that the bar has no room for the rows below.
       wrapMode: Text.WordWrap
       maximumLineCount: 2
+      elide: Text.ElideRight
+      visible: text !== ""
+    }
+
+    Text {
+      width: parent.width
+      text: row.extraNote
+      color: Theme.textDim
+      font.pixelSize: Theme.fontTiny
       elide: Text.ElideRight
       visible: text !== ""
     }

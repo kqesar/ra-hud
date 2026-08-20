@@ -40,6 +40,22 @@ Singleton {
   }
 
   /**
+   * Where a board stands: your best, your rank, the current #1.
+   *
+   * Every figure here is RA's own `FormattedScore`, passed straight through --
+   * RA formats per board (`TIME` counts frames, `MILLISECS` counts hundredths)
+   * and a second formatter that disagrees with the site in one corner is a bug
+   * waiting to be written. See `mergeStandings` in src/leaderboards.ts.
+   */
+  function standing(s) {
+    if (!s) return "";
+    const bits = [];
+    if (s.best) bits.push("record " + s.best + (s.rank ? " · #" + thousands(s.rank) : ""));
+    if (s.top) bits.push("#1 " + s.top + (s.topUser ? " (" + s.topUser + ")" : ""));
+    return bits.join("   ");
+  }
+
+  /**
    * Elapsed milliseconds as a leaderboard clock: "1:02.35", "1:04:09.20".
    *
    * Mirrors `formatValue` in src/leaderboards.ts, which is what renders the

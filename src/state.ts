@@ -135,6 +135,22 @@ export type HudLeaderboard = {
   medianMs: number | null;
   /** Raw submitted values this session, oldest first, for the sparkline. */
   recent: number[];
+  /**
+   * Where the board stands on RA: your best, your rank, the current #1.
+   *
+   * Null until fetched, and null forever on a board nobody has submitted to.
+   * See `mergeStandings` in `src/leaderboards.ts` -- and note `bestMs` is a
+   * comparison value for colouring the clock, never something to render: the
+   * strings are RA's own `FormattedScore`.
+   */
+  standing: {
+    best: string | null;
+    rank: number | null;
+    bestMs: number | null;
+    top: string | null;
+    topUser: string | null;
+    rankAsc: boolean;
+  } | null;
 };
 
 /**
@@ -899,7 +915,9 @@ export function liveFingerprint(state: HudState): string {
     // advances the display itself.
     trackers: state.trackers.map((t) => `${t.id}:${t.current}/${t.target}`),
     leaderboards: state.leaderboards.map(
-      (l) => `${l.id}:${l.anchorAt}:${l.running}:${l.value ?? ""}:${l.attempts}`,
+      (l) =>
+        `${l.id}:${l.anchorAt}:${l.running}:${l.value ?? ""}:${l.attempts}` +
+        `:${l.standing?.rank ?? ""}:${l.standing?.best ?? ""}`,
     ),
     challenges: state.challenges.map((c) => c.id),
     // The count, not the raw conditions: the expressions behind a row are fixed

@@ -206,6 +206,74 @@ export const gameProgressionSchema = z
 export type GameProgression = z.infer<typeof gameProgressionSchema>;
 
 /**
+ * A leaderboard of the current game, with whoever holds the top entry.
+ *
+ * `Score` is a **string** here and a number on `API_GetLeaderboardEntries`,
+ * which is exactly the kind of retype `numeric` exists to absorb. The panel
+ * renders `FormattedScore` regardless: RA formats per board (`TIME` is frames,
+ * `MILLISECS` is not, `VALUE` is a plain count), and reimplementing that
+ * formatter to disagree with the site in some corner is a bug waiting to be
+ * written.
+ */
+const topEntrySchema = z
+  .object({
+    User: text,
+    Score: numeric,
+    FormattedScore: text,
+  })
+  .loose();
+
+const gameLeaderboardSchema = z
+  .object({
+    ID: numeric,
+    /** true = the lowest score wins, i.e. every speedrun board. */
+    RankAsc: z.boolean().nullish(),
+    Title: text,
+    Format: text,
+    TopEntry: topEntrySchema.nullish(),
+  })
+  .loose();
+
+export const gameLeaderboardsSchema = z
+  .object({
+    Count: numeric,
+    Total: numeric,
+    Results: z.array(gameLeaderboardSchema).nullish(),
+  })
+  .loose();
+
+export type GameLeaderboards = z.infer<typeof gameLeaderboardsSchema>;
+
+const userEntrySchema = z
+  .object({
+    Score: numeric,
+    FormattedScore: text,
+    Rank: numeric,
+    DateUpdated: text,
+  })
+  .loose();
+
+const userLeaderboardSchema = z
+  .object({
+    ID: numeric,
+    RankAsc: z.boolean().nullish(),
+    Title: text,
+    Format: text,
+    UserEntry: userEntrySchema.nullish(),
+  })
+  .loose();
+
+export const userGameLeaderboardsSchema = z
+  .object({
+    Count: numeric,
+    Total: numeric,
+    Results: z.array(userLeaderboardSchema).nullish(),
+  })
+  .loose();
+
+export type UserGameLeaderboards = z.infer<typeof userGameLeaderboardsSchema>;
+
+/**
  * Per-game completion across the whole library, used to build the per-console
  * "Progression Status" breakdown that RA shows on a user profile.
  */
@@ -324,6 +392,51 @@ export async function fetchGameProgress(
  * game and cached on disk. `h=1` asks RA to compute the medians from players who
  * are mostly hardcore, which is the population a hardcore session competes with.
  */
+/**
+ * Every leaderboard of a game, each with its current #1.
+ *
+ * One call for the whole game, which is why the standings are worth having at
+ * all: the alternative is `API_GetLeaderboardEntries` per board, and a set like
+ * A Link to the Past publishes sixteen of them.
+ *
+ * Spent once when a game loads and again after a submission. Standings move on
+ * other people's schedules, not the player's, so polling them would be spending
+ * a request to watch paint dry.
+ */
+export async function fetchGameLeaderboards(
+  config: Config,
+  gameId: number,
+  signal?: AbortSignal,
+): Promise<GameLeaderboards> {
+  const url = new URL(`${API_BASE}/API_GetGameLeaderboards.php`);
+  url.searchParams.set("i", String(gameId));
+  url.searchParams.set("c", "500");
+  url.searchParams.set("y", config.apiKey);
+
+  const body = await getJson(url.toString(), signal);
+  return parseOrThrow(gameLeaderboardsSchema, body, "game leaderboards");
+}
+
+/**
+ * The player's own entry on each board of a game: their best, and their rank.
+ *
+ * Boards they have never submitted to simply carry no `UserEntry`.
+ */
+export async function fetchUserGameLeaderboards(
+  config: Config,
+  gameId: number,
+  signal?: AbortSignal,
+): Promise<UserGameLeaderboards> {
+  const url = new URL(`${API_BASE}/API_GetUserGameLeaderboards.php`);
+  url.searchParams.set("i", String(gameId));
+  url.searchParams.set("u", config.username);
+  url.searchParams.set("c", "500");
+  url.searchParams.set("y", config.apiKey);
+
+  const body = await getJson(url.toString(), signal);
+  return parseOrThrow(userGameLeaderboardsSchema, body, "user game leaderboards");
+}
+
 export async function fetchGameProgression(
   config: Config,
   gameId: number,

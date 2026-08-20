@@ -254,10 +254,27 @@ Item {
                   ? liveBlock.now - Date.parse(modelData.anchorAt)
                   : modelData.elapsedMs)
             fraction: -1
-            // How this attempt sits against the evening's others. The daemon keeps
-            // the log; RA only ever knew your all-time best.
+            /**
+             * Green while the attempt is still under your personal best.
+             *
+             * The only thing on this panel that changes a decision *during* an
+             * attempt: a clock says how long this try has taken, this says
+             * whether it is still worth finishing. Only where lower wins and RA
+             * gave us a best in the same unit -- otherwise the row keeps its
+             * ordinary colour rather than implying a comparison nobody made.
+             */
+            figureColor: {
+              const st = modelData.standing;
+              if (!st || !st.rankAsc || st.bestMs === null || !modelData.running) return "";
+              const elapsed = liveBlock.now - Date.parse(modelData.anchorAt);
+              return elapsed < st.bestMs ? Theme.ok : "";
+            }
+            // How this attempt sits against the evening's others, then where the
+            // board stands on RA. The daemon keeps the evening's log; RA only
+            // ever knew your all-time best and the world's.
             note: Fmt.attemptNote(modelData.attempts, modelData.bestMs,
                                   modelData.medianMs)
+            extraNote: Fmt.standing(modelData.standing)
             spark: modelData.recent || []
           }
         }

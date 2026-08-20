@@ -28,6 +28,7 @@ import {
 } from "./core-memory.ts";
 import {
   type CompiledLeaderboard,
+  type LeaderboardStanding,
   AttemptTracker,
   compileLeaderboards,
   formatValue,
@@ -174,6 +175,12 @@ export class LiveLayer {
    */
   private codeNotes = new Map<number, string>();
   private leaderboards = new Map<number, CompiledLeaderboard>();
+  /**
+   * Standings from RA, keyed by board. Filled by `main.ts` on a game load and
+   * after a submission -- they move on other players' schedules, so polling them
+   * would be spending requests to watch paint dry.
+   */
+  private standings = new Map<number, LeaderboardStanding>();
   private spans: Span[] = [];
 
   private richPresence: string | null = null;
@@ -359,6 +366,7 @@ export class LiveLayer {
     this.proximities = [];
     this.codeNotes.clear();
     this.leaderboards.clear();
+    this.standings.clear();
     this.spans = [];
     this.richPresence = null;
     this.richPresenceAt = null;
@@ -521,6 +529,11 @@ export class LiveLayer {
    * console -- and the honest response is to stop trusting the local value
    * rather than to keep showing a confident, wrong string.
    */
+  /** Hand the layer RA's view of this game's boards. See `mergeStandings`. */
+  setStandings(standings: Map<number, LeaderboardStanding>): void {
+    this.standings = standings;
+  }
+
   noteServerRichPresence(text: string | null | undefined, now = Date.now()): void {
     if (!this.script || this.distrusted || !text) return;
     if (this.history.length === 0) return;
@@ -771,6 +784,7 @@ export class LiveLayer {
           bestMs: stats.bestMs,
           medianMs: stats.medianMs,
           recent: stats.recent,
+          standing: this.standings.get(attempt.id) ?? null,
         };
       }),
       memory: { available: this.available, reason: this.reason },

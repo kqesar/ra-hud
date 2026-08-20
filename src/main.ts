@@ -2,8 +2,10 @@ import { loadConfig } from "./config.ts";
 import {
   fetchCompletionProgress,
   fetchConsoleIcons,
+  fetchGameLeaderboards,
   fetchGameProgress,
   fetchGameProgression,
+  fetchUserGameLeaderboards,
   fetchUserGameProgress,
   fetchUserSummary,
   RaApiError,
@@ -27,6 +29,7 @@ import {
 } from "./retroarch.ts";
 import { createLogTail, resolveLogPath } from "./retroarch-log.ts";
 import { LiveLayer } from "./live.ts";
+import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
 import { titlesLikelyMatch } from "./titles.ts";
 import { openMediaCache, type MediaCache } from "./media-cache.ts";
@@ -207,6 +210,33 @@ let sessionKey = "";
  * describes the *previous* one.
  */
 let gameIdBeforeSession: number | null = null;
+
+/**
+ * Fetch RA's view of this game's leaderboards: the #1 on each, and the player's
+ * own best and rank.
+ *
+ * Two calls, once per game and again after a submission. Standings move on other
+ * people's schedules rather than the player's, so putting them on a poll would
+ * be spending requests to watch paint dry.
+ *
+ * Never fatal, and never retried on a schedule: the timers worked before this
+ * existed and work without it. A game with no leaderboards at all costs two
+ * small requests, once.
+ */
+async function refreshStandings(gameId: number, signal?: AbortSignal): Promise<void> {
+  if (!config.leaderboards) return;
+  try {
+    const [game, user] = await Promise.all([
+      fetchGameLeaderboards(config, gameId, signal),
+      fetchUserGameLeaderboards(config, gameId, signal),
+    ]);
+    const standings = mergeStandings(game, user);
+    live.setStandings(standings);
+    if (standings.size > 0) log(`leaderboard standings: ${standings.size} board(s) for game ${gameId}`);
+  } catch (error) {
+    log(`leaderboard standings unavailable for game ${gameId}: ${(error as Error).message}`);
+  }
+}
 
 function log(message: string): void {
   console.log(`${new Date().toISOString()} ${message}`);
@@ -554,11 +584,16 @@ async function drainLogTail(): Promise<void> {
     // Exact brackets for a leaderboard attempt. Nothing else exposes these --
     // the value itself is a per-frame counter inside rcheevos.
     live.applyLeaderboardEvents(events.leaderboards);
+    let submitted = false;
     for (const event of events.leaderboards) {
       if (event.kind === "submitted") {
+        submitted = true;
         log(`leaderboard #${event.leaderboardId} submitted ${event.formatted}`);
       }
     }
+    // A submission is the one moment the player's own rank can have moved, and
+    // seeing it move is half the reward.
+    if (submitted && liveGameId !== null) void refreshStandings(liveGameId);
   }
 
   if (events.unlocks.length === 0) return;
@@ -631,6 +666,9 @@ async function refreshLive(
     liveGameId = gameId;
     history?.noteSessionGame(gameId);
     await live.setGame(gameId, connectCredentials, signal);
+    // Not awaited: the timers must start the instant the log says so, and a
+    // standing that lands a second later simply appears on the next publish.
+    void refreshStandings(gameId, signal);
   }
 
   if (status.paused !== lastPausedState) {

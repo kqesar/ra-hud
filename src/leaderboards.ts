@@ -404,3 +404,118 @@ export class AttemptTracker {
     return this.attempts.size;
   }
 }
+
+/**
+ * Where a board stands: your best, your rank, and the current #1.
+ *
+ * The one piece of context that changes a decision *during* an attempt. A
+ * running clock says how long this try has taken; it does not say whether the
+ * try is worth finishing. "Four seconds off your own best" does.
+ *
+ * Every displayed figure is RA's `FormattedScore`, never a local rendering.
+ * RA formats per board -- `TIME` counts frames, `MILLISECS` counts hundredths,
+ * `VALUE` is a plain number -- and a second formatter that disagrees with the
+ * site in one corner is a bug waiting to be written. `bestMs` is the exception
+ * and is a *comparison* value, not a displayed one: the panel needs the personal
+ * best in the same unit as the clock it is ticking to colour one against the
+ * other.
+ */
+export type LeaderboardStanding = {
+  /** Your personal best, as RA formats it. Null if you have never submitted. */
+  best: string | null;
+  rank: number | null;
+  /** Your best in milliseconds, on a time-formatted board only. */
+  bestMs: number | null;
+  /** The current #1, as RA formats it. */
+  top: string | null;
+  topUser: string | null;
+  /** true = the lowest score wins, i.e. every speedrun board. */
+  rankAsc: boolean;
+};
+
+type StandingSource = {
+  ID?: number | null | undefined;
+  RankAsc?: boolean | null | undefined;
+  Format?: string | null | undefined;
+};
+
+/**
+ * Fold RA's two leaderboard endpoints into one standing per board.
+ *
+ * They are separate calls because they answer separate questions -- "who leads
+ * this board" is the same for everyone, "where do I sit on it" is not -- and
+ * neither returns the other's half.
+ *
+ * A board missing from either side is not an error: `API_GetUserGameLeaderboards`
+ * only carries boards you have actually submitted to, which on a fresh game is
+ * none of them.
+ */
+export function mergeStandings(
+  game: { Results?: unknown } | null,
+  user: { Results?: unknown } | null,
+): Map<number, LeaderboardStanding> {
+  const standings = new Map<number, LeaderboardStanding>();
+
+  const gameRows = (game?.Results ?? []) as (StandingSource & {
+    TopEntry?: { User?: string | null; FormattedScore?: string | null } | null;
+  })[];
+  const userRows = (user?.Results ?? []) as (StandingSource & {
+    UserEntry?: {
+      Score?: number | null;
+      FormattedScore?: string | null;
+      Rank?: number | null;
+    } | null;
+  })[];
+
+  const ensure = (row: StandingSource): LeaderboardStanding | null => {
+    if (typeof row.ID !== "number") return null;
+    let standing = standings.get(row.ID);
+    if (!standing) {
+      standing = {
+        best: null,
+        rank: null,
+        bestMs: null,
+        top: null,
+        topUser: null,
+        // Absent means "higher wins", which is RA's own default for the field.
+        rankAsc: row.RankAsc === true,
+      };
+      standings.set(row.ID, standing);
+    }
+    return standing;
+  };
+
+  for (const row of gameRows) {
+    const standing = ensure(row);
+    if (!standing) continue;
+    if (row.RankAsc === true) standing.rankAsc = true;
+    standing.top = row.TopEntry?.FormattedScore ?? null;
+    standing.topUser = row.TopEntry?.User ?? null;
+  }
+
+  for (const row of userRows) {
+    const standing = ensure(row);
+    if (!standing || !row.UserEntry) continue;
+    if (row.RankAsc === true) standing.rankAsc = true;
+    standing.best = row.UserEntry.FormattedScore ?? null;
+    standing.rank = typeof row.UserEntry.Rank === "number" ? row.UserEntry.Rank : null;
+
+    if (typeof row.UserEntry.Score === "number" && row.Format) {
+      try {
+        standing.bestMs = valueMilliseconds(parseFormat(row.Format), row.UserEntry.Score);
+      } catch {
+        // A format this module does not model still has a perfectly good
+        // FormattedScore to show; it just cannot be compared against a clock.
+        standing.bestMs = null;
+      }
+    }
+  }
+
+  // A board nobody has ever submitted to, and that you have never played, tells
+  // the panel nothing it does not already show.
+  for (const [id, standing] of standings) {
+    if (standing.best === null && standing.top === null) standings.delete(id);
+  }
+
+  return standings;
+}

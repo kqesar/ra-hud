@@ -627,6 +627,43 @@ The daemon publishes an **anchor timestamp**, not an elapsed value, and the pane
 advances the clock itself. Rewriting a state file four times a second purely to
 move a timer would defeat the fingerprint that keeps repaints rare.
 
+### Standings: your best, your rank, and the world's
+
+A running clock says how long *this* try has taken. It does not say whether the
+try is worth finishing. "Four seconds off your own best" does, and that is the
+only piece of context on the panel that changes a decision **during** an attempt.
+
+Two calls, folded into one standing per board by `mergeStandings`:
+
+| Call | Answers |
+|---|---|
+| `API_GetGameLeaderboards?i=<game>` | who leads each board — same for everyone, one call for the whole game |
+| `API_GetUserGameLeaderboards?i=<game>&u=<user>` | where *you* sit — only boards you have actually submitted to |
+
+Spent **once per game, and again after a submission**. Standings move on other
+players' schedules rather than yours, so polling them would be spending requests
+to watch paint dry; a submission is the one moment your own rank can have moved,
+and watching it move is half the reward.
+
+Three details that are easy to get wrong:
+
+- **Always render `FormattedScore`.** RA formats per board — `TIME` counts
+  frames, `MILLISECS` counts hundredths, `VALUE` is a plain number — and a second
+  formatter that disagrees with the site in one corner is a bug waiting to be
+  written. `formatValue` stays reserved for the clock we tick ourselves, which
+  has no RA-formatted equivalent while it is still running.
+- **`TopEntry.Score` is a string** on `API_GetGameLeaderboards` and a number on
+  `API_GetLeaderboardEntries`. The Zod layer coerces; a cast would not have.
+- **`RankAsc`** says which direction wins (`true` = lowest, i.e. every speedrun
+  board). It decides both the sparkline's sense and whether the running clock may
+  be compared against the personal best at all.
+
+`bestMs` is the one figure derived rather than displayed: the panel needs the
+personal best in the same unit as the clock it is ticking, so a live attempt can
+turn green while it is still under it. On a board whose format this code does not
+model, it stays null and the clock keeps its ordinary colour — no comparison
+rather than a wrong one.
+
 ## The missable radar
 
 RA tags an achievement `missable` when a single playthrough can put it out of
@@ -1181,7 +1218,12 @@ than a tick of *wrong* ones.
       "attempts": 4,
       "bestMs": 16100,         // null off a time-formatted board
       "medianMs": 17250,       // null until there are two results
-      "recent": [966, 1102, 1035] }   // raw submitted values, oldest first
+      "recent": [966, 1102, 1035],    // raw submitted values, oldest first
+      // Where the board stands on RA. Strings are RA's own FormattedScore;
+      // bestMs is a comparison value for tinting the clock, never displayed.
+      "standing": { "best": "0:16.10", "rank": 445, "bestMs": 16100,
+                    "top": "0:07.93", "topUser": "th3g3ntlemen",
+                    "rankAsc": true } }
   ],
   // Achievements a condition or two from firing. Empty unless RA_PROXIMITY is
   // on -- see *The proximity radar*.
