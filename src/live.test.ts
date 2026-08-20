@@ -67,6 +67,32 @@ function fixtureReader(): MemoryReader {
       reason = missing.length > 0 ? `unreadable: ${missing.join(", ")}` : null;
       return true;
     },
+    // The fixture's memory is a fixed dump, so an extra round can only ask for
+    // spans it already covers; answering them the same way keeps the fake
+    // faithful without teaching it about pointers.
+    async readMore(spans: Span[]): Promise<boolean> {
+      const current = new Map(snapshot.current);
+      const answered: Span[] = [];
+      for (const span of spans) {
+        const source = buffers.find(
+          (b) => span.base >= b.base && span.base + span.length <= b.base + b.bytes.length,
+        );
+        if (!source) continue;
+        current.set(span.base, source.bytes.subarray(
+          span.base - source.base,
+          span.base - source.base + span.length,
+        ));
+        answered.push(span);
+      }
+      if (answered.length === 0) return false;
+      snapshot = {
+        spans: [...snapshot.spans, ...answered],
+        current,
+        previous: snapshot.previous,
+      };
+      return true;
+    },
+
     snapshot: () => snapshot,
     unavailableReason: () => reason,
     close: () => {},

@@ -516,6 +516,69 @@ progress stays exact. Keeping the two promises apart is what `isStateless()` in
 rich-presence line refuses a stateful condition outright, and only the trigger
 machine accepts one.
 
+### `AddAddress`: reading through a pointer
+
+The span planner decides an address list once per game and reuses it four times a
+second. That works because a set's addresses are normally fixed. `AddAddress`
+(`I:`) breaks the assumption on purpose: the condition reads a *pointer*, and
+every following condition treats its own declared address as an offset from it.
+It is how RA reaches an entity in a list, or a struct the game allocated.
+
+On the SNES this is exotic. On consoles whose games allocate dynamically it is
+ordinary, and the cost of refusing it was not a degraded set but an invisible
+one — the achievement never compiled, so it contributed no tracker, no radar row
+and no challenge indicator. Measured with `pnpm coverage`:
+
+| Set | Before | After |
+|---|---|---|
+| Metal Gear Solid (PS1) | **0 / 112** | 112 / 112 |
+| Super Mario 64 (N64) | 83 / 114 | 114 / 114 |
+| GoldenEye 007 (N64) | 75 / 141 | 141 / 141 |
+| eleven-set sample | 80.7 % | **99.9 %** |
+
+The one remaining refusal across all eleven sets is a float operand, which is a
+different gap entirely.
+
+#### Two readings, both matching rcheevos
+
+- The accumulator **replaces** rather than adds, which is what makes a chain a
+  chain: `I:ptrA_I:ptrB_0xH10=5` reads the pointer at `ptrA`, then the pointer at
+  `ptrB +` that, then the byte at `0x10 +` that. Adding instead would produce a
+  plausible number from an unrelated address.
+- It **resets after the first non-`I:` condition**, so a chain reaches exactly one
+  condition unless it is repeated.
+
+`indirectionOffsets` computes the offset in effect for every condition of a group
+in one walk, and the four evaluation loops index into it. A set with no pointers
+gets an array of zeros and behaves exactly as before.
+
+#### Reading what you cannot plan
+
+Addresses behind a pointer cannot go in the plan, and putting the *declared*
+offset there would fetch an unrelated part of memory and look like it worked —
+so `collectAddresses` skips them and collects only the chain's first link, which
+is fixed and is what makes the rest resolvable.
+
+`readIndirect` then reads in rounds: resolve what the current snapshot allows,
+ask for exactly those addresses, repeat. Bounded at `MAX_INDIRECT_ROUNDS` (3), so
+the deepest chain costs four round trips — about 20 ms against a 250 ms cadence,
+and only for sets that use pointers. Rounds stop early, almost always after one,
+because a pointer that has not moved resolves to spans the snapshot already
+holds.
+
+**Verified for zero cost on a direct set.** A Link to the Past before and after:
+343 addresses, 4 spans, 3,635 bytes per poll, 233 polls a minute, 5.8 ms read and
+0.53 ms evaluation. Identical figures — `readIndirect` returns after the first
+read when the group list is empty.
+
+#### `delta` behind a pointer needs no special case
+
+It was going to be refused outright, and that would have been the wrong call. The
+previous poll's snapshot either holds the same absolute address — the pointer did
+not move, and the comparison is exactly right — or it does not, and `peek` throws,
+dropping that item for that poll. Which is the honest answer: a delta across two
+different addresses compares two different things.
+
 ### Empty alt groups, and why they were costing whole achievements
 
 RA's editor serialises a trailing `S`, leaving an empty final alt group. It is

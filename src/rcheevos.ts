@@ -66,6 +66,7 @@ export type Comparison = "=" | "!=" | "<" | "<=" | ">" | ">=";
  * module models survive parsing -- everything else has already thrown.
  */
 export type ConditionFlag =
+  | "AddAddress"
   | "AddSource"
   | "SubSource"
   | "AndNext"
@@ -122,6 +123,7 @@ const FLAGS: Record<string, ConditionFlag> = {
   P: "PauseIf",
   C: "AddHits",
   D: "SubHits",
+  I: "AddAddress",
 };
 
 /**
@@ -129,12 +131,15 @@ const FLAGS: Record<string, ConditionFlag> = {
  * the reason. Naming them explicitly keeps a refusal self-documenting.
  */
 const REFUSED_FLAGS: Record<string, string> = {
-  I: "AddAddress (pointer chain, needs a second read pass)",
   K: "Remember (recall accumulator)",
 };
 
 /** Flags whose meaning survives being evaluated against a single snapshot. */
 const STATELESS_FLAGS = new Set<ConditionFlag>([
+  // The offset it contributes is computed from the same snapshot as everything
+  // else in the group, so a measurement behind a pointer is as instantaneous as
+  // one in front of it.
+  "AddAddress",
   "AddSource",
   "SubSource",
   "AndNext",
@@ -322,10 +327,15 @@ export type Peek = (address: number, bytes: number, timing: MemTiming) => number
  * kind of thing a second implementation gets subtly wrong -- and a wrong read
  * here produces a plausible number, not an error.
  */
-export function readOperand(operand: Operand, peek: Peek): number {
+export function readOperand(operand: Operand, peek: Peek, addressOffset = 0): number {
   if (operand.kind === "constant") return operand.value;
 
-  const { address, size, timing } = operand;
+  const { size, timing } = operand;
+  // `addressOffset` is whatever preceding `AddAddress` conditions resolved to,
+  // and is zero everywhere else -- so a direct read is unchanged, and an
+  // indirect one treats its declared address as an offset into the structure
+  // the pointer found. See `indirectionOffsets`.
+  const address = operand.address + addressOffset;
   if (size.kind === "bytes") {
     const raw = peek(address, size.bytes, timing);
     return raw >>> 0;
@@ -340,10 +350,10 @@ export function readOperand(operand: Operand, peek: Peek): number {
   return count;
 }
 
-function evaluateTerm(term: Term, peek: Peek): number {
-  const base = readOperand(term.operand, peek);
+function evaluateTerm(term: Term, peek: Peek, addressOffset = 0): number {
+  const base = readOperand(term.operand, peek, addressOffset);
   if (!term.scale) return base;
-  const by = readOperand(term.scale.by, peek);
+  const by = readOperand(term.scale.by, peek, addressOffset);
   // rcheevos defines division by zero as zero rather than as an error; sets rely
   // on it (`0xH0205/0xH0205` is the idiomatic "1 if non-zero, else 0").
   if (term.scale.op === "/") return by === 0 ? 0 : base / by;
@@ -365,10 +375,105 @@ const COMPARE: Record<Comparison, (a: number, b: number) => boolean> = {
  * rcheevos does) is what lets `A:` chains feed a comparison without inventing a
  * synthetic AST node.
  */
-function compare(condition: Condition, peek: Peek, addend = 0): boolean {
-  const left = addend + evaluateTerm(condition.left, peek);
+function compare(condition: Condition, peek: Peek, addend = 0, addressOffset = 0): boolean {
+  const left = addend + evaluateTerm(condition.left, peek, addressOffset);
   if (!condition.compare) return left !== 0;
-  return COMPARE[condition.compare.op](left, evaluateTerm(condition.compare.right, peek));
+  return COMPARE[condition.compare.op](
+    left,
+    evaluateTerm(condition.compare.right, peek, addressOffset),
+  );
+}
+
+/**
+ * The address offset in effect for each condition of a group.
+ *
+ * `AddAddress` (`I:`) is how RA reaches memory whose location is not fixed --
+ * an entity in a list, a struct the game allocated. The condition reads a
+ * pointer, and every *following* condition treats its own declared address as an
+ * offset from that pointer rather than as an absolute address. Chained `I:`
+ * conditions walk a pointer chain: each link is read at the offset the previous
+ * one produced.
+ *
+ * On a SNES set this is exotic; on consoles whose games allocate dynamically it
+ * is ordinary. Measured with `pnpm coverage`: Metal Gear Solid uses it in **all
+ * 112** of its achievements, so without this the entire set was invisible --
+ * no trackers, no radar, no challenge indicators.
+ *
+ * Two readings had to be chosen, both matching rcheevos:
+ *
+ * - the accumulator **replaces** rather than adds, which is what makes a chain a
+ *   chain: `I:ptrA_I:ptrB_0xH10=5` reads the pointer at `ptrA`, then the pointer
+ *   at `ptrB + that`, then the byte at `0x10 + that`;
+ * - it **resets after the first non-`I:` condition**, so a chain reaches exactly
+ *   one condition unless it is repeated.
+ *
+ * `delta` and `prior` behind a pointer need no special case and get none. The
+ * previous poll's snapshot either holds the same absolute address -- the pointer
+ * did not move, and the comparison is exactly right -- or it does not, and `peek`
+ * throws, dropping the item for that poll. Which is the honest answer: a delta
+ * across two different addresses compares two different things.
+ */
+export function indirectionOffsets(conditions: Condition[], peek: Peek): number[] {
+  const offsets = new Array<number>(conditions.length).fill(0);
+  let offset = 0;
+
+  for (let index = 0; index < conditions.length; index += 1) {
+    const condition = conditions[index]!;
+    offsets[index] = offset;
+    if (condition.flag === "AddAddress") {
+      offset = evaluateTerm(condition.left, peek, offset) >>> 0;
+    } else {
+      offset = 0;
+    }
+  }
+
+  return offsets;
+}
+
+/**
+ * Absolute addresses an indirect condition wants, given what is already read.
+ *
+ * The span planner works from a fixed address list decided once per game, and a
+ * pointer target is by definition not that. So the reader resolves what it can
+ * from the snapshot it has, asks for the addresses that produces, and repeats --
+ * see `readIndirect` in `src/core-memory.ts`.
+ *
+ * Silent on anything it cannot resolve yet: an unread pointer simply contributes
+ * nothing this round, and the next round asks again.
+ */
+export function indirectAddresses(
+  conditions: Condition[],
+  peek: Peek,
+  into: Map<number, number> = new Map(),
+): Map<number, number> {
+  let offsets: number[];
+  try {
+    offsets = indirectionOffsets(conditions, peek);
+  } catch {
+    // A pointer in the chain is not readable yet. Nothing to ask for.
+    return into;
+  }
+
+  const declare = (operand: Operand, offset: number) => {
+    if (operand.kind !== "memory") return;
+    const address = operand.address + offset;
+    const bytes = operand.size.kind === "bytes" ? operand.size.bytes : 1;
+    if ((into.get(address) ?? 0) < bytes) into.set(address, bytes);
+  };
+
+  for (let index = 0; index < conditions.length; index += 1) {
+    const offset = offsets[index]!;
+    if (offset === 0) continue;
+    const condition = conditions[index]!;
+    declare(condition.left.operand, offset);
+    if (condition.left.scale) declare(condition.left.scale.by, offset);
+    if (condition.compare) {
+      declare(condition.compare.right.operand, offset);
+      if (condition.compare.right.scale) declare(condition.compare.right.scale.by, offset);
+    }
+  }
+
+  return into;
 }
 
 /**
@@ -384,18 +489,24 @@ export function evaluateConditions(conditions: Condition[], peek: Peek): boolean
   let result = true;
   let chain: { value: boolean; op: "and" | "or" } | null = null;
   let addend = 0;
+  const offsets = indirectionOffsets(conditions, peek);
 
-  for (const condition of conditions) {
+  for (let index = 0; index < conditions.length; index += 1) {
+    const condition = conditions[index]!;
+    const at = offsets[index]!;
+
+    // The pointer read itself contributes an address, never a truth value.
+    if (condition.flag === "AddAddress") continue;
     if (condition.flag === "AddSource") {
-      addend += evaluateTerm(condition.left, peek);
+      addend += evaluateTerm(condition.left, peek, at);
       continue;
     }
     if (condition.flag === "SubSource") {
-      addend -= evaluateTerm(condition.left, peek);
+      addend -= evaluateTerm(condition.left, peek, at);
       continue;
     }
 
-    const ok = compare(condition, peek, addend);
+    const ok = compare(condition, peek, addend, at);
     addend = 0;
 
     if (condition.flag === "AndNext") {
@@ -429,8 +540,12 @@ function combine(chain: { value: boolean; op: "and" | "or" }, next: boolean): bo
  */
 export function evaluateValue(conditions: Condition[], peek: Peek): number {
   let total = 0;
-  for (const condition of conditions) {
-    const value = evaluateTerm(condition.left, peek);
+  const offsets = indirectionOffsets(conditions, peek);
+  for (let index = 0; index < conditions.length; index += 1) {
+    const condition = conditions[index]!;
+    // A pointer read is a means of addressing, not a term of the sum.
+    if (condition.flag === "AddAddress") continue;
+    const value = evaluateTerm(condition.left, peek, offsets[index]!);
     total += condition.flag === "SubSource" ? -value : value;
   }
   return Math.trunc(total);
@@ -479,15 +594,21 @@ export function measureTrigger(
    * property of one achievement rather than of this loop.
    */
   let chain: { value: boolean; op: "and" | "or" } | null = null;
+  const offsets = indirectionOffsets(conditions, peek);
 
-  for (const condition of conditions) {
+  for (let index = 0; index < conditions.length; index += 1) {
+    const condition = conditions[index]!;
+    const at = offsets[index]!;
+
+    // Addressing, not arithmetic: it feeds `offsets`, never the accumulator.
+    if (condition.flag === "AddAddress") continue;
     if (condition.flag === "AddSource") {
-      addend += evaluateTerm(condition.left, peek);
+      addend += evaluateTerm(condition.left, peek, at);
       addendUsesPast ||= readsPastValue(condition.left);
       continue;
     }
     if (condition.flag === "SubSource") {
-      addend -= evaluateTerm(condition.left, peek);
+      addend -= evaluateTerm(condition.left, peek, at);
       addendUsesPast ||= readsPastValue(condition.left);
       continue;
     }
@@ -496,9 +617,9 @@ export function measureTrigger(
       // A chain closing on the measurement gates it, exactly like a plain
       // condition would.
       if (chain && !chain.value) gated = false;
-      const current = Math.trunc(addend + evaluateTerm(condition.left, peek));
+      const current = Math.trunc(addend + evaluateTerm(condition.left, peek, at));
       if (!condition.compare) return null; // no target to show progress against
-      const target = Math.trunc(evaluateTerm(condition.compare.right, peek));
+      const target = Math.trunc(evaluateTerm(condition.compare.right, peek, at));
       if (target <= 0) return null;
       return { current, target, gated };
     }
@@ -525,7 +646,7 @@ export function measureTrigger(
 
     // The accumulator belongs to the condition that closes it: `A:x_A:y_0>51`
     // asks whether x+y exceeds 51, not whether the literal zero does.
-    const raw = compare(condition, peek, addend);
+    const raw = compare(condition, peek, addend, at);
     addend = 0;
     addendUsesPast = false;
     const combined: boolean = chain
@@ -549,7 +670,19 @@ export function measureTrigger(
   return null;
 }
 
-/** Every distinct address a parsed condition list touches, with its width. */
+/**
+ * Every address a condition list reads at a *fixed* location, with its width.
+ *
+ * This is what the span planner works from, so it must contain only addresses
+ * that are the same on every poll. A condition behind an `AddAddress` reads at
+ * pointer + offset, and its declared address is that offset -- fetching it as if
+ * it were absolute would read an unrelated part of memory and, worse, would look
+ * like it worked. Those are skipped here and resolved per poll instead, by
+ * `indirectAddresses`.
+ *
+ * The chain's own first link *is* fixed, and is collected: it is the only thing
+ * that makes the rest resolvable at all.
+ */
 export function collectAddresses(
   conditions: Condition[],
   into: Map<number, number> = new Map(),
@@ -560,13 +693,25 @@ export function collectAddresses(
     const known = into.get(operand.address) ?? 0;
     if (bytes > known) into.set(operand.address, bytes);
   };
+
+  // Mirrors `indirectionOffsets` without needing to read memory: all it has to
+  // know is *whether* a chain is open, not what it resolves to.
+  let indirect = false;
   for (const condition of conditions) {
-    visit(condition.left.operand);
-    if (condition.left.scale) visit(condition.left.scale.by);
-    if (condition.compare) {
-      visit(condition.compare.right.operand);
-      if (condition.compare.right.scale) visit(condition.compare.right.scale.by);
+    if (!indirect) {
+      visit(condition.left.operand);
+      if (condition.left.scale) visit(condition.left.scale.by);
+      if (condition.compare) {
+        visit(condition.compare.right.operand);
+        if (condition.compare.right.scale) visit(condition.compare.right.scale.by);
+      }
     }
+    indirect = condition.flag === "AddAddress";
   }
   return into;
+}
+
+/** True when any condition here reads through a pointer. */
+export function hasIndirection(conditions: Condition[]): boolean {
+  return conditions.some((condition) => condition.flag === "AddAddress");
 }

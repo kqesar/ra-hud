@@ -24,7 +24,7 @@
  */
 
 import { createSocket, type Socket } from "node:dgram";
-import type { MemTiming, Peek } from "./rcheevos.ts";
+import { indirectAddresses, type Condition, type MemTiming, type Peek } from "./rcheevos.ts";
 
 /** One contiguous region to fetch each poll. */
 export type Span = { base: number; length: number };
@@ -114,6 +114,17 @@ export function planSpans(
  * rich-presence line fail to match and fall through to a more general one --
  * the safe direction. It is never used to invent a value.
  */
+/**
+ * How many extra rounds a pointer chain may cost.
+ *
+ * One round resolves a single level of indirection, so this is the deepest chain
+ * that can be followed. Three covers every set measured so far and bounds the
+ * worst case at four round trips per poll -- ~20 ms against a 250 ms cadence --
+ * for the sets that use pointers at all. A set needing more simply loses the
+ * conditions past that depth, the same way an unmapped address is lost.
+ */
+export const MAX_INDIRECT_ROUNDS = 3;
+
 export type Snapshot = {
   spans: Span[];
   current: Map<number, Buffer>;
@@ -145,6 +156,21 @@ export function peekFrom(snapshot: Snapshot): Peek {
 export type MemoryReader = {
   /** Fetch every span; returns false when RetroArch did not answer. */
   read(spans: Span[]): Promise<boolean>;
+  /**
+   * Fetch more spans and fold them into the snapshot `read` just built.
+   *
+   * The span planner works from an address list fixed once per game, which a
+   * pointer target is not: an `AddAddress` chain only says where to look once
+   * the pointer itself has been read. So a set that uses one is read in rounds --
+   * see `readIndirect`.
+   *
+   * `previous` is deliberately left alone. If the pointer did not move, the
+   * previous poll's snapshot already holds the same absolute span and `delta`
+   * behind a pointer is exactly right; if it did move, `peek` throws and the
+   * item drops for that poll. Which is the honest answer, since a delta across
+   * two different addresses compares two different things.
+   */
+  readMore(spans: Span[]): Promise<boolean>;
   snapshot(): Snapshot;
   /** Null until the first successful read; a human-readable reason otherwise. */
   unavailableReason(): string | null;
@@ -325,6 +351,35 @@ export function createMemoryReader(
       return true;
     },
 
+    async readMore(spans: Span[]): Promise<boolean> {
+      if (spans.length === 0) return true;
+      // Nothing to extend: `read` never succeeded, so there is no pointer to
+      // have followed in the first place.
+      if (snapshot.spans.length === 0) return false;
+
+      await ensureSocket();
+      if (!command) return false;
+
+      const extra = await fetchSpans(spans, command, concurrency);
+      const stragglers = spans.filter((span) => !extra.has(span.base));
+      if (stragglers.length > 0) {
+        const retried = await fetchSpans(stragglers, command, 1);
+        for (const [base, buffer] of retried) extra.set(base, buffer);
+      }
+
+      const answered = spans.filter((span) => extra.has(span.base));
+      if (answered.length === 0) return false;
+
+      const current = new Map(snapshot.current);
+      for (const [base, buffer] of extra) current.set(base, buffer);
+      snapshot = {
+        spans: [...snapshot.spans, ...answered],
+        current,
+        previous: snapshot.previous,
+      };
+      return true;
+    },
+
     snapshot: () => snapshot,
     unavailableReason: () => reason,
 
@@ -338,4 +393,52 @@ export function createMemoryReader(
       bound = null;
     },
   };
+}
+
+/**
+ * Read a set whose addresses are not all known in advance.
+ *
+ * A direct set is one round: plan the fixed addresses, fetch, done — and this
+ * function costs it nothing, because `groups` is empty and it returns after the
+ * first read.
+ *
+ * A set using `AddAddress` cannot be planned that way. Its conditions read at
+ * pointer + offset, and the pointer is itself in RAM, so the address list is
+ * only knowable one level at a time. Each round resolves what the current
+ * snapshot makes resolvable, asks for exactly those addresses, and repeats until
+ * nothing new appears.
+ *
+ * Rounds stop early — almost always after one — because a pointer that has not
+ * moved resolves to spans the snapshot already holds.
+ */
+export async function readIndirect(
+  reader: MemoryReader,
+  spans: Span[],
+  groups: Condition[][],
+  budgetBytes = DEFAULT_MAX_TOTAL,
+): Promise<boolean> {
+  const ok = await reader.read(spans);
+  if (!ok || groups.length === 0) return ok;
+
+  for (let round = 0; round < MAX_INDIRECT_ROUNDS; round += 1) {
+    const peek = peekFrom(reader.snapshot());
+    const wanted = new Map<number, number>();
+    for (const group of groups) indirectAddresses(group, peek, wanted);
+    if (wanted.size === 0) return true;
+
+    // Anything the snapshot already covers is not worth a datagram.
+    const missing = new Map<number, number>();
+    for (const [address, bytes] of wanted) {
+      try {
+        peek(address, bytes, "current");
+      } catch {
+        missing.set(address, bytes);
+      }
+    }
+    if (missing.size === 0) return true;
+
+    if (!(await reader.readMore(planSpans(missing, budgetBytes)))) return true;
+  }
+
+  return true;
 }

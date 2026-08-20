@@ -25,14 +25,19 @@ Plan: `~/.claude/plans/noble-mapping-journal.md`.
 - [x] **The ICI block** — what is playable in the room you are standing in.
   47/110 achievements bound to 15 places on ALttP, at zero extra RAM reads.
 
-### Still open from that plan
+### Delivered
 
-- [ ] **Lot UX** — left-bar overflow (a full bar overruns the console block),
-  unlock celebration, scroll indicator.
-- [ ] **Live leaderboard ranking** — PB, rank and the #1 time beside the running
-  clock. `API_GetGameLeaderboards` + `API_GetUserGameLeaderboards`, verified to
-  carry `TopEntry` / `UserEntry.Rank`.
-- [ ] **`AddAddress`** — see the coverage numbers; needs an arbitration.
+- [x] **Lot UX** — the box art now yields its space before the bar overruns the
+  console block, and what is left clips with a fade. An unlock is marked by one
+  gold sweep, the progress bar grows instead of teleporting, and the points count
+  up. The 100-row list has a position indicator.
+- [x] **Live leaderboard ranking** — PB, rank and the #1 time beside the running
+  clock, and the clock turns green while the attempt is under your best. Two
+  calls per game, refreshed on submission.
+- [x] **`AddAddress` — done.** Pointer chains resolved in bounded read rounds.
+  Coverage across the eleven sets: 86.1 % → **99.9 %**; Metal Gear Solid 0/112 →
+  112/112. Verified free on a direct set: A Link to the Past reads the same 343
+  addresses in the same 4 spans at the same 5.8 ms as before.
 - [x] **Empty alt groups — done.** An empty group parses as zero conditions,
   which is what rcheevos does and what a conjunction of nothing means. The
   feared radar noise turned out not to exist: the "closest alt group" rule
@@ -194,6 +199,13 @@ swallows one achievement at a time. Run on eleven sets:
 | GoldenEye 007 (N64) | 75/141 — 53 % | **59 empty alt group** (42 %) |
 | Metal Gear Solid (PS1) | **0/112 — 0 %** | 112 AddAddress (100 %) |
 | **total** | 879/1089 — 80.7 % | 150 AddAddress, 60 empty group |
+
+**Both were then fixed.** Re-measured on the same eleven sets: **1088/1089 —
+99.9 %**. Metal Gear Solid 0/112 → 112/112, GoldenEye 53 % → 100 %, Super Mario
+64 73 % → 100 %. The single remaining refusal is a float operand, a different
+gap. The bimodal finding stands and is worth keeping: a set either barely uses
+pointers or is built entirely on them, so `pnpm coverage <id>` remains the way to
+know before playing.
 
 Two conclusions the plan did not have:
 

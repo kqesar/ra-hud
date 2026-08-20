@@ -41,6 +41,7 @@ import {
   type Peek,
   UnsupportedExpression,
   collectAddresses,
+  indirectionOffsets,
   parseConditionGroup,
   splitAltGroups,
 } from "./rcheevos.ts";
@@ -95,21 +96,31 @@ const COMPARE: Record<string, (a: number, b: number) => boolean> = {
   ">=": (a, b) => a >= b,
 };
 
-function readOperandValue(condition: Condition, peek: Peek, addend: number): number {
-  return addend + term(condition.left, peek);
+function readOperandValue(
+  condition: Condition,
+  peek: Peek,
+  addend: number,
+  addressOffset = 0,
+): number {
+  return addend + term(condition.left, peek, addressOffset);
 }
 
-function term(t: Condition["left"], peek: Peek): number {
-  const base = operand(t.operand, peek);
+function term(t: Condition["left"], peek: Peek, addressOffset = 0): number {
+  const base = operand(t.operand, peek, addressOffset);
   if (!t.scale) return base;
-  const by = operand(t.scale.by, peek);
+  const by = operand(t.scale.by, peek, addressOffset);
   if (t.scale.op === "/") return by === 0 ? 0 : base / by;
   return base * by;
 }
 
-function operand(op: Condition["left"]["operand"], peek: Peek): number {
+function operand(
+  op: Condition["left"]["operand"],
+  peek: Peek,
+  addressOffset = 0,
+): number {
   if (op.kind === "constant") return op.value;
-  const { address, size, timing } = op;
+  const { size, timing } = op;
+  const address = op.address + addressOffset;
   if (size.kind === "bytes") return peek(address, size.bytes, timing) >>> 0;
   const byte = peek(address, 1, timing) & 0xff;
   if (size.kind === "bit") return (byte >> size.bit) & 1;
@@ -183,24 +194,32 @@ function evaluateGroup(conditions: Condition[], hits: number[], peek: Peek): Gro
   let chain: { value: boolean; op: "and" | "or" } | null = null;
   let resetNext = false;
   let addHits = 0;
+  // Where each condition actually reads, once preceding `AddAddress` links have
+  // been followed. Zero for every condition of a set that uses no pointers, so
+  // this costs one extra walk and changes nothing. See `indirectionOffsets`.
+  const offsets = indirectionOffsets(conditions, peek);
 
   for (let index = 0; index < conditions.length; index += 1) {
     const condition = conditions[index]!;
     const flag = condition.flag;
+    const at = offsets[index]!;
 
+    // The pointer read contributes an address, never a truth value, and must not
+    // count towards `total` -- it is not a condition the player can satisfy.
+    if (flag === "AddAddress") continue;
     if (flag === "AddSource") {
-      addend += term(condition.left, peek);
+      addend += term(condition.left, peek, at);
       continue;
     }
     if (flag === "SubSource") {
-      addend -= term(condition.left, peek);
+      addend -= term(condition.left, peek, at);
       continue;
     }
 
-    const left = readOperandValue(condition, peek, addend);
+    const left = readOperandValue(condition, peek, addend, at);
     addend = 0;
     const raw = condition.compare
-      ? COMPARE[condition.compare.op]!(left, term(condition.compare.right, peek))
+      ? COMPARE[condition.compare.op]!(left, term(condition.compare.right, peek, at))
       : left !== 0;
 
     const combined: boolean = chain

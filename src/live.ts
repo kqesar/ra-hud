@@ -17,6 +17,7 @@
  */
 
 import type { Config } from "./config.ts";
+import { hasIndirection, type Condition } from "./rcheevos.ts";
 import { achievementPageUrl, mediaUrl } from "./ra-api.ts";
 import {
   type MemoryReader,
@@ -24,6 +25,7 @@ import {
   createMemoryReader,
   peekFrom,
   planSpans,
+  readIndirect,
   spanBytes,
 } from "./core-memory.ts";
 import {
@@ -182,6 +184,15 @@ export class LiveLayer {
    */
   private standings = new Map<number, LeaderboardStanding>();
   private spans: Span[] = [];
+  /**
+   * Every compiled condition group that reads through a pointer.
+   *
+   * Flattened across trackers, triggers, rich presence and leaderboards, because
+   * the reader resolves them all in one set of rounds -- one datagram carrying
+   * four structs beats four carrying one each. Empty for a set that uses no
+   * pointers, which makes the whole mechanism cost nothing there.
+   */
+  private indirectGroups: Condition[][] = [];
 
   private richPresence: string | null = null;
   private richPresenceAt: number | null = null;
@@ -297,6 +308,7 @@ export class LiveLayer {
       leaderboardAddresses(compiled, addresses);
     }
 
+    this.indirectGroups = this.collectIndirectGroups();
     this.spans = planSpans(addresses, this.config.memoryBudgetBytes);
     this.reason = this.spans.length === 0 ? "nothing to read for this game" : null;
     this.nextReportAt = Date.now() + this.config.liveStatsMs;
@@ -323,7 +335,10 @@ export class LiveLayer {
     log(
       `live: game ${gameId} -> ${addresses.size} addresses, ${this.spans.length} spans, ` +
         `${spanBytes(this.spans)}/${this.config.memoryBudgetBytes} bytes per poll; ` +
-        `${triggers}, ${this.trackables.length} trackers, ${this.leaderboards.size} leaderboards`,
+        `${triggers}, ${this.trackables.length} trackers, ${this.leaderboards.size} leaderboards` +
+        (this.indirectGroups.length > 0
+          ? `; ${this.indirectGroups.length} pointer chains (extra read round)`
+          : ""),
     );
   }
 
@@ -358,6 +373,37 @@ export class LiveLayer {
     this.codeNotes = notes ? indexCodeNotes(notes) : new Map();
   }
 
+  /**
+   * The compiled groups that read through a pointer, from every subsystem.
+   *
+   * Flattened into one list because the reader resolves them together: a set
+   * using `AddAddress` pays one extra round trip per poll for all of them at
+   * once, not one per subsystem. A set using none produces an empty list, and
+   * `readIndirect` then costs exactly what a plain read cost before.
+   */
+  private collectIndirectGroups(): Condition[][] {
+    const groups: Condition[][] = [];
+
+    const consider = (conditions: Condition[] | null | undefined) => {
+      if (conditions && hasIndirection(conditions)) groups.push(conditions);
+    };
+
+    for (const trackable of this.trackables) trackable.groups.forEach(consider);
+    for (const entry of [...this.proximities, ...this.challengeables]) {
+      consider(entry.trigger.core);
+      entry.trigger.alts.forEach(consider);
+    }
+    for (const board of this.leaderboards.values()) consider(board.value);
+    if (this.script) {
+      for (const line of this.script.display) {
+        consider(line.condition);
+        for (const part of line.parts) if (part.kind === "macro") consider(part.value);
+      }
+    }
+
+    return groups;
+  }
+
   clear(): void {
     this.gameId = null;
     this.script = null;
@@ -368,6 +414,7 @@ export class LiveLayer {
     this.leaderboards.clear();
     this.standings.clear();
     this.spans = [];
+    this.indirectGroups = [];
     this.richPresence = null;
     this.richPresenceAt = null;
     this.readings = [];
@@ -443,7 +490,12 @@ export class LiveLayer {
     if (this.gameId === null || this.spans.length === 0) return;
 
     const startedAt = performance.now();
-    const ok = await this.reader.read(this.spans);
+    const ok = await readIndirect(
+      this.reader,
+      this.spans,
+      this.indirectGroups,
+      this.config.memoryBudgetBytes,
+    );
     const readAt = performance.now();
     this.polls += 1;
     this.readMs += readAt - startedAt;

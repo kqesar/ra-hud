@@ -14,6 +14,7 @@ import {
   parseTerm,
   splitAltGroups,
 } from "./rcheevos.ts";
+import { indirectAddresses } from "./rcheevos.ts";
 
 /** A peek over a fixed little-endian byte map; anything unmapped throws. */
 function peekOf(bytes: Record<number, number>, previous: Record<number, number> = {}): Peek {
@@ -97,7 +98,6 @@ test("an ordinary comparison is stateless", () => {
 });
 
 test("constructs with no model at all are still refused outright", () => {
-  assert.throws(() => parseCondition("I:0xH0010=1"), UnsupportedExpression); // AddAddress
   assert.throws(() => parseCondition("K:0xH0010=1"), UnsupportedExpression); // Remember
   assert.throws(() => parseOperand("0xY0010"), UnsupportedExpression);
   assert.throws(() => parseOperand("fF1234"), UnsupportedExpression);
@@ -195,4 +195,86 @@ test("parseTerm splits on the operator, never on the 0x prefix", () => {
   assert.equal(term.operand.kind, "memory");
   assert.equal(term.scale?.op, "*");
   assert.deepEqual(term.scale?.by, { kind: "constant", value: 0.125 });
+});
+
+/* --- AddAddress: reading through a pointer --------------------------------- */
+
+/**
+ * `I:` is how RA reaches memory whose location is not fixed. The condition reads
+ * a pointer, and the *following* condition treats its own declared address as an
+ * offset from it. Measured with `pnpm coverage`: Metal Gear Solid uses this in
+ * all 112 of its achievements, so refusing it made the whole set invisible.
+ */
+test("a condition after AddAddress reads at pointer + its own address", () => {
+  // Pointer at 0x1000 holds 0x2000; the byte we want is 0x10 into that struct.
+  const peek = peekOf({ 0x1000: 0x00, 0x1001: 0x20, 0x2010: 7 });
+  const conditions = parseConditionGroup("I:0x 1000_0xH0010=7");
+
+  assert.equal(evaluateConditions(conditions, peek), true);
+});
+
+test("the offset applies to the compared side as well as the source", () => {
+  const peek = peekOf({ 0x1000: 0x00, 0x1001: 0x20, 0x2010: 7, 0x2011: 7 });
+  assert.equal(
+    evaluateConditions(parseConditionGroup("I:0x 1000_0xH0010=0xH0011"), peek),
+    true,
+  );
+});
+
+test("the accumulator resets after the condition it served", () => {
+  // Only the first condition is behind the pointer; the second is absolute.
+  const peek = peekOf({ 0x1000: 0x00, 0x1001: 0x20, 0x2010: 7, 0x0011: 3, 0x2011: 99 });
+  assert.equal(
+    evaluateConditions(parseConditionGroup("I:0x 1000_0xH0010=7_0xH0011=3"), peek),
+    true,
+  );
+});
+
+/**
+ * Chained links walk a pointer chain: the accumulator *replaces* rather than
+ * accumulates, which is what distinguishes "pointer to pointer" from "two
+ * offsets added together".
+ */
+test("chained AddAddress conditions follow a pointer chain", () => {
+  const peek = peekOf({
+    0x1000: 0x00, 0x1001: 0x20, // *0x1000 = 0x2000
+    0x2008: 0x00, 0x2009: 0x30, // *(0x2000 + 8) = 0x3000
+    0x3004: 42,                  // the byte at 0x3000 + 4
+  });
+  const conditions = parseConditionGroup("I:0x 1000_I:0x 0008_0xH0004=42");
+
+  assert.equal(evaluateConditions(conditions, peek), true);
+});
+
+test("a measured value behind a pointer reads its target correctly", () => {
+  const peek = peekOf({ 0x1000: 0x00, 0x1001: 0x20, 0x2010: 3 });
+  const measured = measureTrigger(parseConditionGroup("I:0x 1000_M:0xH0010=8"), peek);
+
+  assert.deepEqual(measured, { current: 3, target: 8, gated: true });
+});
+
+/**
+ * The span planner works from a fixed address list decided once per game. A
+ * pointer target is by definition not that, and fetching the declared offset as
+ * if it were absolute would read an unrelated part of memory -- and look like it
+ * worked.
+ */
+test("an indirect address is not declared as a fixed one", () => {
+  const conditions = parseConditionGroup("I:0x 1000_0xH0010=7");
+  const fixed = collectAddresses(conditions);
+
+  assert.deepEqual([...fixed.keys()], [0x1000], "only the chain's first link is fixed");
+});
+
+test("the addresses a pointer resolves to are asked for separately", () => {
+  const peek = peekOf({ 0x1000: 0x00, 0x1001: 0x20 });
+  const wanted = indirectAddresses(parseConditionGroup("I:0x 1000_0xH0010=7"), peek);
+
+  assert.deepEqual([...wanted.entries()], [[0x2010, 1]]);
+});
+
+test("an unresolved pointer asks for nothing rather than guessing", () => {
+  // 0x1000 has not been read yet, so there is no pointer to follow.
+  const wanted = indirectAddresses(parseConditionGroup("I:0x 1000_0xH0010=7"), peekOf({}));
+  assert.equal(wanted.size, 0);
 });
