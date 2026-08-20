@@ -141,6 +141,9 @@ Item {
         color: Theme.raBarSoftcore
         width: progressTrack.fillWidth(HudState.progress ? HudState.progress.earned : 0)
         visible: width > 0
+        // An unlock is the one moment this panel exists for, and the bar used to
+        // teleport to its new length. Growing takes the eye there instead.
+        Behavior on width { NumberAnimation { duration: 700; easing.type: Easing.OutCubic } }
       }
 
       Rectangle {
@@ -149,6 +152,7 @@ Item {
         width: progressTrack.fillWidth(
           HudState.progress ? HudState.progress.earnedHardcore : 0)
         visible: width > 0
+        Behavior on width { NumberAnimation { duration: 700; easing.type: Easing.OutCubic } }
         gradient: Gradient {
           orientation: Gradient.Horizontal
           GradientStop { position: 0.0; color: Theme.raBarHardcoreStart }
@@ -163,11 +167,26 @@ Item {
       visible: HudState.progress !== null && !HudState.syncing
 
       Text {
+        id: pointsLine
+
+        /**
+         * The points figure, counted up rather than swapped.
+         *
+         * Bound through a `Behavior`, so it rolls whenever the underlying value
+         * moves and stays exact at both ends -- the label always settles on the
+         * number the daemon published, never on a rounded intermediate.
+         */
+        property real shown: {
+          const p = HudState.progress;
+          if (!p) return 0;
+          return HudState.hardcore ? p.pointsHardcore : p.points;
+        }
+        Behavior on shown { NumberAnimation { duration: 900; easing.type: Easing.OutCubic } }
+
         text: {
           const p = HudState.progress;
           if (!p) return "";
-          const earned = HudState.hardcore ? p.pointsHardcore : p.points;
-          return earned + " / " + p.possiblePoints + " pts";
+          return Math.round(pointsLine.shown) + " / " + p.possiblePoints + " pts";
         }
         color: Theme.textDim
         font.pixelSize: Theme.fontSmall
@@ -209,11 +228,84 @@ Item {
       visible: root.latestUnlock !== null && !HudState.syncing
     }
 
-    AchievementRow {
+    /**
+     * The latest unlock, and the only animated thing on the panel.
+     *
+     * RetroArch's own toast fades after a few seconds; this row is where an
+     * unlock *stays*. It used to appear by silently replacing the previous one,
+     * which meant the one event the whole HUD exists for was the one event it
+     * did not mark. A single gold sweep marks it.
+     *
+     * Once, never looping: this sits in peripheral vision beside a game, and a
+     * repeating animation there is not a celebration, it is a distraction.
+     */
+    Item {
+      id: celebration
       width: parent.width
-      achievement: root.latestUnlock
+      height: unlockRow.implicitHeight
       visible: root.latestUnlock !== null && !HudState.syncing
-      showRarity: false
+      clip: true
+
+      readonly property int currentId: root.latestUnlock ? root.latestUnlock.id : -1
+      property int lastId: -1
+      /**
+       * False until the first payload has been seen.
+       *
+       * Without this, starting the panel mid-session would replay a celebration
+       * for an achievement unlocked an hour ago -- the id "changes" simply
+       * because there was nothing there before.
+       */
+      property bool armed: false
+
+      onCurrentIdChanged: {
+        if (!celebration.armed) {
+          celebration.armed = true;
+          celebration.lastId = celebration.currentId;
+          return;
+        }
+        if (celebration.currentId !== -1 && celebration.currentId !== celebration.lastId) {
+          celebration.lastId = celebration.currentId;
+          sweep.x = -sweep.width;
+          flash.restart();
+        }
+      }
+
+      AchievementRow {
+        id: unlockRow
+        width: parent.width
+        achievement: root.latestUnlock
+        showRarity: false
+      }
+
+      Rectangle {
+        id: sweep
+        width: parent.width * 0.6
+        height: parent.height
+        x: -width
+        opacity: 0
+        gradient: Gradient {
+          orientation: Gradient.Horizontal
+          GradientStop { position: 0.0; color: "transparent" }
+          GradientStop { position: 0.5; color: Theme.tinted(Theme.raBarHardcoreEnd, 0.35) }
+          GradientStop { position: 1.0; color: "transparent" }
+        }
+      }
+
+      SequentialAnimation {
+        id: flash
+        ParallelAnimation {
+          NumberAnimation {
+            target: sweep; property: "x"
+            from: -sweep.width; to: celebration.width
+            duration: 900; easing.type: Easing.InOutQuad
+          }
+          SequentialAnimation {
+            NumberAnimation { target: sweep; property: "opacity"; to: 1; duration: 150 }
+            PauseAnimation { duration: 450 }
+            NumberAnimation { target: sweep; property: "opacity"; to: 0; duration: 300 }
+          }
+        }
+      }
     }
 
     // ---- filters ----------------------------------------------------------
@@ -331,6 +423,39 @@ Item {
       width: list.width
       achievement: modelData
       showRarity: true
+    }
+  }
+
+  /**
+   * Where you are in a list that is routinely a hundred rows long.
+   *
+   * Hand-drawn rather than a `ScrollBar` from QtQuick.Controls: the panel pulls
+   * in no Controls style today, and two rectangles are less machinery than a
+   * theme engine. It fades out when the list settles, so at rest the bar stays
+   * as quiet as the rest of the panel.
+   */
+  Rectangle {
+    id: scrollHint
+    width: 2
+    radius: 1
+    color: Theme.textDim
+    visible: list.contentHeight > list.height
+    anchors.right: list.right
+
+    y: list.y + list.visibleArea.yPosition * list.height
+    height: Math.max(24, list.visibleArea.heightRatio * list.height)
+
+    opacity: list.moving || settle.running ? 0.5 : 0
+    Behavior on opacity { NumberAnimation { duration: 350 } }
+
+    // `moving` drops the instant a wheel tick ends, which would make the
+    // indicator strobe on a slow scroll. Hold it open a moment past the last
+    // movement instead.
+    Timer { id: settle; interval: 800 }
+
+    Connections {
+      target: list
+      function onContentYChanged() { settle.restart(); }
     }
   }
 

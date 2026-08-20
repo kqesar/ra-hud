@@ -1,436 +1,511 @@
 import QtQuick
 
-/** Left bar: what is being played, and who is playing it. */
+/**
+ * Left bar: what is being played, and who is playing it.
+ *
+ * ## Fitting a variable amount of content into a fixed bar
+ *
+ * The blocks below are all optional and all appear together in the worst case:
+ * six progress trackers, five ICI rows, three radar rows and three missable
+ * warnings, on top of the box art, the title and the rich presence. On a 1310 px
+ * bar that overruns the console breakdown and the account block, which are
+ * anchored to the bottom and were simply drawn over.
+ *
+ * Two mechanisms, in this order, and no scrolling: nobody scrolls a pillarbox
+ * bar with a controller in their hands.
+ *
+ *   1. **The box art yields first.** It is the least informative thing on the
+ *      bar -- the title says the same thing in a tenth of the space -- so it
+ *      shrinks to fit and disappears below the size where it would read as a
+ *      smear rather than as cover art.
+ *   2. **What is left clips**, and the blocks are already ordered by how live
+ *      they are: what is happening now, then where you are, then what is close,
+ *      then what you may have missed. So the content that falls off the bottom
+ *      is the content that matters least, and a fade says there is more.
+ *
+ * The box art is deliberately *outside* the column it used to live in. Sizing it
+ * from the column's own `implicitHeight` while sitting inside that column is a
+ * binding loop; measuring the rest independently is what makes the budget
+ * computable at all.
+ */
 Item {
   id: root
 
-  Column {
-    id: top
+  Image {
+    id: boxArt
+
+    /** Height it would like, before the budget has its say. */
+    readonly property real natural: Math.min(width * 1.4, 260)
+    /**
+     * What is left for it once everything else has been served. Below this,
+     * cover art stops being cover art, so it gives up its space entirely rather
+     * than sitting there as a 30 px band.
+     */
+    readonly property real minimumUseful: 90
+    readonly property real budget:
+      root.height - bottom.height - top.implicitHeight - Theme.gap * 2
+
     anchors { left: parent.left; right: parent.right; top: parent.top }
-    spacing: Theme.gap
+    height: {
+      if (!hasArt) return 0;
+      const fit = Math.min(natural, budget);
+      return fit < minimumUseful ? 0 : fit;
+    }
 
-    Image {
-      id: boxArt
-      width: parent.width
-      height: Math.min(width * 1.4, 260)
-      source: !HudState.syncing && HudState.game && HudState.game.boxArtUrl
-        ? HudState.game.boxArtUrl : ""
-      visible: source != ""
-      fillMode: Image.PreserveAspectFit
-      asynchronous: true
-      cache: true
+    readonly property bool hasArt: !HudState.syncing && HudState.game
+      && HudState.game.boxArtUrl
+    source: hasArt ? HudState.game.boxArtUrl : ""
+    visible: height > 0
+    fillMode: Image.PreserveAspectFit
+    asynchronous: true
+    cache: true
 
-      MouseArea {
-        anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        enabled: HudState.game && HudState.game.url
-        onClicked: Links.open(HudState.game.url)
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      enabled: HudState.game && HudState.game.url
+      onClicked: Links.open(HudState.game.url)
+    }
+  }
+
+  Item {
+    id: topArea
+    clip: true
+    anchors {
+      left: parent.left
+      right: parent.right
+      top: boxArt.visible ? boxArt.bottom : parent.top
+      topMargin: boxArt.visible ? Theme.gap : 0
+    }
+    height: Math.max(
+      0,
+      root.height - (boxArt.visible ? boxArt.height + Theme.gap : 0)
+        - bottom.height - Theme.gap)
+
+    readonly property bool clipped: top.implicitHeight > topArea.height
+
+    Column {
+      id: top
+      anchors { left: parent.left; right: parent.right; top: parent.top }
+        spacing: Theme.gap
+
+      Text {
+        id: title
+        width: parent.width
+        text: HudState.displayTitle
+        color: titleHover.containsMouse ? Theme.accent : Theme.text
+        font.pixelSize: Theme.fontBig
+        font.bold: true
+        font.underline: titleHover.containsMouse
+        wrapMode: Text.WordWrap
+        maximumLineCount: 3
+        elide: Text.ElideRight
+
+        MouseArea {
+          id: titleHover
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          enabled: HudState.game && HudState.game.url
+          onClicked: Links.open(HudState.game.url)
+        }
       }
-    }
 
-    Text {
-      id: title
-      width: parent.width
-      text: HudState.displayTitle
-      color: titleHover.containsMouse ? Theme.accent : Theme.text
-      font.pixelSize: Theme.fontBig
-      font.bold: true
-      font.underline: titleHover.containsMouse
-      wrapMode: Text.WordWrap
-      maximumLineCount: 3
-      elide: Text.ElideRight
-
-      MouseArea {
-        id: titleHover
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        enabled: HudState.game && HudState.game.url
-        onClicked: Links.open(HudState.game.url)
+      Text {
+        width: parent.width
+        text: HudState.displaySubtitle
+        color: Theme.textDim
+        font.pixelSize: Theme.fontSmall
+        elide: Text.ElideRight
       }
-    }
-
-    Text {
-      width: parent.width
-      text: HudState.displaySubtitle
-      color: Theme.textDim
-      font.pixelSize: Theme.fontSmall
-      elide: Text.ElideRight
-    }
-
-    Rectangle {
-      width: parent.width
-      height: rpText.implicitHeight + Theme.pad * 2
-      radius: Theme.radius
-      color: Theme.surface
-      border.color: Theme.border
-      border.width: 1
-      visible: rpText.text !== ""
 
       Rectangle {
-        width: 3
-        radius: 2
-        color: Theme.accent
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 6 }
-      }
-
-      Text {
-        id: rpText
-        anchors.fill: parent
-        anchors.margins: Theme.pad
-        anchors.leftMargin: Theme.pad + 6
-        text: HudState.syncing
-          ? "Synchronisation avec RetroAchievements…"
-          : HudState.richPresence
-        color: HudState.syncing ? Theme.textDim : Theme.text
-        font.pixelSize: Theme.fontBody
-        wrapMode: Text.WordWrap
-      }
-    }
-
-    // ---- this sitting ------------------------------------------------------
-    // The one figure neither RA nor state.json keeps: RA stores lifetime totals
-    // and a personal best, the state file is a snapshot. Written by the daemon's
-    // local session log -- see src/history.ts.
-    Item {
-      id: sessionLine
-      width: parent.width
-      height: visible ? sessionText.implicitHeight : 0
-      visible: !HudState.syncing && HudState.sessionStats !== null
-        && HudState.session !== null && sessionLine.elapsedMs > 60000
-
-      property double now: Date.now()
-      readonly property double elapsedMs: HudState.session
-        ? sessionLine.now - Date.parse(HudState.session.startedAt)
-        : 0
-
-      /**
-       * The clock is advanced here, not by the daemon, for the same reason the
-       * leaderboard timers are: `elapsedMs` in the state file would have to be
-       * fingerprinted to be trusted, and a value that moves every tick would
-       * rewrite state.json four times a second purely to age a number. The
-       * daemon publishes `startedAt`, which does not move.
-       *
-       * A minute's resolution is all the text has -- "1 h 12" -- so the timer is
-       * correspondingly lazy.
-       */
-      Timer {
-        interval: 30000
-        repeat: true
-        running: HudState.active && HudState.session !== null
-        onTriggered: sessionLine.now = Date.now()
-      }
-
-      Text {
-        id: sessionText
         width: parent.width
-        text: {
-          const s = HudState.sessionStats;
-          if (!s) return "";
-          let line = "Session · " + Fmt.playtime(sessionLine.elapsedMs / 1000);
-          // "succès" is invariable; only the points figure needs the count.
-          if (s.unlocks > 0) line += " · " + s.unlocks + " succès · " + s.points + " pts";
-          return line;
+        height: rpText.implicitHeight + Theme.pad * 2
+        radius: Theme.radius
+        color: Theme.surface
+        border.color: Theme.border
+        border.width: 1
+        visible: rpText.text !== ""
+
+        Rectangle {
+          width: 3
+          radius: 2
+          color: Theme.accent
+          anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 6 }
         }
-        color: Theme.textDim
-        font.pixelSize: Theme.fontTiny
-        elide: Text.ElideRight
-      }
-    }
 
-    // ---- what is in progress right now -----------------------------------
-    // RetroArch draws its own progress indicator and leaderboard trackers in a
-    // screen corner the right bar now covers, so the HUD has to carry them. The
-    // daemon recomputes both from emulated RAM; see docs/architecture.md.
-    Column {
-      id: liveBlock
-      width: parent.width
-      spacing: 6
-      visible: !HudState.syncing
-        && (HudState.leaderboards.length > 0 || HudState.trackers.length > 0
-            || HudState.challenges.length > 0)
-
-      Item { width: 1; height: 2 }
-
-      Text {
-        text: "EN COURS"
-        color: Theme.textDim
-        font.pixelSize: Theme.fontTiny
-        font.letterSpacing: 1.2
-      }
-
-      /**
-       * Advances the running timers.
-       *
-       * The daemon publishes an anchor timestamp rather than a value precisely
-       * so this can happen here: rewriting state.json four times a second just
-       * to move a clock would defeat the fingerprint that keeps repaints rare.
-       * It only runs while something is actually being timed.
-       */
-      Timer {
-        id: ticker
-        interval: 100
-        repeat: true
-        running: liveBlock.visible && HudState.leaderboards.length > 0
-        onTriggered: liveBlock.now = Date.now()
-      }
-      property double now: Date.now()
-
-      Repeater {
-        model: HudState.leaderboards
-
-        TrackerRow {
-          width: liveBlock.width
-          title: modelData.title
-          subtitle: modelData.description
-          accent: Theme.raBarHardcoreEnd
-          // A RAM-backed leaderboard reports a real value; a frame-counted one
-          // is a wall clock anchored on RetroArch's own "started" log line.
-          exact: modelData.value !== null
-          figure: modelData.value !== null
-            ? modelData.value
-            : Fmt.clock(modelData.running
-                ? liveBlock.now - Date.parse(modelData.anchorAt)
-                : modelData.elapsedMs)
-          fraction: -1
-          // How this attempt sits against the evening's others. The daemon keeps
-          // the log; RA only ever knew your all-time best.
-          note: Fmt.attemptNote(modelData.attempts, modelData.bestMs,
-                                modelData.medianMs)
-          spark: modelData.recent || []
+        Text {
+          id: rpText
+          anchors.fill: parent
+          anchors.margins: Theme.pad
+          anchors.leftMargin: Theme.pad + 6
+          text: HudState.syncing
+            ? "Synchronisation avec RetroAchievements…"
+            : HudState.richPresence
+          color: HudState.syncing ? Theme.textDim : Theme.text
+          font.pixelSize: Theme.fontBody
+          wrapMode: Text.WordWrap
         }
       }
 
-      // Live attempts: primed achievements. No figure and no bar -- there is
-      // nothing to count, the row's presence *is* the information, and it
-      // vanishes the instant the attempt becomes impossible.
-      Repeater {
-        model: HudState.challenges
-
-        TrackerRow {
-          width: liveBlock.width
-          badgeUrl: modelData.badgeUrl || ""
-          title: modelData.title
-          subtitle: modelData.description
-          url: modelData.url || ""
-          accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.ok
-          figure: "EN JEU"
-          fraction: -1
-        }
-      }
-
-      Repeater {
-        model: HudState.trackers
-
-        TrackerRow {
-          width: liveBlock.width
-          badgeUrl: modelData.badgeUrl || ""
-          title: modelData.title
-          subtitle: modelData.description
-          url: modelData.url || ""
-          accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
-          figure: modelData.current + "/" + modelData.target
-          fraction: modelData.target > 0 ? modelData.current / modelData.target : -1
-        }
-      }
-    }
-
-    // ---- what is playable right here ---------------------------------------
-    // The forward-looking half of the missable story. `SANS RETOUR` below can
-    // only say "you have probably walked past this"; this says "these are still
-    // in front of you, in this room", which is the version you can act on.
-    //
-    // The daemon works out which byte the set uses as its place selector, and
-    // names the place with the set author's own words -- see src/here.ts. It
-    // publishes nothing when it cannot, so this block never guesses.
-    Column {
-      id: hereBlock
-      width: parent.width
-      spacing: 6
-      visible: !HudState.syncing && HudState.hereAchievements.length > 0
-
-      Item { width: 1; height: 2 }
-
-      Text {
+      // ---- this sitting ------------------------------------------------------
+      // The one figure neither RA nor state.json keeps: RA stores lifetime totals
+      // and a personal best, the state file is a snapshot. Written by the daemon's
+      // local session log -- see src/history.ts.
+      Item {
+        id: sessionLine
         width: parent.width
-        text: HudState.here && HudState.here.place
-          ? "ICI · " + HudState.here.place.toUpperCase()
-          : "ICI"
-        color: Theme.accent
-        font.pixelSize: Theme.fontTiny
-        font.letterSpacing: 1.2
-        elide: Text.ElideRight
+        height: visible ? sessionText.implicitHeight : 0
+        visible: !HudState.syncing && HudState.sessionStats !== null
+          && HudState.session !== null && sessionLine.elapsedMs > 60000
+
+        property double now: Date.now()
+        readonly property double elapsedMs: HudState.session
+          ? sessionLine.now - Date.parse(HudState.session.startedAt)
+          : 0
+
+        /**
+         * The clock is advanced here, not by the daemon, for the same reason the
+         * leaderboard timers are: `elapsedMs` in the state file would have to be
+         * fingerprinted to be trusted, and a value that moves every tick would
+         * rewrite state.json four times a second purely to age a number. The
+         * daemon publishes `startedAt`, which does not move.
+         *
+         * A minute's resolution is all the text has -- "1 h 12" -- so the timer is
+         * correspondingly lazy.
+         */
+        Timer {
+          interval: 30000
+          repeat: true
+          running: HudState.active && HudState.session !== null
+          onTriggered: sessionLine.now = Date.now()
+        }
+
+        Text {
+          id: sessionText
+          width: parent.width
+          text: {
+            const s = HudState.sessionStats;
+            if (!s) return "";
+            let line = "Session · " + Fmt.playtime(sessionLine.elapsedMs / 1000);
+            // "succès" is invariable; only the points figure needs the count.
+            if (s.unlocks > 0) line += " · " + s.unlocks + " succès · " + s.points + " pts";
+            return line;
+          }
+          color: Theme.textDim
+          font.pixelSize: Theme.fontTiny
+          elide: Text.ElideRight
+        }
       }
 
-      Repeater {
-        model: HudState.hereAchievements
+      // ---- what is in progress right now -----------------------------------
+      // RetroArch draws its own progress indicator and leaderboard trackers in a
+      // screen corner the right bar now covers, so the HUD has to carry them. The
+      // daemon recomputes both from emulated RAM; see docs/architecture.md.
+      Column {
+        id: liveBlock
+        width: parent.width
+        spacing: 6
+        visible: !HudState.syncing
+          && (HudState.leaderboards.length > 0 || HudState.trackers.length > 0
+              || HudState.challenges.length > 0)
 
-        TrackerRow {
-          width: hereBlock.width
-          badgeUrl: modelData.badgeUrl || ""
-          title: modelData.title
-          subtitle: modelData.description
-          url: modelData.url || ""
-          // A missable you can still get is the row worth the warning colour --
-          // the same amber `SANS RETOUR` uses, because it is the same stake seen
-          // early instead of late.
-          accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
-          // Points and unlock rate, because this block is the one place the panel
-          // offers a choice rather than a fact, and a choice needs its price.
-          figure: modelData.points + " pts"
-          note: modelData.rarityPct !== null
-            ? modelData.rarityPct + " %" + (HudState.hardcore ? " HC" : "")
+        Item { width: 1; height: 2 }
+
+        Text {
+          text: "EN COURS"
+          color: Theme.textDim
+          font.pixelSize: Theme.fontTiny
+          font.letterSpacing: 1.2
+        }
+
+        /**
+         * Advances the running timers.
+         *
+         * The daemon publishes an anchor timestamp rather than a value precisely
+         * so this can happen here: rewriting state.json four times a second just
+         * to move a clock would defeat the fingerprint that keeps repaints rare.
+         * It only runs while something is actually being timed.
+         */
+        Timer {
+          id: ticker
+          interval: 100
+          repeat: true
+          running: liveBlock.visible && HudState.leaderboards.length > 0
+          onTriggered: liveBlock.now = Date.now()
+        }
+        property double now: Date.now()
+
+        Repeater {
+          model: HudState.leaderboards
+
+          TrackerRow {
+            width: liveBlock.width
+            title: modelData.title
+            subtitle: modelData.description
+            accent: Theme.raBarHardcoreEnd
+            // A RAM-backed leaderboard reports a real value; a frame-counted one
+            // is a wall clock anchored on RetroArch's own "started" log line.
+            exact: modelData.value !== null
+            figure: modelData.value !== null
+              ? modelData.value
+              : Fmt.clock(modelData.running
+                  ? liveBlock.now - Date.parse(modelData.anchorAt)
+                  : modelData.elapsedMs)
+            fraction: -1
+            // How this attempt sits against the evening's others. The daemon keeps
+            // the log; RA only ever knew your all-time best.
+            note: Fmt.attemptNote(modelData.attempts, modelData.bestMs,
+                                  modelData.medianMs)
+            spark: modelData.recent || []
+          }
+        }
+
+        // Live attempts: primed achievements. No figure and no bar -- there is
+        // nothing to count, the row's presence *is* the information, and it
+        // vanishes the instant the attempt becomes impossible.
+        Repeater {
+          model: HudState.challenges
+
+          TrackerRow {
+            width: liveBlock.width
+            badgeUrl: modelData.badgeUrl || ""
+            title: modelData.title
+            subtitle: modelData.description
+            url: modelData.url || ""
+            accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.ok
+            figure: "EN JEU"
+            fraction: -1
+          }
+        }
+
+        Repeater {
+          model: HudState.trackers
+
+          TrackerRow {
+            width: liveBlock.width
+            badgeUrl: modelData.badgeUrl || ""
+            title: modelData.title
+            subtitle: modelData.description
+            url: modelData.url || ""
+            accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
+            figure: modelData.current + "/" + modelData.target
+            fraction: modelData.target > 0 ? modelData.current / modelData.target : -1
+          }
+        }
+      }
+
+      // ---- what is playable right here ---------------------------------------
+      // The forward-looking half of the missable story. `SANS RETOUR` below can
+      // only say "you have probably walked past this"; this says "these are still
+      // in front of you, in this room", which is the version you can act on.
+      //
+      // The daemon works out which byte the set uses as its place selector, and
+      // names the place with the set author's own words -- see src/here.ts. It
+      // publishes nothing when it cannot, so this block never guesses.
+      Column {
+        id: hereBlock
+        width: parent.width
+        spacing: 6
+        visible: !HudState.syncing && HudState.hereAchievements.length > 0
+
+        Item { width: 1; height: 2 }
+
+        Text {
+          width: parent.width
+          text: HudState.here && HudState.here.place
+            ? "ICI · " + HudState.here.place.toUpperCase()
+            : "ICI"
+          color: Theme.accent
+          font.pixelSize: Theme.fontTiny
+          font.letterSpacing: 1.2
+          elide: Text.ElideRight
+        }
+
+        Repeater {
+          model: HudState.hereAchievements
+
+          TrackerRow {
+            width: hereBlock.width
+            badgeUrl: modelData.badgeUrl || ""
+            title: modelData.title
+            subtitle: modelData.description
+            url: modelData.url || ""
+            // A missable you can still get is the row worth the warning colour --
+            // the same amber `SANS RETOUR` uses, because it is the same stake seen
+            // early instead of late.
+            accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
+            // Points and unlock rate, because this block is the one place the panel
+            // offers a choice rather than a fact, and a choice needs its price.
+            figure: modelData.points + " pts"
+            note: modelData.rarityPct !== null
+              ? modelData.rarityPct + " %" + (HudState.hardcore ? " HC" : "")
+              : ""
+            fraction: -1
+          }
+        }
+
+        Text {
+          width: parent.width
+          text: HudState.here && HudState.here.remaining > HudState.hereAchievements.length
+            ? "+ " + (HudState.here.remaining - HudState.hereAchievements.length)
+              + " autres ici"
             : ""
-          fraction: -1
+          visible: text !== ""
+          color: Theme.textDim
+          font.pixelSize: Theme.fontTiny
+        }
+      }
+
+      // ---- one condition away ------------------------------------------------
+      // The proximity radar. Off unless RA_PROXIMITY is set, and empty most of the
+      // time by design: almost every trigger in a set is unmet simply because you
+      // are elsewhere in the game, so only the ones a single condition short of
+      // firing get here. See src/proximity.ts for the two filters that decide.
+      Column {
+        id: nearbyBlock
+        width: parent.width
+        spacing: 6
+        visible: !HudState.syncing && HudState.nearby.length > 0
+
+        Item { width: 1; height: 2 }
+
+        Text {
+          text: "À PORTÉE"
+          color: Theme.ok
+          font.pixelSize: Theme.fontTiny
+          font.letterSpacing: 1.2
+        }
+
+        Repeater {
+          model: HudState.nearby
+
+          TrackerRow {
+            width: nearbyBlock.width
+            badgeUrl: modelData.badgeUrl || ""
+            title: modelData.title
+            // What is still missing, named with the set author's own words for
+            // those addresses (RA's code notes -- see src/code-notes.ts). This is
+            // the actionable half, so it stays on screen; the achievement's own
+            // description moves to the hover line.
+            note: (modelData.conditions || []).join("   ")
+            subtitle: modelData.description
+            url: modelData.url || ""
+            accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.ok
+            figure: modelData.unmet === 1
+              ? "1 condition"
+              : modelData.unmet + " conditions"
+            // Conditions already satisfied, out of the ones judged. Not progress
+            // through the achievement -- conditions are not steps -- but it does
+            // say how much of the trigger is currently holding.
+            fraction: modelData.total > 0
+              ? (modelData.total - modelData.unmet) / modelData.total
+              : -1
+          }
+        }
+
+        Text {
+          width: parent.width
+          text: "conditions restantes, estimées entre deux lectures mémoire"
+          color: Theme.textDim
+          font.pixelSize: Theme.fontTiny
+          wrapMode: Text.WordWrap
+        }
+
+      }
+
+      // ---- missables you are probably past ----------------------------------
+      // Deliberately worded as a pace estimate, never as a loss: the daemon
+      // compares your position on RA's median clock against when most players
+      // unlocked these, which cannot prove the run has closed the door. See the
+      // header of src/missables.ts. Overstating it once would make the whole
+      // block ignorable forever.
+      Column {
+        id: missableBlock
+        width: parent.width
+        spacing: 6
+        visible: !HudState.syncing && missableBlock.stillReachable.length > 0
+
+        /**
+         * The warnings that are not contradicted by the ICI block above.
+         *
+         * Announcing an achievement as "probably walked past" while the same panel
+         * lists it as playable in this very room is the panel arguing with itself,
+         * and the ICI block is the one making the stronger claim: it read the set's
+         * own place gate, where this is an estimate off a median.
+         */
+        readonly property var stillReachable: {
+          const here = HudState.hereAchievements;
+          if (here.length === 0) return HudState.missablesBehind;
+          const playable = here.map(a => a.id);
+          return HudState.missablesBehind.filter(m => playable.indexOf(m.id) === -1);
+        }
+
+        Item { width: 1; height: 2 }
+
+        Text {
+          text: "SANS RETOUR · PROBABLEMENT PASSÉ"
+          color: Theme.warn
+          font.pixelSize: Theme.fontTiny
+          font.letterSpacing: 1.2
+        }
+
+        Repeater {
+          model: missableBlock.stillReachable
+
+          TrackerRow {
+            width: missableBlock.width
+            badgeUrl: modelData.badgeUrl || ""
+            title: modelData.title
+            subtitle: modelData.description
+            url: modelData.url || ""
+            accent: Theme.warn
+            // The median, not a countdown: it says when players usually have it,
+            // which is the only thing the underlying statistic supports.
+            figure: "~" + Fmt.playtime(modelData.medianSeconds)
+            // A figure resting on a few dozen players is an approximation, and the
+            // row already has a vocabulary for that.
+            exact: false
+            fraction: -1
+          }
+        }
+
+        Text {
+          width: parent.width
+          text: "sur " + HudState.missablesRemaining + " missables restants"
+          color: Theme.textDim
+          font.pixelSize: Theme.fontTiny
+          wrapMode: Text.WordWrap
         }
       }
 
       Text {
         width: parent.width
-        text: HudState.here && HudState.here.remaining > HudState.hereAchievements.length
-          ? "+ " + (HudState.here.remaining - HudState.hereAchievements.length)
-            + " autres ici"
-          : ""
+        text: HudState.stale ? "· données figées (API injoignable)" : ""
+        color: Theme.hardcore
+        font.pixelSize: Theme.fontTiny
         visible: text !== ""
-        color: Theme.textDim
-        font.pixelSize: Theme.fontTiny
-      }
-    }
-
-    // ---- one condition away ------------------------------------------------
-    // The proximity radar. Off unless RA_PROXIMITY is set, and empty most of the
-    // time by design: almost every trigger in a set is unmet simply because you
-    // are elsewhere in the game, so only the ones a single condition short of
-    // firing get here. See src/proximity.ts for the two filters that decide.
-    Column {
-      id: nearbyBlock
-      width: parent.width
-      spacing: 6
-      visible: !HudState.syncing && HudState.nearby.length > 0
-
-      Item { width: 1; height: 2 }
-
-      Text {
-        text: "À PORTÉE"
-        color: Theme.ok
-        font.pixelSize: Theme.fontTiny
-        font.letterSpacing: 1.2
-      }
-
-      Repeater {
-        model: HudState.nearby
-
-        TrackerRow {
-          width: nearbyBlock.width
-          badgeUrl: modelData.badgeUrl || ""
-          title: modelData.title
-          // What is still missing, named with the set author's own words for
-          // those addresses (RA's code notes -- see src/code-notes.ts). This is
-          // the actionable half, so it stays on screen; the achievement's own
-          // description moves to the hover line.
-          note: (modelData.conditions || []).join("   ")
-          subtitle: modelData.description
-          url: modelData.url || ""
-          accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.ok
-          figure: modelData.unmet === 1
-            ? "1 condition"
-            : modelData.unmet + " conditions"
-          // Conditions already satisfied, out of the ones judged. Not progress
-          // through the achievement -- conditions are not steps -- but it does
-          // say how much of the trigger is currently holding.
-          fraction: modelData.total > 0
-            ? (modelData.total - modelData.unmet) / modelData.total
-            : -1
-        }
-      }
-
-      Text {
-        width: parent.width
-        text: "conditions restantes, estimées entre deux lectures mémoire"
-        color: Theme.textDim
-        font.pixelSize: Theme.fontTiny
-        wrapMode: Text.WordWrap
-      }
-
-    }
-
-    // ---- missables you are probably past ----------------------------------
-    // Deliberately worded as a pace estimate, never as a loss: the daemon
-    // compares your position on RA's median clock against when most players
-    // unlocked these, which cannot prove the run has closed the door. See the
-    // header of src/missables.ts. Overstating it once would make the whole
-    // block ignorable forever.
-    Column {
-      id: missableBlock
-      width: parent.width
-      spacing: 6
-      visible: !HudState.syncing && missableBlock.stillReachable.length > 0
-
-      /**
-       * The warnings that are not contradicted by the ICI block above.
-       *
-       * Announcing an achievement as "probably walked past" while the same panel
-       * lists it as playable in this very room is the panel arguing with itself,
-       * and the ICI block is the one making the stronger claim: it read the set's
-       * own place gate, where this is an estimate off a median.
-       */
-      readonly property var stillReachable: {
-        const here = HudState.hereAchievements;
-        if (here.length === 0) return HudState.missablesBehind;
-        const playable = here.map(a => a.id);
-        return HudState.missablesBehind.filter(m => playable.indexOf(m.id) === -1);
-      }
-
-      Item { width: 1; height: 2 }
-
-      Text {
-        text: "SANS RETOUR · PROBABLEMENT PASSÉ"
-        color: Theme.warn
-        font.pixelSize: Theme.fontTiny
-        font.letterSpacing: 1.2
-      }
-
-      Repeater {
-        model: missableBlock.stillReachable
-
-        TrackerRow {
-          width: missableBlock.width
-          badgeUrl: modelData.badgeUrl || ""
-          title: modelData.title
-          subtitle: modelData.description
-          url: modelData.url || ""
-          accent: Theme.warn
-          // The median, not a countdown: it says when players usually have it,
-          // which is the only thing the underlying statistic supports.
-          figure: "~" + Fmt.playtime(modelData.medianSeconds)
-          // A figure resting on a few dozen players is an approximation, and the
-          // row already has a vocabulary for that.
-          exact: false
-          fraction: -1
-        }
-      }
-
-      Text {
-        width: parent.width
-        text: "sur " + HudState.missablesRemaining + " missables restants"
-        color: Theme.textDim
-        font.pixelSize: Theme.fontTiny
         wrapMode: Text.WordWrap
       }
     }
 
-    Text {
-      width: parent.width
-      text: HudState.stale ? "· données figées (API injoignable)" : ""
-      color: Theme.hardcore
-      font.pixelSize: Theme.fontTiny
-      visible: text !== ""
-      wrapMode: Text.WordWrap
+    // Says "there is more below" rather than letting a row end mid-height and
+    // read as a rendering fault. Only drawn when something is actually cut.
+    Rectangle {
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+      height: Theme.gap * 2
+      visible: topArea.clipped
+      gradient: Gradient {
+        GradientStop { position: 0.0; color: "transparent" }
+        GradientStop { position: 1.0; color: Theme.bg }
+      }
     }
   }
 
   // Library breakdown + account, pinned to the bottom of the bar.
   Column {
+    id: bottom
     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
     spacing: Theme.gap
 
