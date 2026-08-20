@@ -26,6 +26,15 @@ what the session has earned so far. It lives in a SQLite file at
 signals the daemon already receives — see
 [docs/architecture.md](docs/architecture.md#local-session-memory).
 
+It also answers the question the missable radar cannot: **what can I do here?**
+Walk into a dungeon and the panel lists the achievements that set ties to that
+room — missables first, then the critical path, then the commonest ones — under
+the set author's own name for the place. It works that out from the set itself,
+with no per-game configuration, and reads no memory the panel was not already
+reading. When it cannot identify where you are, it says nothing rather than
+guessing — see
+[docs/architecture.md](docs/architecture.md#what-is-playable-here).
+
 An optional proximity radar lists the achievements you are one condition away
 from, by compiling every trigger in the set rather than only the ones RetroArch
 draws a challenge indicator for — and it says what the missing condition *is*,

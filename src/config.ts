@@ -124,6 +124,19 @@ const envSchema = z.object({
   /** How many radar rows the bar has room for. */
   RA_PROXIMITY_MAX: z.coerce.number().int().min(1).max(10).default(3),
   /**
+   * "What is playable here": the achievements this set ties to the place you are
+   * standing in. Reads one address the poll already carries and makes no API
+   * call, so unlike the proximity radar there is nothing to measure before
+   * enabling it. A set whose place selector cannot be identified simply shows
+   * nothing -- see `src/here.ts`.
+   */
+  RA_HERE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** How many rows of it the bar has room for. */
+  RA_HERE_MAX: z.coerce.number().int().min(1).max(12).default(5),
+  /**
    * Ceiling on the bytes read from emulated RAM per poll. A safety valve on a
    * pathological set, not a target -- see `src/core-memory.ts`.
    */
@@ -194,6 +207,8 @@ export type Config = {
   proximity: boolean;
   proximityMaxUnmet: number;
   proximityMax: number;
+  here: boolean;
+  hereMax: number;
   memoryBudgetBytes: number;
   memoryConcurrency: number;
   /** 0 disables the live-layer cost report entirely. */
@@ -244,6 +259,8 @@ export function loadConfig(): Config {
     proximity: env.RA_PROXIMITY,
     proximityMaxUnmet: env.RA_PROXIMITY_MAX_UNMET,
     proximityMax: env.RA_PROXIMITY_MAX,
+    here: env.RA_HERE,
+    hereMax: env.RA_HERE_MAX,
     memoryBudgetBytes: env.RA_MEMORY_BUDGET_BYTES,
     memoryConcurrency: env.RA_MEMORY_CONCURRENCY,
     liveStatsMs: env.RA_LIVE_STATS_MS === 0 ? 0 : Math.max(env.RA_LIVE_STATS_MS, 10_000),

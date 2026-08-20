@@ -59,6 +59,14 @@ import {
   proximityAddresses,
   readProximity,
 } from "./proximity.ts";
+import {
+  type HereReading,
+  type HereSet,
+  compileHere,
+  hereAddresses,
+  placeName,
+  readHere,
+} from "./here.ts";
 import { NO_LEADERBOARD_STATS, type History } from "./history.ts";
 import {
   describeCondition,
@@ -77,6 +85,8 @@ import type { LeaderboardEvent } from "./retroarch-log.ts";
 import type {
   HudChallenge,
   HudGameAchievement,
+  HudHere,
+  HudHereAchievement,
   HudLeaderboard,
   HudNearby,
   HudTracker,
@@ -100,6 +110,8 @@ export type LiveReading = {
   challenges: HudChallenge[];
   /** Empty unless the proximity radar is enabled. */
   nearby: HudNearby[];
+  /** What is playable where the player is standing. Null when unknowable. */
+  here: HudHere | null;
   memory: { available: boolean; reason: string | null };
 };
 
@@ -110,6 +122,7 @@ const EMPTY: LiveReading = {
   leaderboards: [],
   challenges: [],
   nearby: [],
+  here: null,
   memory: { available: false, reason: "no game loaded" },
 };
 
@@ -168,6 +181,9 @@ export class LiveLayer {
   private readings: { id: number; current: number; target: number }[] = [];
   private primed: number[] = [];
   private near: ProximityReading[] = [];
+  /** Which achievements belong to which place in this set. Null when unknowable. */
+  private hereSet: HereSet | null = null;
+  private hereReading: HereReading | null = null;
   private available = false;
   private reason: string | null = "no game loaded";
 
@@ -258,6 +274,14 @@ export class LiveLayer {
       challengeAddresses(this.challengeables, addresses);
     }
 
+    // Reads one address the poll almost certainly already carries -- the whole
+    // point is that a set's own place selector is something every location-bound
+    // trigger already gates on.
+    if (this.config.here) {
+      this.hereSet = compileHere(patch.Achievements);
+      hereAddresses(this.hereSet, addresses);
+    }
+
     if (this.config.leaderboards) {
       const compiled = compileLeaderboards(patch.Leaderboards);
       for (const entry of compiled) this.leaderboards.set(entry.id, entry);
@@ -280,6 +304,15 @@ export class LiveLayer {
     const triggers = this.config.proximity
       ? `${this.proximities.length} triggers (radar)`
       : `${this.challengeables.length} triggers (challenges)`;
+    if (this.config.here) {
+      log(
+        this.hereSet
+          ? `live: place selector 0x${this.hereSet.address.toString(16).padStart(6, "0")} ` +
+              `(${this.hereSet.users} triggers, ${this.hereSet.values} values); ` +
+              `${this.hereSet.entries.length} achievements bound to a place`
+          : `live: no place selector found in game ${gameId}; the HERE block stays empty`,
+      );
+    }
     log(
       `live: game ${gameId} -> ${addresses.size} addresses, ${this.spans.length} spans, ` +
         `${spanBytes(this.spans)}/${this.config.memoryBudgetBytes} bytes per poll; ` +
@@ -332,6 +365,8 @@ export class LiveLayer {
     this.readings = [];
     this.primed = [];
     this.near = [];
+    this.hereSet = null;
+    this.hereReading = null;
     this.polls = 0;
     this.readMs = 0;
     this.evalMs = 0;
@@ -448,6 +483,8 @@ export class LiveLayer {
         this.challengeables.length > 0 ? readChallenges(this.challengeables, peek) : [];
     }
 
+    this.hereReading = readHere(this.hereSet, peek);
+
     if (this.attempts.size > 0) this.attempts.refreshValues(this.leaderboards, peek);
 
     this.evalMs += performance.now() - readAt;
@@ -514,6 +551,79 @@ export class LiveLayer {
    * mode being played never shows a tracker -- RetroArch stops tracking those
    * too, and a "5/5" that never disappears reads like a bug.
    */
+  /**
+   * What is still playable in the place the player is standing in.
+   *
+   * Ordering is the whole design here. This block is the one place the panel
+   * offers a *choice* rather than a fact, so it has to put the thing you would
+   * regret missing first:
+   *
+   *   1. **missables**, because leaving the room is what makes them unwinnable;
+   *   2. **progression and win conditions**, the critical path;
+   *   3. everything else by unlock rate, **commonest first** -- the cheapest way
+   *      to turn a visit into an unlock.
+   *
+   * Rows already earned in the mode being played are dropped, exactly as the
+   * trackers and the radar drop them.
+   */
+  private hereList(
+    achievements: HudGameAchievement[],
+    earned: Set<number>,
+    hardcore: boolean,
+  ): HudHere | null {
+    if (!this.hereSet || !this.hereReading) return null;
+
+    const rarityOf = new Map(
+      achievements.map((a) => [a.id, hardcore ? a.rarityHardcorePct : a.rarityPct]),
+    );
+    const pointsOf = new Map(achievements.map((a) => [a.id, a.points]));
+    const byId = new Map(this.hereSet.entries.map((entry) => [entry.id, entry]));
+
+    const rows: HudHereAchievement[] = [];
+    for (const id of this.hereReading.ids) {
+      if (earned.has(id)) continue;
+      const entry = byId.get(id);
+      if (!entry) continue;
+      rows.push({
+        id,
+        title: entry.title,
+        description: entry.description,
+        badgeUrl: entry.badgeName ? (mediaUrl(`/Badge/${entry.badgeName}.png`) ?? null) : null,
+        url: achievementPageUrl(id),
+        type: entry.type ?? "",
+        points: pointsOf.get(id) ?? 0,
+        rarityPct: rarityOf.get(id) ?? null,
+      });
+    }
+
+    if (rows.length === 0) return null;
+
+    const rank = (type: string): number => {
+      if (type === "missable") return 0;
+      if (type === "progression" || type === "win_condition") return 1;
+      return 2;
+    };
+    rows.sort(
+      (a, b) =>
+        rank(a.type) - rank(b.type) ||
+        // Unknown rarity sorts last rather than pretending to be common.
+        (b.rarityPct ?? -1) - (a.rarityPct ?? -1) ||
+        a.title.localeCompare(b.title),
+    );
+
+    // A set that names its places and does not name *this* one is saying the
+    // player is "anywhere else" -- which is not a place to list achievements
+    // for, and is the value whole-run triggers gate on. See `placeName`.
+    const name = placeName(this.script, this.hereSet.address, this.hereReading.place);
+    if (!name.named && name.hasTable) return null;
+
+    return {
+      place: name.named ? name.name : null,
+      achievements: rows.slice(0, this.config.hereMax),
+      remaining: rows.length,
+    };
+  }
+
   reading(
     achievements: HudGameAchievement[],
     hardcore: boolean,
@@ -634,6 +744,7 @@ export class LiveLayer {
       trackers: trackers.slice(0, this.config.trackerMax),
       challenges: challenges.slice(0, this.config.trackerMax),
       nearby: nearby.slice(0, this.config.proximityMax),
+      here: this.hereList(achievements, earned, hardcore),
       leaderboards: this.attempts.list(now).map((attempt): HudLeaderboard => {
         // Memoised in `src/history.ts`: this runs on every publish, but the
         // answer only changes when an attempt opens or closes.

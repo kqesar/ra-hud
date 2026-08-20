@@ -104,6 +104,17 @@ Singleton {
    */
   readonly property var nearby: live ? live.nearby : []
   /**
+   * What is still playable in the place the player is standing in, named in the
+   * set author's own words -- see src/here.ts. Null when the set gives no usable
+   * answer, which is a real outcome and not an error.
+   *
+   * The counterpart to `missablesBehind`, which can only ever say "you have
+   * probably walked past this". A missable listed here is one you can still get,
+   * which is why it leads the block.
+   */
+  readonly property var here: live && live.here ? live.here : null
+  readonly property var hereAchievements: here ? here.achievements : []
+  /**
    * What this sitting has produced: unlocks, points and wall time, from the
    * daemon's local session log. RA keeps none of this.
    */

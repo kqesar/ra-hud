@@ -162,6 +162,45 @@ export type HudNearby = {
   conditions: string[];
 };
 
+/**
+ * One achievement the set ties to the place the player is standing in.
+ *
+ * `points` and the unlock rate ride along because this list is the one place the
+ * panel offers a *choice* -- five things you could do here, pick one -- and a
+ * choice needs the cost and the rarity next to each option.
+ */
+export type HudHereAchievement = {
+  id: number;
+  title: string;
+  description: string;
+  badgeUrl: string | null;
+  url: string;
+  /** "missable" | "progression" | "win_condition" | "" */
+  type: string;
+  points: number;
+  /** Share of players who own it, 0-100, for the mode being played. Null if unknown. */
+  rarityPct: number | null;
+};
+
+/**
+ * What is playable right here -- see `src/here.ts`.
+ *
+ * The counterpart to `missables`, which can only ever say "you have probably
+ * walked past this". This says "these are still in front of you, in this room",
+ * which is the version a player can act on.
+ */
+export type HudHere = {
+  /**
+   * The set author's own name for the place ("In Turtle Rock"), taken from the
+   * rich presence lookup keyed on the same address. Null when the set names no
+   * places -- the block still works, it just has no title.
+   */
+  place: string | null;
+  achievements: HudHereAchievement[];
+  /** Still unearned here in total, however many rows fit on the bar. */
+  remaining: number;
+};
+
 /** RA's "Progression Status": one row per console. */
 export type HudConsole = {
   id: number;
@@ -266,6 +305,8 @@ export type HudState = {
    * on -- it is off by default, see `RA_PROXIMITY` in `src/config.ts`.
    */
   nearby: HudNearby[];
+  /** What is playable where the player is standing. Null when unknowable. */
+  here: HudHere | null;
   /**
    * One-shot achievements you are probably past. A pace estimate, never a
    * lockout proof -- see the header of `src/missables.ts`.
@@ -345,6 +386,7 @@ export type HudLiveState = {
   leaderboards: HudLeaderboard[];
   challenges: HudChallenge[];
   nearby: HudNearby[];
+  here: HudHere | null;
   memory: { available: boolean; reason: string | null };
 };
 
@@ -376,6 +418,7 @@ export function mediaUrlsOf(state: HudState): string[] {
     ...state.trackers.map((t) => t.badgeUrl),
     ...state.challenges.map((c) => c.badgeUrl),
     ...state.nearby.map((n) => n.badgeUrl),
+    ...(state.here?.achievements ?? []).map((a) => a.badgeUrl),
   ];
   return urls.filter((url): url is string => url !== null);
 }
@@ -449,6 +492,9 @@ export function toLiveState(
       trackers: withBadges(state.trackers, localise),
       challenges: withBadges(state.challenges, localise),
       nearby: withBadges(state.nearby, localise),
+      here: state.here
+        ? { ...state.here, achievements: withBadges(state.here.achievements, localise) }
+        : null,
     };
   }
 
@@ -464,6 +510,7 @@ export function toLiveState(
     leaderboards: state.leaderboards,
     challenges: state.challenges,
     nearby: state.nearby,
+    here: state.here,
     memory: state.memory,
   };
 }
@@ -562,6 +609,7 @@ export function toHudState(
     leaderboards: [],
     challenges: [],
     nearby: [],
+    here: null,
     missables: NO_MISSABLES,
     memory: { available: false, reason: null },
     consoles: [],
@@ -857,6 +905,11 @@ export function liveFingerprint(state: HudState): string {
     // The count, not the raw conditions: the expressions behind a row are fixed
     // for the lifetime of the set, so only the count can actually change.
     nearby: state.nearby.map((n) => `${n.id}:${n.unmet}`),
+    // The place and the ids: the rows themselves are fixed for the set, so a
+    // change here means the player walked somewhere, which is the whole signal.
+    here: state.here
+      ? `${state.here.place}:${state.here.remaining}:${state.here.achievements.map((a) => a.id)}`
+      : null,
     // Attempt totals move when an attempt opens or closes -- a handful of times
     // an evening -- so they cost nothing here, unlike the running clock. The
     // elapsed clock is deliberately absent: the panel ages it from `startedAt`.

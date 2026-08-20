@@ -235,6 +235,68 @@ Item {
       }
     }
 
+    // ---- what is playable right here ---------------------------------------
+    // The forward-looking half of the missable story. `SANS RETOUR` below can
+    // only say "you have probably walked past this"; this says "these are still
+    // in front of you, in this room", which is the version you can act on.
+    //
+    // The daemon works out which byte the set uses as its place selector, and
+    // names the place with the set author's own words -- see src/here.ts. It
+    // publishes nothing when it cannot, so this block never guesses.
+    Column {
+      id: hereBlock
+      width: parent.width
+      spacing: 6
+      visible: !HudState.syncing && HudState.hereAchievements.length > 0
+
+      Item { width: 1; height: 2 }
+
+      Text {
+        width: parent.width
+        text: HudState.here && HudState.here.place
+          ? "ICI · " + HudState.here.place.toUpperCase()
+          : "ICI"
+        color: Theme.accent
+        font.pixelSize: Theme.fontTiny
+        font.letterSpacing: 1.2
+        elide: Text.ElideRight
+      }
+
+      Repeater {
+        model: HudState.hereAchievements
+
+        TrackerRow {
+          width: hereBlock.width
+          badgeUrl: modelData.badgeUrl || ""
+          title: modelData.title
+          subtitle: modelData.description
+          url: modelData.url || ""
+          // A missable you can still get is the row worth the warning colour --
+          // the same amber `SANS RETOUR` uses, because it is the same stake seen
+          // early instead of late.
+          accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
+          // Points and unlock rate, because this block is the one place the panel
+          // offers a choice rather than a fact, and a choice needs its price.
+          figure: modelData.points + " pts"
+          note: modelData.rarityPct !== null
+            ? modelData.rarityPct + " %" + (HudState.hardcore ? " HC" : "")
+            : ""
+          fraction: -1
+        }
+      }
+
+      Text {
+        width: parent.width
+        text: HudState.here && HudState.here.remaining > HudState.hereAchievements.length
+          ? "+ " + (HudState.here.remaining - HudState.hereAchievements.length)
+            + " autres ici"
+          : ""
+        visible: text !== ""
+        color: Theme.textDim
+        font.pixelSize: Theme.fontTiny
+      }
+    }
+
     // ---- one condition away ------------------------------------------------
     // The proximity radar. Off unless RA_PROXIMITY is set, and empty most of the
     // time by design: almost every trigger in a set is unmet simply because you
@@ -302,7 +364,22 @@ Item {
       id: missableBlock
       width: parent.width
       spacing: 6
-      visible: !HudState.syncing && HudState.missablesBehind.length > 0
+      visible: !HudState.syncing && missableBlock.stillReachable.length > 0
+
+      /**
+       * The warnings that are not contradicted by the ICI block above.
+       *
+       * Announcing an achievement as "probably walked past" while the same panel
+       * lists it as playable in this very room is the panel arguing with itself,
+       * and the ICI block is the one making the stronger claim: it read the set's
+       * own place gate, where this is an estimate off a median.
+       */
+      readonly property var stillReachable: {
+        const here = HudState.hereAchievements;
+        if (here.length === 0) return HudState.missablesBehind;
+        const playable = here.map(a => a.id);
+        return HudState.missablesBehind.filter(m => playable.indexOf(m.id) === -1);
+      }
 
       Item { width: 1; height: 2 }
 
@@ -314,7 +391,7 @@ Item {
       }
 
       Repeater {
-        model: HudState.missablesBehind
+        model: missableBlock.stillReachable
 
         TrackerRow {
           width: missableBlock.width

@@ -118,6 +118,8 @@ async function configWithCachedPatch(overrides: Partial<Config> = {}): Promise<C
     mediaCacheDir: join(cacheDir, "media"),
     proximity: false,
     proximityMaxUnmet: 1,
+    here: true,
+    hereMax: 5,
     proximityMax: 3,
     memoryBudgetBytes: 16 * 1024,
     memoryConcurrency: 8,

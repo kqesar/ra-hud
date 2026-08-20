@@ -22,6 +22,7 @@
 
 import {
   type Condition,
+  type MemoryOperand,
   type Peek,
   UnsupportedExpression,
   collectAddresses,
@@ -128,9 +129,17 @@ export function compileTrackers(achievements: PatchAchievement[]): TrackableAchi
  * for guards like "not on the file-select screen", which every achievement
  * shares and which says nothing about where you are.
  */
-type GateEquality = { address: number; value: number };
+/**
+ * One `address = constant` gate found in a condition group.
+ *
+ * `operand` is kept alongside the decoded address so a caller that needs to
+ * *read* the gate later does not have to reconstruct its size and endianness --
+ * getting a bit index or a big-endian width wrong here produces a plausible
+ * wrong number rather than an error.
+ */
+export type GateEquality = { address: number; value: number; operand: MemoryOperand };
 
-function gateEqualities(group: Condition[]): GateEquality[] {
+export function gateEqualities(group: Condition[]): GateEquality[] {
   const found: GateEquality[] = [];
 
   for (const condition of group) {
@@ -144,6 +153,7 @@ function gateEqualities(group: Condition[]): GateEquality[] {
     found.push({
       address: condition.left.operand.address,
       value: condition.compare.right.operand.value,
+      operand: condition.left.operand,
     });
   }
 
@@ -177,28 +187,64 @@ const DISCRIMINATOR_MIN_VALUES = 2;
  * A set too small to produce a discriminator leaves every counter global, and
  * the ordering degrades to what it was before this existed.
  */
-function markLocationBound(trackers: TrackableAchievement[]): void {
-  const usage = new Map<number, { trackers: Set<number>; values: Set<number> }>();
+export type PlaceCandidate = {
+  address: number;
+  /** How to read it, carried from the gate that revealed it. */
+  operand: MemoryOperand;
+  /** Achievements gating on it, and the distinct values they use. */
+  users: number;
+  values: number;
+};
 
-  for (const tracker of trackers) {
-    for (const group of tracker.groups) {
-      for (const { address, value } of gateEqualities(group)) {
+/**
+ * Find the addresses a set uses to say *which* place you are in.
+ *
+ * Shared by `markLocationBound` below and by the "what is playable here" radar
+ * (`src/here.ts`), which is why it takes bare `{id, groups}` rather than a
+ * tracker: the two feed it different populations on purpose. Ordering trackers
+ * is judged on the measured achievements alone, because that is the population
+ * being ordered and it is the behaviour verified on real sessions; the radar
+ * judges on every trigger in the set, which is far more evidence.
+ *
+ * Returned sorted by how much evidence backs each candidate, strongest first.
+ */
+export function findPlaceDiscriminators(
+  achievements: Iterable<{ id: number; groups: Condition[][] }>,
+): PlaceCandidate[] {
+  const usage = new Map<
+    number,
+    { operand: MemoryOperand; users: Set<number>; values: Set<number> }
+  >();
+
+  for (const achievement of achievements) {
+    for (const group of achievement.groups) {
+      for (const { address, value, operand } of gateEqualities(group)) {
         let entry = usage.get(address);
-        if (!entry) usage.set(address, (entry = { trackers: new Set(), values: new Set() }));
-        entry.trackers.add(tracker.id);
+        if (!entry) usage.set(address, (entry = { operand, users: new Set(), values: new Set() }));
+        entry.users.add(achievement.id);
         entry.values.add(value);
       }
     }
   }
 
+  return [...usage]
+    .filter(
+      ([, entry]) =>
+        entry.users.size >= DISCRIMINATOR_MIN_TRACKERS &&
+        entry.values.size >= DISCRIMINATOR_MIN_VALUES,
+    )
+    .map(([address, entry]) => ({
+      address,
+      operand: entry.operand,
+      users: entry.users.size,
+      values: entry.values.size,
+    }))
+    .sort((a, b) => b.users - a.users || b.values - a.values || a.address - b.address);
+}
+
+function markLocationBound(trackers: TrackableAchievement[]): void {
   const discriminators = new Set(
-    [...usage]
-      .filter(
-        ([, entry]) =>
-          entry.trackers.size >= DISCRIMINATOR_MIN_TRACKERS &&
-          entry.values.size >= DISCRIMINATOR_MIN_VALUES,
-      )
-      .map(([address]) => address),
+    findPlaceDiscriminators(trackers).map((candidate) => candidate.address),
   );
   if (discriminators.size === 0) return;
 

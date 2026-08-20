@@ -51,6 +51,9 @@ export type Operand =
   | { kind: "constant"; value: number };
 
 /** `*` and `/` are the only operators RA puts inside a single term. */
+/** The memory half of `Operand`, for callers that have already narrowed it. */
+export type MemoryOperand = Extract<Operand, { kind: "memory" }>;
+
 export type Term = { operand: Operand; scale: { op: "*" | "/"; by: Operand } | null };
 
 export type Comparison = "=" | "!=" | "<" | "<=" | ">" | ">=";
@@ -296,7 +299,14 @@ export function splitAltGroups(raw: string): string[] {
  */
 export type Peek = (address: number, bytes: number, timing: MemTiming) => number;
 
-function readOperand(operand: Operand, peek: Peek): number {
+/**
+ * Read one operand, decoding RA's size prefix.
+ *
+ * Exported because bit indices, nibbles and big-endian widths are exactly the
+ * kind of thing a second implementation gets subtly wrong -- and a wrong read
+ * here produces a plausible number, not an error.
+ */
+export function readOperand(operand: Operand, peek: Peek): number {
   if (operand.kind === "constant") return operand.value;
 
   const { address, size, timing } = operand;

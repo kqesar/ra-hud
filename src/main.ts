@@ -272,6 +272,7 @@ function emptyState(retroarchRunning: boolean): HudState {
     leaderboards: [],
     challenges: [],
     nearby: [],
+    here: null,
     missables: NO_MISSABLES,
     memory: { available: false, reason: null },
   };
@@ -446,6 +447,7 @@ function buildState(status: RetroArchStatus): HudState {
     leaderboards: reading.leaderboards,
     challenges: reading.challenges,
     nearby: reading.nearby,
+    here: reading.here,
     // Computed from the merged list, so an unlock RetroArch has announced but RA
     // has not confirmed already counts towards your position on the clock.
     missables: listIsCurrent

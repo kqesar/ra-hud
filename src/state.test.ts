@@ -217,6 +217,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     leaderboards: [],
     challenges: [],
     nearby: [],
+    here: null,
     missables: NO_MISSABLES,
     memory: { available: true, reason: null },
     ...overrides,

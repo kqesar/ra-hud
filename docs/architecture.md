@@ -802,6 +802,86 @@ A state directory that cannot be written, or a corrupt file, disables history an
 logs why. The panel then behaves exactly as it did before this existed: attempt
 counters vanish, everything else stays.
 
+## What is playable here
+
+The missable radar above is retrospective by construction: it compares your
+position on RA's median clock against when most players unlocked a one-shot
+achievement, so the strongest thing it can ever say is *"you have probably walked
+past this"*. Useful, and too late.
+
+The proximity radar below is present-tense but deliberately narrow — it only
+speaks when a trigger is one condition from firing.
+
+Neither answers the question a player actually has on walking into a room: **what
+can I do here?** `src/here.ts` does, and it costs nothing extra to ask.
+
+### Finding "here" without knowing the game
+
+There is no per-game configuration, and there must not be. What RA publishes is
+the set, and its shape gives the answer away: **an address that many triggers
+gate on with `= <constant>`, each against a different constant, is the byte the
+set uses to distinguish rooms.**
+
+That search already existed — it is how the progress trackers decide which
+counter is local and which is whole-run (*Which counter goes first*). It was
+extracted as `findPlaceDiscriminators` and is now fed two different populations
+on purpose: tracker ordering judges on the 16 measured achievements of A Link to
+the Past, because that is the population being ordered and the behaviour verified
+on real sessions; this judges on all 109 triggers, which is far more evidence for
+the same question. Both land on `0x00040c` — "Map ID" in the code notes.
+
+Measured on ALttP: **47 of 110 achievements are bound to a place, across 15
+distinct values, and the address count and span count did not move** (343
+addresses, 4 spans, 3,635 bytes per poll, exactly as before). Every trigger that
+belongs to a room already gates on that byte, so the poll was carrying it.
+
+### Naming the place, in the set author's words
+
+A number is not a place. But the rich presence script already carries the
+mapping: ALttP declares `Lookup:Location` and uses it as `@Location(0xH00040c)`,
+the very address the search finds. So the name is free, and it is the set
+author's: *"In Turtle Rock"*, not *"map 24"*.
+
+**The fallback entry is not used as a name**, and that refusal was earned on a
+live session. ALttP's table ends `*=Exploring Hyrule`; using it produced
+
+```
+ICI · EXPLORING HYRULE          ← from the Location lookup's catch-all
+Exploring the Dark World • …    ← the rich presence, three lines above
+```
+
+— the panel contradicting itself about where the player was standing. And the
+catch-all *value* is the one whole-run triggers gate on ("complete the game
+swordless" requires being in the overworld), so the rows underneath were not
+local either. A catch-all is not a place. When a set names places and does not
+name this one, the author is saying "anywhere else", and the block is dropped.
+
+### Ordering is the design
+
+This block is the only place the panel offers a **choice** rather than a fact, so
+it leads with what you would regret missing:
+
+1. **missables** — leaving the room is what makes them unwinnable;
+2. **progression and win conditions** — the critical path;
+3. everything else by unlock rate, **commonest first** — the cheapest way to turn
+   a visit into an unlock.
+
+Each row carries its points and its unlock rate, because a choice needs its
+price. Anything already earned in the mode being played is dropped, exactly as
+the trackers and the radar drop it.
+
+### What it refuses
+
+- No discriminator found (a set too small, or one that tracks position another
+  way) → no block, and there is nothing to degrade to.
+- An achievement gating on more than half the known place values is using the
+  byte as a filter ("not in a dungeon"), not as an address → excluded.
+- The address unreadable this poll → no block. Guessing a room is worse than
+  silence.
+- A missable listed here is *not* also listed under `SANS RETOUR`: this block
+  read the set's own place gate, the other is an estimate off a median, and the
+  panel must not argue with itself.
+
 ## The proximity radar
 
 `compileChallenges` deliberately keeps only the achievements carrying a `Trigger`
@@ -935,6 +1015,7 @@ second instance exits immediately with a clear message.
 | `src/retroarch.ts` | Process detection by scanning `/proc`, no forks |
 | `src/state.ts` | `HudState` contract, its projection onto the two files, atomic writes, fingerprints |
 | `src/media-cache.ts` | Disk cache for RA artwork; publishes `file://` URLs |
+| `src/here.ts` | Which achievements the set ties to the place you are standing in |
 | `scripts/coverage.ts` | Diagnostic: how much of a set compiles, and why the rest does not |
 | `src/lock.ts` | Single-instance guard (abstract UNIX socket) |
 | `src/titles.ts` | Fuzzy match between an RA catalogue title and a ROM filename |
@@ -1257,6 +1338,8 @@ screen — otherwise a game change would briefly list the previous game's set.
 | `RA_PATCH_CACHE_DIR` | `$XDG_CACHE_HOME/ra-hud/patch` | achievement logic cache, one file per game |
 | `RA_PROXIMITY` | `false` | proximity radar; off until you have read your own span figures |
 | `RA_PROXIMITY_MAX_UNMET` | `1` | the noise dial; 1 means "one condition away" and nothing else |
+| `RA_HERE` | `true` | list what is playable in the current place |
+| `RA_HERE_MAX` | `5` | rows of it the bar has room for |
 | `RA_PROXIMITY_MAX` | `3` | how many radar rows the bar has room for |
 | `RA_MEMORY_BUDGET_BYTES` | `16384` | ceiling on bytes read from emulated RAM per poll |
 | `RA_MEMORY_CONCURRENCY` | `8` | memory requests in flight at once; 1 restores the old sequential read |
