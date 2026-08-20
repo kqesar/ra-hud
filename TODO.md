@@ -140,6 +140,45 @@ Everything below is instrumentation and tuning, not unwritten code.
 
 ---
 
+## Trigger-engine coverage, measured 2026-08-20
+
+`pnpm coverage <gameId> …` (`scripts/coverage.ts`) compiles a set through the
+real parser and counts refusals **by reason**, which the daemon deliberately
+swallows one achievement at a time. Run on eleven sets:
+
+| Set | Compiles | Chief refusal |
+|---|---|---|
+| A Link to the Past (SNES) | 109/109 — 100 % | — |
+| Final Fantasy VII (PS1) | 207/207 — 100 % | — |
+| Symphony of the Night (PS1) | 105/105 — 100 % | — |
+| Crash Bandicoot (PS1) | 46/46 — 100 % | — |
+| Metroid Fusion (GBA) | 43/43 — 100 % | — |
+| Golden Sun (GBA) | 60/60 — 100 % | — |
+| Advance Wars (GBA) | 92/92 — 100 % | — |
+| Banjo-Kazooie (N64) | 59/60 — 98 % | 1 AddAddress |
+| Super Mario 64 (N64) | 83/114 — 73 % | 30 AddAddress (26 %) |
+| GoldenEye 007 (N64) | 75/141 — 53 % | **59 empty alt group** (42 %) |
+| Metal Gear Solid (PS1) | **0/112 — 0 %** | 112 AddAddress (100 %) |
+| **total** | 879/1089 — 80.7 % | 150 AddAddress, 60 empty group |
+
+Two conclusions the plan did not have:
+
+- **`AddAddress` is bimodal, not gradual.** A set either barely uses pointers or
+  is built entirely on them. "PS1/N64 needs it" is wrong as stated: three of the
+  four PS1 sets are at 100 % and Metal Gear Solid is at 0. So the feature is not
+  a percentage improvement across a library — it is the difference between a set
+  working and a set being invisible. That is a stronger argument for building it,
+  and a weaker one for building it *now*: it pays off only on the sets that use
+  it, and `pnpm coverage <id>` answers that per game before playing.
+
+- **An unplanned refusal is nearly as large.** 60 of the 210 failures are an
+  *empty alt group* — a trailing `S` in `MemAddr`, 59 of them in GoldenEye. This
+  is a serialisation artefact of the set editor, not a language feature, and it
+  currently discards the whole achievement. It looks far cheaper than AddAddress
+  but it is **not** trivial: an empty condition group is vacuously true, which the
+  proximity radar would read as "zero conditions missing" and surface as an
+  achievement about to fire. Needs a decision, not just a parser tweak.
+
 ## Backlog — proposed, not selected
 
 Kept so the analysis is not lost. Full write-up in the plan file.

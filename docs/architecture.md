@@ -935,6 +935,7 @@ second instance exits immediately with a clear message.
 | `src/retroarch.ts` | Process detection by scanning `/proc`, no forks |
 | `src/state.ts` | `HudState` contract, its projection onto the two files, atomic writes, fingerprints |
 | `src/media-cache.ts` | Disk cache for RA artwork; publishes `file://` URLs |
+| `scripts/coverage.ts` | Diagnostic: how much of a set compiles, and why the rest does not |
 | `src/lock.ts` | Single-instance guard (abstract UNIX socket) |
 | `src/titles.ts` | Fuzzy match between an RA catalogue title and a ROM filename |
 | `src/rcheevos.ts` | Parser + evaluator for RA's condition/value language; refuses anything it cannot model exactly |
