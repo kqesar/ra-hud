@@ -1,12 +1,186 @@
 # TODO
 
-Remaining work from the three-feature plan (missable radar, local session
-memory, proximity radar). All three are now implemented, along with the three
-incidental fixes. What is left is verification against a real session, which
-needs a controller rather than a keyboard.
+Work in flight and work agreed but not started, newest first. Everything below
+the third batch is a record of what shipped and why, kept because the reasoning
+is the expensive part.
 
-Full reasoning behind the plan, including the options that were rejected:
-`~/.claude/plans/iterative-conjuring-aurora.md`.
+Full write-ups, including the options that were rejected:
+`~/.claude/plans/iterative-conjuring-aurora.md` (first batch) and
+`~/.claude/plans/noble-mapping-journal.md` (second and third).
+
+---
+
+## Third batch — agreed 2026-08-20, not started
+
+Five chantiers, ordered. The thread running through them: **the panel already
+computes more than it shows.** Place data feeds one block, the SQLite history
+keeps every evening and nothing reads it back, standings are only shown during an
+attempt. Three of the five add no new data source at all.
+
+Three arbitrations are already settled and frame the batch:
+
+- **DP-1 is occupied while playing**, so the second screen is an *on-demand
+  window*, not a permanent surface;
+- **the proximity radar merges into the ICI block** — the last open case from the
+  first batch;
+- all four proposed directions are in.
+
+### 1. E — Merge the proximity radar into ICI  *(small)*
+
+First, because it is the smallest and it closes the first batch's last open case.
+An achievement one condition away *and* playable here is the same row shown
+twice, in two blocks competing for the same bar height. Merged: an ICI row
+carries a marker and the missing condition (`Bombs possessed ↑`) when the radar
+says it is imminent, and the À PORTÉE block goes away.
+
+**The trap not to miss:** an achievement one condition away that is *not* bound to
+a place — "collect 999 rupees" — would stop appearing anywhere. Those rows stay,
+in the same block, below the local ones. The block therefore stops being "here"
+in the strict sense and becomes "within reach", which the heading must reflect.
+
+`RA_PROXIMITY_MAX` disappears. `RA_PROXIMITY` stays: it is the switch that
+decides whether all 109 triggers are compiled rather than the 29 carrying a
+`Trigger` condition.
+
+Files: `src/live.ts` (merge inside `hereList`), `shell/GamePanel.qml` (delete the
+block), `src/config.ts`, `docs/architecture.md`.
+
+### 2. A — Place data, everywhere  *(medium)*
+
+`src/here.ts` already knows, for **every** achievement in a set, which place its
+trigger binds it to, and can name that place in the set author's words. One line
+of the panel uses it. Four near-free consequences:
+
+1. **Missables say where.** "It's a Trap!" becomes "It's a Trap! — Thieves'
+   Town". Today the block announces a probable loss without saying where it
+   happened, which is half of what you need to decide whether to reload a save.
+2. **An "Ici" chip in the right-hand list**, on the existing `Prefs` machinery:
+   filter 109 achievements down to the current place.
+3. **A "2/5 here" counter** at the head of the block — the question you actually
+   ask on leaving a room.
+4. **A "Place" sort** that groups the set by dungeon.
+
+Published as `places: string[]` per achievement in **`state.json`**: it is fixed
+for the life of the set, so it belongs in the slow half. The current place is
+already in `live.json`.
+
+**To arbitrate:** an achievement can belong to several places. Proposal — publish
+the list, the row shows the first plus "+n", the filter tests membership. Revisit
+on a set that abuses it.
+
+**Honesty:** none of this exists on a set with no place discriminator. The field
+is then empty everywhere and the chip and the sort do not appear — the same rule
+the ICI block already follows.
+
+Files: `src/here.ts` (export the value → name table), `src/state.ts`
+(`HudGameAchievement.places`), `src/live.ts`, `shell/AchievementPanel.qml`,
+`shell/AchievementRow.qml`, `shell/GamePanel.qml`.
+
+### 3. C — The moment of the unlock  *(medium)*
+
+**C1 — Automatic capture.** Send `SCREENSHOT` over the UDP command interface the
+moment the log tap announces the unlock, and keep the image. `src/retroarch.ts`
+only knows how to ask `GET_STATUS` today (`queryCommandInterface`); it needs a
+fire-and-forget send.
+
+*The delicate part, not to underestimate:* RetroArch names the file itself.
+Finding it means watching its screenshot directory (`screenshot_directory` in
+`retroarch.cfg`, already read by `readRetroarchSettings`) and taking the file
+that appeared just after the send. That is temporal correlation, not
+identification: two unlocks in the same second, or a capture you took yourself at
+that instant, and the association is wrong. The project's rule applies — when
+ambiguous, associate nothing rather than associate wrongly.
+
+Storage: a column on `unlock`, migration #2 (the mechanism exists in
+`src/history.ts`, each migration in its own transaction). Display: a thumbnail on
+the DERNIER SUCCÈS row, and a gallery in the session recap below. `SCREENSHOT`
+has no effect on hardcore.
+
+**C2 — Celebrate a personal best.** The data was missing; it has been there since
+the second batch. On a `submitted` `LeaderboardEvent`, compare against
+`standing.bestMs`; if better, a distinct sweep and "RECORD PERSONNEL". Reuses the
+unlock animation in `shell/AchievementPanel.qml`, already written to play once.
+
+**C3 — End-of-session recap.** The panel vanishes the instant RetroArch closes —
+exactly when the evening's tally becomes interesting. Hold it ~20 s: unlocks,
+points, attempts, best times, captures. Touches `HudState.active`, which drives
+visibility: it needs a "the session just ended" state distinct from "nothing is
+running", or the panel reappears at the next launch showing last night's recap.
+
+Files: `src/retroarch.ts`, `src/main.ts`, `src/history.ts` (migration + the recap
+query), `src/state.ts`, `shell/HudState.qml`, `shell/GamePanel.qml`.
+
+### 4. D — Long memory  *(medium)*
+
+The SQLite file has kept `session`, `unlock` and `attempt` since the first
+evening, with `game_id` on each session. **Nothing reads across sessions.** Three
+queries open the whole thing up:
+
+- "**third evening on this game · 7 h 40 in total**", beside what tonight
+  produced;
+- "**best Moldorm 0:41, all evenings**", beside tonight's best, which is the only
+  one the panel currently knows;
+- **pace**, carefully worded: remaining achievements × their median unlock time
+  (RA publishes it, `fetchGameProgression` already fetches it for the missable
+  radar) against your actual rate tonight. It is an estimate off medians, with
+  the same vocabulary discipline as the SANS RETOUR block — and the same risk: an
+  estimate stated too firmly makes the whole block ignorable.
+
+Plus two calls that place you on *this game* rather than in time:
+`API_GetUserGameRankAndScore` and `API_GetAchievementDistribution` ("you are in
+the 12 % with at least 70 achievements"). Both near-static: one call per game
+load.
+
+Files: `src/history.ts` (cross-session queries), `src/ra-api.ts` (two fetchers +
+Zod schemas), `src/state.ts`, `shell/GamePanel.qml`.
+
+### 5. B — On-demand dashboard  *(large)*
+
+The biggest item, and the one that lifts the standing constraint: **291 logical
+pixels of width.** Everything above competes for it — descriptions on hover,
+capped lists, blocks that yield their space.
+
+DP-1 being occupied, this is **not** a second permanent bar but an ordinary
+window, opened when wanted: movable, resizable, parkable on another virtual
+desktop, closable.
+
+Mechanics, verified present in Quickshell 0.3:
+
+| Piece | Role |
+|---|---|
+| `FloatingWindow` (`Quickshell`) | ordinary xdg window, no layer-shell |
+| `LazyLoader` (`Quickshell`) | costs nothing until opened |
+| `IpcHandler` (`Quickshell.Io`) | `qs ipc call dashboard toggle`, bound to a KDE shortcut |
+
+Contents — what the bar cannot carry: the full list with **descriptions always
+visible** (no mandatory hover), grouped by place thanks to chantier A; the ICI
+block unfolded with no row cap; **all 16 leaderboards with your rank**, not only
+the running one; the evening history from chantier D, as a table.
+
+One daemon-side addition: standings are currently attached only to *running*
+attempts, so the full board table needs publishing. The data is already fetched
+(`fetchGameLeaderboards` / `fetchUserGameLeaderboards`) — no extra call, just one
+more field in the slow half. The rest is QML reusing `HudState`, `Theme`,
+`AchievementRow` and `TrackerRow` as they are.
+
+Files: `shell/Dashboard.qml` (new), `shell/shell.qml`, `src/state.ts`,
+`src/live.ts`, `src/main.ts`.
+
+### Verification, when the time comes
+
+`pnpm test` and `pnpm typecheck` per lot, plus a real session, as this project
+has done throughout.
+
+- **E**: force an achievement one condition away *outside* the current place and
+  check it still appears — that is the case the merge can lose.
+- **A**: walk into a dungeon and check the chip and the counter agree with the
+  block; then a set with no discriminator, where all of it must disappear without
+  leaving a gap.
+- **C1**: unlock two achievements in a cascade and check the correlation refuses
+  to associate rather than guessing.
+- **D**: compare the cross-session total against `sqlite3 history.db`.
+- **B**: open and close the window mid-game and check neither the bar nor the
+  game flinches — one process, two surfaces.
 
 ---
 
@@ -173,9 +347,12 @@ Everything below is instrumentation and tuning, not unwritten code.
   distinct values — and leaves exactly the two whole-run counters global.
   Verified live: standing in Turtle Rock, "Tanked the Turtle 4/11" now leads.
 
-- [ ] **Re-judge the noise now that rows are readable.** `maxUnmet = 1` and the
-  two-second un-paused run are still the plan's starting points. The question is
-  no longer "can this be read" but "does it tell you something you did not know".
+- [x] **Re-judge the noise now that rows are readable — decided, superseded.**
+  The question was "does this tell you something you did not know". The ICI block
+  of the second batch answers the actionable half of it directly, from the set's
+  own place gate rather than from a heuristic, so the two blocks now overlap. The
+  resolution is not more tuning but a merge: see chantier E of the third batch.
+  `maxUnmet = 1` and the two-second un-paused run stand as they are.
 
 ---
 
@@ -225,31 +402,32 @@ Two conclusions the plan did not have:
   proximity radar would read as "zero conditions missing" and surface as an
   achievement about to fire. Needs a decision, not just a parser tweak.
 
-## Backlog — proposed, not selected
+## Backlog — analysed, not scheduled
 
-Kept so the analysis is not lost. Full write-up in the plan file.
+Kept so the analysis is not lost. What used to sit here has mostly moved: live
+leaderboard ranking and `AddAddress` shipped in the second batch, and automatic
+capture, "where you stand" and cross-session history are chantiers C, D and D of
+the third. What remains:
 
-- **Live leaderboard ranking** — your PB, your rank and the #1 time next to the
-  running clock. `API_GetUserGameLeaderboards` + `API_GetGameLeaderboards`
-  (carries `TopEntry` for every leaderboard in one call) +
-  `API_GetLeaderboardEntries` for neighbours and the participant total. The only
-  candidate that changes a decision *during* an attempt. Now cheaper than it was:
-  the session log already holds the local half of that comparison.
-- **Automatic capture on unlock** — `SCREENSHOT` over the command interface at
-  the moment the log announces the unlock; optionally a 30 s replay-buffer clip.
+- **Remote view over HTTP + SSE** (phone or tablet). Costed, since it was
+  promised: ~200 lines of daemon on `node:http` plus a self-contained page, and
+  pedagogically interesting — SSE, no framework, no dependency. Set aside because
+  it **duplicates the on-demand dashboard** for a device nobody asked for, and it
+  opens a LAN port carrying the RA username, the current game and the whole
+  progression. The dashboard has no security surface; this one does. Revisit if
+  "watch it without being at the keyboard" turns out to be a real need.
 - **Friends live** — `API_GetUsersIFollow` (returns the key owner's list, no `u`
   parameter) then `API_GetUserSummary` per friend for their game and rich
   presence. The legitimate version of the site's "Recent Players" panel, which
-  has **no Web API endpoint** and would otherwise require scraping HTML.
-- **Where you stand on this game** — `API_GetAchievementDistribution` +
-  `API_GetUserGameRankAndScore`.
-- **Remote view** — daemon serves the state over HTTP + SSE on localhost, for a
-  phone or second screen.
+  has **no Web API endpoint** and would otherwise require scraping HTML. Nothing
+  it shows changes a decision mid-game, which is why it keeps losing.
 - **Community hints** — `API_GetComments` (`t=2`) for a selected achievement.
-  Spoiler-heavy and needs a selection interaction the panel does not have.
-- **History beyond the session** — the schema already keeps every session, but
-  nothing reads across them. "Your best on this boss, ever" and "the third
-  evening on this game" are queries away, and would need a surface the panel
-  does not currently have.
-- **`AddAddress` pointer chains** — still the single largest gap in tracker
-  coverage, and unaffected by any of the above.
+  Spoiler-heavy, and it needs a selection interaction the panel does not have.
+- **Float operands (`fF`)** — the last construct the trigger engine refuses.
+  Exactly **one achievement in 1089** across the eleven measured sets (GoldenEye's
+  "James, You Were Wonderful!"). Recorded, not planned.
+- **`K:` Remember** — the other refused flag, and its frequency has never been
+  measured. `pnpm coverage` will surface it the day a set you play depends on it,
+  and the number decides, exactly as it did for `AddAddress`.
+- **Internationalisation** — the panel is hard-coded French. Only becomes a
+  subject if the repository is published.
