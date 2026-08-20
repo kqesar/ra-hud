@@ -44,6 +44,12 @@ all. It is off by default (`RA_PROXIMITY`) while its noise filters are tuned
 against real sessions — see
 [docs/architecture.md](docs/architecture.md#the-proximity-radar).
 
+The trigger engine reads pointer chains (`AddAddress`), which decides whether a
+set is visible at all rather than merely well covered: measured across eleven
+sets, Metal Gear Solid uses one in **all 112** of its achievements while seven
+other sets use none. `pnpm coverage <gameId>` reports how much of any set this
+engine can read, and why the rest is refused — 99.9 % of that eleven-set sample.
+
 The panel appears only while a game is actually loaded — not in the RetroArch
 menus — and RetroArch keeps exclusive fullscreen throughout.
 
