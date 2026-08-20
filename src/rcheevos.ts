@@ -274,7 +274,23 @@ export function parseCondition(raw: string): Condition {
 }
 
 /** One `_`-separated list of conditions. */
+/**
+ * Parse one alternative group.
+ *
+ * **An empty group is a group of zero conditions, not a parse error.** RA's own
+ * editor serialises a trailing `S` — 59 of GoldenEye 007's 141 achievements end
+ * in one — and refusing it discarded the whole achievement, which is how it went
+ * unnoticed: the trigger simply never appeared. rcheevos reads it as an empty
+ * condset, and a conjunction of nothing is true, so a trigger carrying one fires
+ * on its core group alone. Whatever the intent behind the artefact, matching
+ * rcheevos is the only defensible reading.
+ *
+ * An empty condition *inside* a non-empty group (`0xH1=1__0xH2=2`) stays a
+ * refusal. That is malformed rather than idiomatic, and inventing a meaning for
+ * it would be guessing.
+ */
 export function parseConditionGroup(raw: string): Condition[] {
+  if (raw.trim() === "") return [];
   return raw.split("_").map(parseCondition);
 }
 

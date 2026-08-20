@@ -60,6 +60,15 @@ const hasFlag = (conditions: Condition[], flag: string) =>
 
 export function compileTrigger(memAddr: string): CompiledTrigger {
   const groups = splitAltGroups(memAddr).map(parseConditionGroup);
+
+  // A trigger with nothing in any group would evaluate as permanently
+  // *triggered* -- every group vacuously true -- and paint an achievement as
+  // firing on the strength of having no conditions at all. Empty groups are
+  // legitimate (see `parseConditionGroup`); a trigger made only of them is not.
+  if (groups.every((group) => group.length === 0)) {
+    throw new UnsupportedExpression("a trigger with no conditions in any group");
+  }
+
   const [core = [], ...alts] = groups;
   return {
     core,

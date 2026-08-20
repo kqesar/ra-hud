@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Peek } from "./rcheevos.ts";
-import { TriggerRuntime, compileTrigger, triggerAddresses } from "./trigger.ts";
+import {
+  TriggerRuntime,
+  compileTrigger,
+  triggerAddresses,
+  tryCompileTrigger,
+} from "./trigger.ts";
 
 /** A peek over a mutable byte map, with a separate previous-poll snapshot. */
 function ram(bytes: Record<number, number>) {
@@ -256,4 +261,56 @@ test("detail is null before the first evaluation and after a reset", () => {
   // are out of step with reality, so the last verdict is no longer evidence.
   runtime.reset();
   assert.equal(runtime.detail(), null);
+});
+
+/* --- empty alt groups ------------------------------------------------------ */
+
+/**
+ * RA's editor serialises a trailing `S`, leaving an empty final alt group. It is
+ * not rare: 59 of GoldenEye 007's 141 achievements end in one, and refusing it
+ * discarded each of those achievements whole -- which is exactly why nobody
+ * noticed. The trigger simply never appeared.
+ *
+ * rcheevos reads it as an empty condset, and a conjunction of zero conditions is
+ * true, so the trigger fires on its core group alone.
+ */
+test("a trailing S is an empty alt group, not a parse error", () => {
+  const trigger = compileTrigger("0xH0010=1S");
+  assert.equal(trigger.alts.length, 1);
+  assert.deepEqual(trigger.alts[0], []);
+});
+
+test("an empty alt group satisfies the alt requirement on its own", () => {
+  const runtime = new TriggerRuntime(compileTrigger("0xH0010=1_0xH0011=2S"));
+  assert.equal(runtime.evaluate(ram({ 0x0010: 1, 0x0011: 2 }).peek), "triggered");
+});
+
+test("an empty group does not rescue a core group that is still false", () => {
+  const runtime = new TriggerRuntime(compileTrigger("0xH0010=1_0xH0011=2S"));
+  assert.equal(runtime.evaluate(ram({ 0x0010: 1, 0x0011: 0 }).peek), "active");
+});
+
+/**
+ * The radar's "closest alt group" rule lands on the right answer here without
+ * any special case: an alternative demanding nothing further is zero conditions
+ * out of zero, so what remains is exactly the core's own unmet conditions.
+ */
+test("the radar counts only the core when an alt asks for nothing", () => {
+  const runtime = new TriggerRuntime(compileTrigger("0xH0010=1_0xH0011=2S"));
+  runtime.evaluate(ram({ 0x0010: 1, 0x0011: 0 }).peek);
+
+  const detail = runtime.detail();
+  assert.equal(detail?.unmet, 1);
+  assert.equal(detail?.total, 2);
+});
+
+test("a trigger with no conditions at all is refused rather than called triggered", () => {
+  // Every group vacuously true would paint this as firing forever.
+  assert.equal(tryCompileTrigger("S"), null);
+  assert.equal(tryCompileTrigger(""), null);
+});
+
+test("an empty condition inside a real group stays a refusal", () => {
+  // Malformed rather than idiomatic; inventing a meaning would be guessing.
+  assert.equal(tryCompileTrigger("0xH0010=1__0xH0011=2"), null);
 });

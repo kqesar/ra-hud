@@ -516,6 +516,37 @@ progress stays exact. Keeping the two promises apart is what `isStateless()` in
 rich-presence line refuses a stateful condition outright, and only the trigger
 machine accepts one.
 
+### Empty alt groups, and why they were costing whole achievements
+
+RA's editor serialises a trailing `S`, leaving an empty final alt group. It is
+not rare — **59 of GoldenEye 007's 141 achievements end in one** — and the parser
+refused it, which discarded each of those achievements whole. That is precisely
+why it went unnoticed for so long: nothing rendered wrong, the triggers simply
+never appeared, and an absent tracker is indistinguishable from a set that has
+none.
+
+An empty group is a group of zero conditions. A conjunction of nothing is true,
+so a trigger carrying one fires on its core group alone — which is what rcheevos
+does, and matching rcheevos is the only defensible reading of an editor artefact.
+
+The feared consequence did not materialise. The worry was that the proximity
+radar, which reports the *closest* alt group, would read an empty one as "zero
+conditions missing" and announce every such achievement as about to fire. But
+that reading is correct: an alternative that demands nothing further genuinely is
+zero unmet out of zero, so what the radar reports is exactly the core group's own
+remaining conditions — which is the honest answer.
+
+Two things stay refused, because they are malformed rather than idiomatic:
+
+- a trigger whose **every** group is empty — vacuously true everywhere, it would
+  paint an achievement as permanently firing on the strength of having no
+  conditions at all;
+- an empty condition *inside* a real group (`0xH1=1__0xH2=2`) — inventing a
+  meaning for that would be guessing.
+
+Measured with `pnpm coverage` before and after: GoldenEye 007 went from 53 % to
+**95 %** of its set compiling, and the eleven-set sample from 80.7 % to **86.1 %**.
+
 ### Coverage is a property of the set, not of this code
 
 Worth knowing before assuming another game behaves like the one you tested. Real

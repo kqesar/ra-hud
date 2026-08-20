@@ -33,12 +33,14 @@ Plan: `~/.claude/plans/noble-mapping-journal.md`.
   clock. `API_GetGameLeaderboards` + `API_GetUserGameLeaderboards`, verified to
   carry `TopEntry` / `UserEntry.Rank`.
 - [ ] **`AddAddress`** — see the coverage numbers; needs an arbitration.
-- [ ] **Empty alt groups** — unplanned, and nearly as large as AddAddress.
-  A trailing `S` in `MemAddr` discards the whole achievement (59 of GoldenEye's).
-  Not a parser tweak: an empty condition group is vacuously true, which the
-  proximity radar would read as "zero conditions missing" and surface as an
-  achievement about to fire. Needs a decision on what an empty group *means*
-  before it can be accepted.
+- [x] **Empty alt groups — done.** An empty group parses as zero conditions,
+  which is what rcheevos does and what a conjunction of nothing means. The
+  feared radar noise turned out not to exist: the "closest alt group" rule
+  already lands on the right answer, because an alternative demanding nothing
+  further *is* zero unmet out of zero, so what remains is exactly the core's own
+  conditions. A trigger whose every group is empty is refused — vacuously true
+  everywhere would paint it as permanently firing.
+  **GoldenEye 007: 53 % → 95 %. All eleven sets: 80.7 % → 86.1 %.**
 
 ---
 
