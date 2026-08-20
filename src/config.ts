@@ -88,6 +88,20 @@ const envSchema = z.object({
   /** Where the achievement logic fetched from the Connect API is cached. */
   RA_PATCH_CACHE_DIR: z.string().min(1).optional(),
   /**
+   * Cache RA artwork on disk and hand the panel `file://` URLs.
+   *
+   * On by default. Quickshell keeps no HTTP disk cache, so without this the
+   * ~110 badges of a set are refetched on every panel start and the list cannot
+   * draw at all while RA's CDN is unreachable. Off is for debugging what the
+   * panel does with remote URLs -- see `src/media-cache.ts`.
+   */
+  RA_MEDIA_CACHE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** Where that artwork lives. Holds no secret and is safe to delete. */
+  RA_MEDIA_CACHE_DIR: z.string().min(1).optional(),
+  /**
    * Proximity radar: achievements you are one condition away from.
    *
    * Off by default, and deliberately so. It compiles *every* trigger in a set
@@ -149,6 +163,11 @@ function defaultPatchCacheDir(): string {
   return join(cacheHome, "ra-hud", "patch");
 }
 
+function defaultMediaCacheDir(): string {
+  const cacheHome = process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
+  return join(cacheHome, "ra-hud", "media");
+}
+
 export type Config = {
   username: string;
   apiKey: string;
@@ -170,6 +189,8 @@ export type Config = {
   leaderboards: boolean;
   trackerMax: number;
   patchCacheDir: string;
+  mediaCache: boolean;
+  mediaCacheDir: string;
   proximity: boolean;
   proximityMaxUnmet: number;
   proximityMax: number;
@@ -218,6 +239,8 @@ export function loadConfig(): Config {
     leaderboards: env.RA_LEADERBOARDS,
     trackerMax: env.RA_TRACKER_MAX,
     patchCacheDir: env.RA_PATCH_CACHE_DIR ?? defaultPatchCacheDir(),
+    mediaCache: env.RA_MEDIA_CACHE,
+    mediaCacheDir: env.RA_MEDIA_CACHE_DIR ?? defaultMediaCacheDir(),
     proximity: env.RA_PROXIMITY,
     proximityMaxUnmet: env.RA_PROXIMITY_MAX_UNMET,
     proximityMax: env.RA_PROXIMITY_MAX,

@@ -348,11 +348,50 @@ export type HudLiveState = {
   memory: { available: boolean; reason: string | null };
 };
 
-export function toSlowState(state: HudState): HudSlowState {
+/**
+ * Rewrites an artwork URL, typically onto a `file://` path in the local media
+ * cache. Identity when there is no cache -- see `src/media-cache.ts`.
+ */
+export type MediaResolver = (url: string | null) => string | null;
+
+const KEEP_REMOTE: MediaResolver = (url) => url;
+
+/**
+ * Every artwork URL the panel will try to load, from one place.
+ *
+ * The prefetcher and the URL rewriter must agree on this list or the cache
+ * quietly stops covering whatever they disagree about, which shows up as one
+ * category of image still hitting the network. Keeping it here means adding an
+ * image to the contract is one edit, not three.
+ */
+export function mediaUrlsOf(state: HudState): string[] {
+  const urls: (string | null)[] = [
+    state.game?.boxArtUrl ?? null,
+    state.game?.iconUrl ?? null,
+    state.profile.avatarUrl,
+    ...state.recent.map((a) => a.badgeUrl),
+    ...state.achievements.map((a) => a.badgeUrl),
+    ...state.consoles.map((c) => c.iconUrl),
+    ...state.missables.behind.map((m) => m.badgeUrl),
+    ...state.trackers.map((t) => t.badgeUrl),
+    ...state.challenges.map((c) => c.badgeUrl),
+    ...state.nearby.map((n) => n.badgeUrl),
+  ];
+  return urls.filter((url): url is string => url !== null);
+}
+
+export function toSlowState(
+  state: HudState,
+  localise: MediaResolver = KEEP_REMOTE,
+): HudSlowState {
   let game: HudSlowGame | null = null;
   if (state.game) {
     const { richPresence, richPresenceAt, richPresenceSource, ...identity } = state.game;
-    game = identity;
+    game = {
+      ...identity,
+      boxArtUrl: localise(identity.boxArtUrl),
+      iconUrl: localise(identity.iconUrl),
+    };
   }
   const session = state.session;
 
@@ -366,20 +405,53 @@ export function toSlowState(state: HudState): HudSlowState {
     stale: state.stale,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
-    profile: state.profile,
+    profile:
+      localise === KEEP_REMOTE
+        ? state.profile
+        : { ...state.profile, avatarUrl: localise(state.profile.avatarUrl) },
     game,
     session: session
       ? { system: session.system, game: session.game, startedAt: session.startedAt }
       : null,
     progress: state.progress,
-    recent: state.recent,
-    achievements: state.achievements,
-    consoles: state.consoles,
-    missables: state.missables,
+    // The three lists are only rebuilt when there is a cache to rewrite them
+    // against: a slow write already stringifies ~58 KB, and mapping 109 rows for
+    // nothing on top of that is a cost with no reader.
+    recent: localise === KEEP_REMOTE ? state.recent : withBadges(state.recent, localise),
+    achievements:
+      localise === KEEP_REMOTE ? state.achievements : withBadges(state.achievements, localise),
+    consoles:
+      localise === KEEP_REMOTE
+        ? state.consoles
+        : state.consoles.map((c) => ({ ...c, iconUrl: localise(c.iconUrl) })),
+    missables:
+      localise === KEEP_REMOTE
+        ? state.missables
+        : { ...state.missables, behind: withBadges(state.missables.behind, localise) },
   };
 }
 
-export function toLiveState(state: HudState): HudLiveState {
+/** Rewrite `badgeUrl` across a list, preserving everything else. */
+function withBadges<T extends { badgeUrl: string | null }>(
+  rows: T[],
+  localise: MediaResolver,
+): T[] {
+  return rows.map((row) => ({ ...row, badgeUrl: localise(row.badgeUrl) }));
+}
+
+export function toLiveState(
+  state: HudState,
+  localise: MediaResolver = KEEP_REMOTE,
+): HudLiveState {
+  if (localise !== KEEP_REMOTE) {
+    state = {
+      ...state,
+      trackers: withBadges(state.trackers, localise),
+      challenges: withBadges(state.challenges, localise),
+      nearby: withBadges(state.nearby, localise),
+    };
+  }
+
   return {
     schemaVersion: SCHEMA_VERSION,
     updatedAt: state.updatedAt,
@@ -721,8 +793,12 @@ async function writeAtomic(path: string, payload: string): Promise<void> {
 }
 
 /** `state.json`. Pretty-printed: written rarely, and read by a human debugging. */
-export async function writeSlowState(path: string, state: HudState): Promise<void> {
-  await writeAtomic(path, `${JSON.stringify(toSlowState(state), null, 2)}\n`);
+export async function writeSlowState(
+  path: string,
+  state: HudState,
+  localise?: MediaResolver,
+): Promise<void> {
+  await writeAtomic(path, `${JSON.stringify(toSlowState(state, localise), null, 2)}\n`);
 }
 
 /**
@@ -730,8 +806,12 @@ export async function writeSlowState(path: string, state: HudState): Promise<voi
  * nothing reads it by eye, so indentation would be a third of the bytes spent
  * for no reader.
  */
-export async function writeLiveState(path: string, state: HudState): Promise<void> {
-  await writeAtomic(path, `${JSON.stringify(toLiveState(state))}\n`);
+export async function writeLiveState(
+  path: string,
+  state: HudState,
+  localise?: MediaResolver,
+): Promise<void> {
+  await writeAtomic(path, `${JSON.stringify(toLiveState(state, localise))}\n`);
 }
 
 /**

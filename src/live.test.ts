@@ -114,6 +114,8 @@ async function configWithCachedPatch(overrides: Partial<Config> = {}): Promise<C
     leaderboards: true,
     trackerMax: 3,
     patchCacheDir: cacheDir,
+    mediaCache: false,
+    mediaCacheDir: join(cacheDir, "media"),
     proximity: false,
     proximityMaxUnmet: 1,
     proximityMax: 3,

@@ -933,7 +933,8 @@ second instance exits immediately with a clear message.
 | `src/config.ts` | Parses the environment with Zod; exits non-zero on invalid config |
 | `src/ra-api.ts` | RA HTTP client, response schema, URL redaction, media URL helper |
 | `src/retroarch.ts` | Process detection by scanning `/proc`, no forks |
-| `src/state.ts` | `HudState` contract, mapping from the API shape, atomic write, fingerprint |
+| `src/state.ts` | `HudState` contract, its projection onto the two files, atomic writes, fingerprints |
+| `src/media-cache.ts` | Disk cache for RA artwork; publishes `file://` URLs |
 | `src/lock.ts` | Single-instance guard (abstract UNIX socket) |
 | `src/titles.ts` | Fuzzy match between an RA catalogue title and a ROM filename |
 | `src/rcheevos.ts` | Parser + evaluator for RA's condition/value language; refuses anything it cannot model exactly |
@@ -1120,6 +1121,50 @@ than a tick of *wrong* ones.
 All values are pre-computed — including both unlock rates and the RA page URLs.
 The panel renders fields and sorts them; it does not derive them.
 
+## Artwork: cached on disk, served as `file://`
+
+Every image in the panel — ~110 achievement badges per set, the box art, the
+avatar, the console icons — used to be an `https://media.retroachievements.org/…`
+URL handed straight to a QML `Image`.
+
+Quickshell keeps **no HTTP disk cache** (`~/.cache/quickshell/` holds a graphics
+pipeline cache and nothing else), so those requests were reissued on every panel
+start, and scrolling the list waited on the network for badges fetched an hour
+earlier. It also made drawing depend on the CDN: with RA unreachable, the list
+rendered as rows of empty squares even though every byte of *text* was already on
+disk.
+
+So the daemon fetches them once into `~/.cache/ra-hud/media/` and publishes
+`file://` URLs. The QML process now makes no network request at all, which was
+already true of everything else it does. Measured on A Link to the Past: **114
+files, 796 KB, fetched in about a second** on first load of the game.
+
+Three details carry the design:
+
+- **Immutability.** `/Badge/129299.png` is that badge forever — a set revision
+  publishes a *new* id rather than changing an old one — so there is nothing to
+  revalidate. `/UserPic/<name>.png` is the exception, a stable path whose owner
+  can replace the file, and it gets a 7-day TTL. Everything else is dropped at
+  90 days, which is age rather than use: nothing rewrites a cached file, so its
+  mtime *is* its download date, and `atime` is `relatime` on every filesystem
+  this runs on.
+- **Failure is free.** A download that fails leaves `localise` returning the
+  remote URL, so the panel behaves exactly as it did before this existed. A
+  failed URL is remembered for the life of the process: retrying a 404 badge on
+  every tick would be the one way this could become expensive.
+- **The republish flag.** Badges land *after* the write that referenced them, and
+  a URL changing from remote to local moves no field either fingerprint watches.
+  Without an explicit "files arrived" flag forcing one rewrite, a set's badges
+  would stay remote until the next unlock rewrote the file for other reasons.
+
+`cacheRelativePath` is the sanitiser as well as the scope limit: only RA's own
+hosts, only path segments of `[A-Za-z0-9._-]`, only an image extension, and only
+under the four prefixes RA actually serves (`Badge/`, `Images/`, `UserPic/`,
+`assets/`). Whatever it returns, the daemon writes — so it is an allowlist rather
+than a traversal check. `new URL()` normalises `..` away before the parser ever
+sees it, and reasoning about that is exactly what stops being true when someone
+edits the parser.
+
 ## Hardcore vs softcore
 
 Almost every figure RA publishes exists twice, once per mode: unlock counts,
@@ -1206,6 +1251,8 @@ screen — otherwise a game change would briefly list the previous game's set.
 | `RA_TRACKER_MAX` | `6` | how many trackers, and how many challenge indicators, the bar has room for |
 | `RA_CHALLENGES` | `true` | challenge indicators (best-effort; see above) |
 | `RA_LEADERBOARDS` | `true` | leaderboard attempt timers |
+| `RA_MEDIA_CACHE` | `true` | cache RA artwork on disk, serve `file://` |
+| `RA_MEDIA_CACHE_DIR` | `$XDG_CACHE_HOME/ra-hud/media` | safe to delete |
 | `RA_PATCH_CACHE_DIR` | `$XDG_CACHE_HOME/ra-hud/patch` | achievement logic cache, one file per game |
 | `RA_PROXIMITY` | `false` | proximity radar; off until you have read your own span figures |
 | `RA_PROXIMITY_MAX_UNMET` | `1` | the noise dial; 1 means "one condition away" and nothing else |

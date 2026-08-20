@@ -29,9 +29,11 @@ import { createLogTail, resolveLogPath } from "./retroarch-log.ts";
 import { LiveLayer } from "./live.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
 import { titlesLikelyMatch } from "./titles.ts";
+import { openMediaCache, type MediaCache } from "./media-cache.ts";
 import {
   applyPendingUnlocks,
   liveFingerprint,
+  mediaUrlsOf,
   pendingUnlockFrom,
   SCHEMA_VERSION,
   slowFingerprint,
@@ -123,6 +125,17 @@ let nextConsoleIconsAllowedAt = 0;
 let lastPublished: HudState | null = null;
 let lastSlowFingerprint = "";
 let lastLiveFingerprint = "";
+/**
+ * Local copies of RA's artwork, so the QML process never touches the network.
+ *
+ * Null until the cache has been opened, and null forever when it is disabled or
+ * its directory is unusable -- in which case the panel simply gets the remote
+ * URLs it used to get. See `src/media-cache.ts`.
+ */
+let mediaCache: MediaCache | null = null;
+/** Set when a prefetch burst actually landed files, so the URLs are worth rewriting. */
+let mediaArrived = false;
+let lastMediaSize = 0;
 let nextSummaryAllowedAt = 0;
 let nextSentinelAllowedAt = 0;
 let nextGameSetAllowedAt = 0;
@@ -307,12 +320,28 @@ function hiddenState(retroarchRunning: boolean): HudState {
  * ones.
  */
 async function publish(state: HudState): Promise<void> {
+  // Artwork the panel has not been given a local copy of yet. Deliberately not
+  // awaited: a publish must never wait on a download. What lands is picked up by
+  // `mediaArrived`, because the payload's URLs change without any *field* the
+  // fingerprints watch having changed -- without that flag, a set's badges would
+  // stay remote until the next unlock rewrote the file for other reasons.
+  if (mediaCache) {
+    void mediaCache.prefetch(mediaUrlsOf(state)).then(() => {
+      if (mediaCache && mediaCache.size() !== lastMediaSize) mediaArrived = true;
+    });
+  }
+
   const slow = slowFingerprint(state);
   const live = liveFingerprint(state);
-  if (slow === lastSlowFingerprint && live === lastLiveFingerprint) return;
+  const rewriteForMedia = mediaArrived;
+  if (slow === lastSlowFingerprint && live === lastLiveFingerprint && !rewriteForMedia) return;
 
-  if (slow !== lastSlowFingerprint) {
-    await writeSlowState(config.statePath, state);
+  mediaArrived = false;
+  lastMediaSize = mediaCache ? mediaCache.size() : 0;
+  const localise = mediaCache ? mediaCache.localise : undefined;
+
+  if (slow !== lastSlowFingerprint || rewriteForMedia) {
+    await writeSlowState(config.statePath, state, localise);
     lastSlowFingerprint = slow;
     log(
       `state: running=${state.retroarchRunning} content=${state.contentLoaded} ` +
@@ -324,8 +353,8 @@ async function publish(state: HudState): Promise<void> {
     );
   }
 
-  if (live !== lastLiveFingerprint) {
-    await writeLiveState(config.livePath, state);
+  if (live !== lastLiveFingerprint || rewriteForMedia) {
+    await writeLiveState(config.livePath, state, localise);
     lastLiveFingerprint = live;
   }
 
@@ -904,6 +933,18 @@ async function main(): Promise<void> {
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
 
+  // Never fatal. The cache is an accelerator laid on top of a panel that worked
+  // without it; an unusable cache directory must cost the player a few HTTPS
+  // requests, not their HUD.
+  if (config.mediaCache) {
+    try {
+      mediaCache = await openMediaCache(config.mediaCacheDir, log);
+      lastMediaSize = mediaCache.size();
+    } catch (error) {
+      log(`media cache disabled: ${String(error)}`);
+    }
+  }
+
   log(
     `ra-hud started: user=${config.username} summaryInterval=${config.pollIntervalMs}ms ` +
       `sentinelInterval=${config.sentinelIntervalMs}ms ` +
@@ -913,7 +954,8 @@ async function main(): Promise<void> {
       `localRichPresence=${config.localRichPresence} trackers=${config.trackers} ` +
       `leaderboards=${config.leaderboards} ` +
       `proximity=${config.proximity}${config.proximity ? `(<=${config.proximityMaxUnmet})` : ""} ` +
-      `history=${history !== null} state=${config.statePath} live=${config.livePath}`,
+      `history=${history !== null} media=${mediaCache ? `${mediaCache.size()} cached` : "off"} ` +
+      `state=${config.statePath} live=${config.livePath}`,
   );
 
   while (running) {
