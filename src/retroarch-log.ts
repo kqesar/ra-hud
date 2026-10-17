@@ -275,11 +275,12 @@ export function applyGameLines(verdict: RcheevosVerdict, chunk: string): Rcheevo
  *
  * The log and the command interface are two independent channels, and a verdict
  * read off a log is only worth anything once it is tied to the session on screen.
- * A prefix test, because `GET_STATUS` does not escape commas: it reported
- * `Legend of Zelda` for `Legend of Zelda, The - A Link to the Past (USA)`, and the
- * daemon's parser splits on the comma. Both halves of an archive path
- * (`set.zip#rom.sfc`) are tried, since which one RetroArch names is not something
- * this code should depend on.
+ * A prefix test, because `GET_STATUS` names the content without its extension
+ * while the log carries the full path. It also keeps working if a reply's name
+ * arrives cut short: the command interface does not escape commas, and an
+ * earlier parser reported `Legend of Zelda` for `Legend of Zelda, The - A Link to
+ * the Past (USA)`. Both halves of an archive path (`set.zip#rom.sfc`) are tried,
+ * since which one RetroArch names is not something this code should depend on.
  *
  * No path to compare (an unfamiliar log shape) or no name from `GET_STATUS`:
  * trust the order of the lines, which is right unless the two channels race.

@@ -312,9 +312,20 @@ test("lines from other subsystems are ignored", () => {
   );
 });
 
-test("GET_STATUS cuts the name at the first comma; the verdict still matches", () => {
+test("the verdict matches the name GET_STATUS reports, whole or cut at a comma", () => {
   const verdict = applyGameLines(UNKNOWN_VERDICT, RANDO_SESSION);
-  // Both names were observed in the daemon's journal for these exact ROMs.
+  strictEqual(
+    verdictMatchesContent(verdict, "alttpr - Daily Challenge_ Oct 16, 2026_eM43RgZ4Gj"),
+    true,
+  );
+  strictEqual(
+    verdictMatchesContent(
+      applyGameLines(UNKNOWN_VERDICT, CART_SESSION),
+      "Legend of Zelda, The - A Link to the Past (USA)",
+    ),
+    true,
+  );
+  // The cut names the earlier parser produced, observed in the daemon's journal.
   strictEqual(verdictMatchesContent(verdict, "alttpr - Daily Challenge_ Oct 16"), true);
   strictEqual(
     verdictMatchesContent(applyGameLines(UNKNOWN_VERDICT, CART_SESSION), "Legend of Zelda"),

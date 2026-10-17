@@ -59,13 +59,48 @@ export async function isRetroArchRunning(): Promise<boolean> {
   return false;
 }
 
+/** RetroArch's trailing checksum; absent on some launches (seen with `-L`). */
+const CRC_FIELD = /,crc32=[0-9a-f]+$/i;
+
+/**
+ * Read one `GET_STATUS` reply:
+ *   GET_STATUS PLAYING super_nes,Legend of Zelda, The - A Link to the Past (USA),crc32=abcd1234
+ *   GET_STATUS PAUSED super_nes,Legend of Zelda, The - A Link to the Past (USA),crc32=abcd1234
+ *   GET_STATUS CONTENTLESS
+ *
+ * The fields are comma-separated but the content name is not escaped, so the
+ * name is everything between the first comma and the checksum. Splitting on
+ * every comma -- the earlier parser -- reported `Legend of Zelda` for the
+ * cartridge above and `alttpr - Daily Challenge_ Oct 16` for a seed whose name
+ * carries a date, and that truncated name fed the title match and the session
+ * log. A system id never holds a comma, which is what makes the first one safe.
+ */
+export function parseStatusReply(reply: string): RetroArchStatus {
+  const trimmed = reply.trim();
+  const body = trimmed.startsWith("GET_STATUS")
+    ? trimmed.slice("GET_STATUS".length).trim()
+    : trimmed;
+
+  if (body.startsWith("CONTENTLESS")) return { kind: "menu" };
+
+  const match = /^(PLAYING|PAUSED)\s+(.*)$/.exec(body);
+  if (!match) return { kind: "unknown" };
+
+  const [, state, rest = ""] = match;
+  const comma = rest.indexOf(",");
+  return {
+    kind: "playing",
+    system: (comma === -1 ? rest : rest.slice(0, comma)).trim(),
+    game: comma === -1 ? "" : rest.slice(comma + 1).replace(CRC_FIELD, "").trim(),
+    paused: state === "PAUSED",
+  };
+}
+
 /**
  * Ask RetroArch's UDP command interface what it is running.
  *
- * Requires `network_cmd_enable = "true"` in retroarch.cfg. Replies look like:
- *   GET_STATUS PLAYING super_nintendo,Legend of Zelda,crc32=abcd1234
- *   GET_STATUS PAUSED  super_nintendo,Legend of Zelda,crc32=abcd1234
- *   GET_STATUS CONTENTLESS
+ * Requires `network_cmd_enable = "true"` in retroarch.cfg; see
+ * `parseStatusReply` for what comes back.
  *
  * Returns null when nothing answers in time, which is the normal case when the
  * command interface is disabled -- the caller then falls back to a heuristic.
@@ -95,30 +130,7 @@ export function queryCommandInterface(
     socket.on("error", () => finish(null));
 
     socket.on("message", (message) => {
-      const reply = message.toString("utf8").trim();
-      const body = reply.startsWith("GET_STATUS")
-        ? reply.slice("GET_STATUS".length).trim()
-        : reply;
-
-      if (body.startsWith("CONTENTLESS")) {
-        finish({ kind: "menu" });
-        return;
-      }
-
-      const match = /^(PLAYING|PAUSED)\s+(.*)$/.exec(body);
-      if (!match) {
-        finish({ kind: "unknown" });
-        return;
-      }
-
-      const [, state, rest] = match;
-      const parts = (rest ?? "").split(",");
-      finish({
-        kind: "playing",
-        system: parts[0]?.trim() ?? "",
-        game: parts[1]?.trim() ?? "",
-        paused: state === "PAUSED",
-      });
+      finish(parseStatusReply(message.toString("utf8")));
     });
 
     socket.send("GET_STATUS", port, "127.0.0.1", (error) => {

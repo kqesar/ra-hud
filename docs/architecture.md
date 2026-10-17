@@ -146,7 +146,10 @@ long ago that was. Two mechanisms, in order of preference:
 
 1. **RetroArch's UDP command interface** (`network_cmd_enable = "true"`).
    `GET_STATUS` replies `PLAYING <system>,<game>,crc32=…`, `PAUSED …`, or
-   `CONTENTLESS`. Exact, and instant. This is the supported path.
+   `CONTENTLESS`. Exact, and instant. This is the supported path. The name is
+   not escaped, so it is read as everything between the first comma and
+   `,crc32=`: splitting on every comma reported `Legend of Zelda` for
+   `Legend of Zelda, The - A Link to the Past (USA)`.
 2. **Rich-presence freshness**, when the command interface is off. RetroArch
    stops pushing rich presence in the menus, so a timestamp older than
    `RA_RP_FRESHNESS_MS` means "not playing". It works, but reacts in minutes
@@ -290,8 +293,8 @@ Three details make it trustworthy rather than merely plausible:
 - **A verdict is tied to the content on screen.** The log and `GET_STATUS` are
   separate channels and can race. A verdict counts only when the path on its
   `Identifying game` line starts with the name `GET_STATUS` reports — a prefix,
-  because `GET_STATUS` does not escape commas and the daemon splits on them:
-  `Legend of Zelda, The - A Link to the Past (USA)` arrives as `Legend of Zelda`.
+  because `GET_STATUS` names the content without its extension, and because it
+  still holds if a name arrives cut short (`GET_STATUS` does not escape commas).
 - **Every doubt shows the panel.** No log, a verdict about other content, an
   absent config key, a load that failed for another reason (no network says
   nothing about the ROM), an identification still silent after 10 s: each falls
