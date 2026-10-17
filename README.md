@@ -51,7 +51,11 @@ other sets use none. `pnpm coverage <gameId>` reports how much of any set this
 engine can read, and why the rest is refused — 99.9 % of that eleven-set sample.
 
 The panel appears only while a game is actually loaded — not in the RetroArch
-menus — and RetroArch keeps exclusive fullscreen throughout.
+menus — and RetroArch keeps exclusive fullscreen throughout. It also stays hidden,
+at no API cost, when RetroAchievements has nothing for the game: a randomizer
+seed, a hack or any ROM RA does not know, a set with no achievement, or
+achievements switched off in RetroArch — see
+[docs/architecture.md](docs/architecture.md#content-retroachievements-has-nothing-for).
 
 Unlocks show up as they happen rather than on the next poll: an unlock is
 computed locally by RetroArch, so `ra-hud` follows RetroArch's own log and paints
@@ -68,7 +72,8 @@ falls back to a cheap 15-second counter poll — see
 - RetroArch with `network_cmd_enable = "true"` (recommended — see
   [docs/architecture.md](docs/architecture.md#retroarchs-command-interface-is-unauthenticated-and-world-reachable)
   for the security trade-off)
-- For instant unlocks (optional): `log_to_file = "true"` and
+- For instant unlocks, and for hiding the panel on ROMs RA does not know
+  (optional): `log_to_file = "true"` and
   `log_verbosity = "true"` in RetroArch's *Settings → Logging*. Set these through
   the menu — RetroArch rewrites its config on exit and overwrites edits made
   while it runs.

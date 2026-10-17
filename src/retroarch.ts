@@ -210,6 +210,10 @@ export function retroarchConfigCandidates(home: string): string[] {
 /** Keys read out of retroarch.cfg. Everything else in the file is ignored. */
 const WANTED_KEYS = [
   HARDCORE_KEY,
+  // Achievements switched off: rcheevos never runs, so there is nothing for the
+  // panel to show. Same caveat as the mode -- the file lags a toggle made in the
+  // menu until RetroArch exits.
+  "cheevos_enable",
   "log_to_file",
   "log_to_file_timestamp",
   "log_dir",
@@ -223,6 +227,8 @@ const WANTED_KEYS = [
 export type RetroarchSettings = {
   /** Session mode, or null when the key is absent or the file unreadable. */
   hardcore: boolean | null;
+  /** Achievements on at all, or null when the key is absent or the file unreadable. */
+  cheevosEnabled: boolean | null;
   /** RetroArch mirrors its log to a file only when this is on. */
   logToFile: boolean;
   /** One timestamped file per launch, instead of a fixed `retroarch.log`. */
@@ -240,6 +246,7 @@ export type RetroarchSettings = {
 
 const UNKNOWN_SETTINGS: RetroarchSettings = {
   hardcore: null,
+  cheevosEnabled: null,
   logToFile: false,
   logTimestamped: false,
   logDir: null,
@@ -268,6 +275,11 @@ function asBool(value: string | undefined): boolean {
   return value === "true";
 }
 
+/** A tri-state read: an absent key is "do not know", not "false". */
+function asOptionalBool(value: string | undefined): boolean | null {
+  return value === "true" ? true : value === "false" ? false : null;
+}
+
 function parseSettings(content: string, configPath: string): RetroarchSettings {
   const values = new Map<string, string>();
 
@@ -282,7 +294,6 @@ function parseSettings(content: string, configPath: string): RetroarchSettings {
     }
   }
 
-  const hardcoreRaw = values.get(HARDCORE_KEY);
   const home = retroarchHome(configPath, homedir());
   const configDir = dirname(configPath);
   const rawLogDir = values.get("log_dir")?.trim();
@@ -300,8 +311,8 @@ function parseSettings(content: string, configPath: string): RetroarchSettings {
   }
 
   return {
-    hardcore:
-      hardcoreRaw === "true" ? true : hardcoreRaw === "false" ? false : null,
+    hardcore: asOptionalBool(values.get(HARDCORE_KEY)),
+    cheevosEnabled: asOptionalBool(values.get("cheevos_enable")),
     logToFile: asBool(values.get("log_to_file")),
     logTimestamped: asBool(values.get("log_to_file_timestamp")),
     logDir,

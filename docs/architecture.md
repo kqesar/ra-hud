@@ -236,6 +236,83 @@ RetroArch starting and ~4.6 s is the RA server registering the session. Only the
 last part dominates and it is not ours to optimise — hence showing RetroArch's
 own ROM name immediately rather than waiting for RA to confirm it.
 
+### Content RetroAchievements has nothing for
+
+A loaded game is not enough to want the panel. On a ROM RA does not know — a
+randomizer seed, a hack, a prototype, a bad dump — no RA session ever starts, so
+`syncing` never clears: the panel used to sit on its placeholder for the whole
+sitting, polling the summary at the 3 s syncing cadence for as long as the game
+ran. The same holds, less visibly, for a game RA knows but has no achievement
+for, and for RetroArch with achievements switched off.
+
+`suppressed` in `state.json` names the reason, and the panel stays hidden exactly
+as in the menus. A suppressed session makes no RA call and reads no memory
+(`src/suppression.ts`).
+
+| `suppressed` | Signal | Lands |
+|---|---|---|
+| `identifying` | rcheevos has hashed the ROM and is asking RA | at load, for 10 s at most |
+| `unrecognized` | `Load failed (…): Unknown game` or `Game not recognized` | ~1–3 s after load |
+| `no-achievements` | RA's set for this session's game is empty | once `syncing` clears, ~5 s |
+| `achievements-off` | `cheevos_enable = "false"`, and no verdict for this content | at load |
+
+**The signal is rcheevos' own verdict**, read from the log. It is the only
+generic one: the web API cannot say "this hash is unknown" — it keeps describing
+the previous game — and computing RA's hash locally would mean reimplementing
+rcheevos' per-console hashing. Nothing in it is specific to randomizers: whatever
+RA does not know, rcheevos says so.
+
+```mermaid
+stateDiagram-v2
+    [*] --> unknown
+    unknown --> identifying: Identifying game
+    identifying --> identified: Identified game N
+    identifying --> unrecognized: Unknown game / Game not recognized
+    identifying --> unknown: any other Load failed
+    identified --> unknown: Unloading game
+    unrecognized --> unknown: Unloading game
+    note right of unknown
+        also on a new file, a truncated
+        file, or a detached tail
+    end note
+```
+
+Three details make it trustworthy rather than merely plausible:
+
+- **A verdict is state, not an event.** The tail starts at the end of a file it
+  has not seen, so that history is not replayed as fresh unlocks. The verdict
+  cannot be skipped that way: rcheevos settles a ROM a second or two after load,
+  and the daemon attaches to a new timestamped log about as late (2.1 s in the
+  session that motivated this). On first attach the tail re-reads up to 256 KB
+  for the verdict alone; unlocks in that backlog stay ignored. A session start
+  also re-resolves the log path in the same tick rather than on the next presence
+  poll.
+- **A verdict is tied to the content on screen.** The log and `GET_STATUS` are
+  separate channels and can race. A verdict counts only when the path on its
+  `Identifying game` line starts with the name `GET_STATUS` reports — a prefix,
+  because `GET_STATUS` does not escape commas and the daemon splits on them:
+  `Legend of Zelda, The - A Link to the Past (USA)` arrives as `Legend of Zelda`.
+- **Every doubt shows the panel.** No log, a verdict about other content, an
+  absent config key, a load that failed for another reason (no network says
+  nothing about the ROM), an identification still silent after 10 s: each falls
+  through to showing it. Hiding is only ever a positive conclusion, so the worst a
+  missed signal can do is the behaviour that predates this.
+
+The hold during `identifying` keeps an unknown ROM from flashing the panel for
+the second or two before its verdict. The price is that a known game's panel
+appears that much later, when it would only have shown the ROM name and the
+syncing placeholder anyway.
+
+`unrecognized` is held for the rest of the session: a ROM cannot become known
+while it is loaded, and the log moves on to the next ROM up to a presence poll
+before `GET_STATUS` does — switching content from the quick menu would otherwise
+bring the panel back on the old one in between. `no-achievements` is latched the
+same way, since a set does not grow mid-session.
+
+`achievements-off` gives way to any verdict for this content. RetroArch writes a
+toggle made in its menu back to `retroarch.cfg` on exit only, so rcheevos
+visibly running outranks the file.
+
 ## Instant unlocks: reading RetroArch's log
 
 ### Why the server can never be first
@@ -332,14 +409,22 @@ sequenceDiagram
 
 ### What the log does and does not carry
 
-The log carries unlocks and **leaderboard transitions**, and nothing else useful:
+The log carries unlocks, **leaderboard transitions** and **whether RA knows the
+loaded ROM**, and nothing else useful:
 
 ```
 [RCHEEVOS] Awarding achievement 12345: Defeat the First Boss
 [RCHEEVOS] Leaderboard 65174 started: Moldorm Speedrun
 [RCHEEVOS] Leaderboard 65174 canceled: Moldorm Speedrun
 [RCHEEVOS] Submitting 0:16.10 (966) for leaderboard 65174: Moldorm Speedrun
+[RCHEEVOS] Identifying game: 2097152 bytes at 0x12008680 (/roms/alttpr/seed.sfc)
+[RCHEEVOS] Identified game: 355 "The Legend of Zelda: A Link to the Past" (<md5>)
+[RCHEEVOS] Load failed (-29): Unknown game
+[RCHEEVOS] Game not recognized, pausing hardcore
+[RCHEEVOS] Unloading game 0
 ```
+
+The last five are what *Content RetroAchievements has nothing for* reads.
 
 It carries neither rich presence nor measured progress. That was checked twice —
 by grepping real logs, and by pulling the format strings out of the RetroArch
@@ -1151,6 +1236,8 @@ second instance exits immediately with a clear message.
 | `src/config.ts` | Parses the environment with Zod; exits non-zero on invalid config |
 | `src/ra-api.ts` | RA HTTP client, response schema, URL redaction, media URL helper |
 | `src/retroarch.ts` | Process detection by scanning `/proc`, no forks |
+| `src/retroarch-log.ts` | Follows RetroArch's log: unlocks, leaderboard brackets, rcheevos' verdict on the ROM |
+| `src/suppression.ts` | Whether RA has anything for the loaded game, and why not |
 | `src/state.ts` | `HudState` contract, its projection onto the two files, atomic writes, fingerprints |
 | `src/media-cache.ts` | Disk cache for RA artwork; publishes `file://` URLs |
 | `src/here.ts` | Which achievements the set ties to the place you are standing in |
@@ -1230,7 +1317,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 9,
+  "schemaVersion": 10,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -1239,6 +1326,9 @@ than a tick of *wrong* ones.
   "session": { "system": "super_nes", "game": "Congo's Caper (USA)",
                "startedAt": "2026-08-18T15:25:50.089Z" },
   "syncing": false,           // true = RA still describes the previous game
+  // Non-null = a game is loaded but RA has nothing for it; the panel stays hidden.
+  // "identifying" | "unrecognized" | "no-achievements" | "achievements-off"
+  "suppressed": null,
   "stale": false,             // true = API unreachable, values are the last good ones
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "retroarch-config",   // | "unlock-heuristic"
@@ -1285,7 +1375,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 9,
+  "schemaVersion": 10,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   // Which game these rows describe. A mismatch against state.json means the
   // pair was caught mid-swap; the panel drops this payload for that tick.
@@ -1764,6 +1854,16 @@ the core's aspect ratio changes.
 - **Library breakdown is capped at 500 games.** `API_GetUserCompletionProgress`
   is paginated and only the first page is fetched; beyond that the per-console
   counts would under-report. Deliberate: this is a HUD, not a library browser.
+- **An unknown ROM needs the log tap.** Without `log_to_file`, nothing says RA
+  does not know the ROM: the panel sits on its syncing placeholder for the whole
+  sitting, polling the summary every 3 s, as it always did. See *Content
+  RetroAchievements has nothing for*.
+- **An empty set is only known through RA.** `no-achievements` lands once
+  `syncing` clears, ~5 s after load, and relies on RA registering a session for a
+  game with no achievement. A set made only of leaderboards is hidden too.
+- **`cheevos_enable` is read from the file**, which RetroArch rewrites on exit
+  only: switching achievements off in the menu takes effect at the next launch.
+  Switching them on is seen at once, through rcheevos' own verdict.
 - **Roman numerals defeat the sequel guard.** Title matching compares digits, so
   "Final Fantasy IV" and "Final Fantasy II" are not told apart. Harmless in
   practice — the mismatch only delays clearing the `syncing` placeholder until

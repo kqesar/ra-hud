@@ -197,6 +197,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
       stats: { unlocks: 0, points: 0, elapsedMs: 3_600_000 },
     },
     syncing: false,
+    suppressed: null,
     stale: false,
     hardcore: true,
     hardcoreSource: "retroarch-config",
@@ -270,6 +271,20 @@ test("rich presence never touches the slow file", () => {
     game: { ...before.game!, richPresence: "In the sunken library • 3 ❤️" },
   });
   strictEqual(slowFingerprint(before), slowFingerprint(after));
+});
+
+/**
+ * `suppressed` is what hides the panel on a ROM RA does not know. Missing from
+ * the slow fingerprint, a session that went from "identifying" to "unrecognized"
+ * would never rewrite the file, and the panel would act on a stale reason.
+ */
+test("a suppression changing reaches the slow file", () => {
+  const identifying = hudState({ suppressed: "identifying" });
+  strictEqual(slowFingerprint(hudState()) === slowFingerprint(identifying), false);
+  strictEqual(
+    slowFingerprint(identifying) === slowFingerprint(hudState({ suppressed: "unrecognized" })),
+    false,
+  );
 });
 
 test("an unlock lands in the slow file, where the achievement list lives", () => {

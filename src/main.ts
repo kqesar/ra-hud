@@ -32,6 +32,7 @@ import { LiveLayer } from "./live.ts";
 import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
 import { titlesLikelyMatch } from "./titles.ts";
+import { IDENTIFY_GRACE_MS, suppressionFor, type Suppression } from "./suppression.ts";
 import { openMediaCache, type MediaCache } from "./media-cache.ts";
 import {
   applyPendingUnlocks,
@@ -154,6 +155,8 @@ let warnedAboutCommandInterface = false;
 /** Presence is checked on its own cadence, so the answer has to survive ticks. */
 let lastStatus: RetroArchStatus = { kind: "absent" };
 let nextPresenceAt = 0;
+/** Last read of retroarch.cfg, kept so a session start can act on it at once. */
+let retroarchSettings: RetroarchSettings | null = null;
 
 /** The local unlock tap. Entirely optional: null path = poll-only behaviour. */
 const logTail = createLogTail();
@@ -210,6 +213,17 @@ let sessionKey = "";
  * describes the *previous* one.
  */
 let gameIdBeforeSession: number | null = null;
+/**
+ * RA answered for this session's game with an empty set. Latched until the
+ * content changes: a set does not grow mid-session, and rcheevos would not load
+ * one that did.
+ */
+let setIsEmpty = false;
+/**
+ * Last suppression decided for this session: holds an unknown-ROM verdict until
+ * the content changes, and notices the identification grace running out.
+ */
+let lastSuppression: Suppression | null = null;
 
 /**
  * Fetch RA's view of this game's leaderboards: the #1 on each, and the player's
@@ -281,6 +295,7 @@ function emptyState(retroarchRunning: boolean): HudState {
     detection: "none",
     session: null,
     syncing: false,
+    suppressed: null,
     stale: false,
     hardcore: hardcoreMode ?? false,
     hardcoreSource: hardcoreMode === null ? "unlock-heuristic" : "retroarch-config",
@@ -317,6 +332,7 @@ function hiddenState(retroarchRunning: boolean): HudState {
       contentLoaded: false,
       session: null,
       syncing: false,
+      suppressed: null,
       // Everything below is read from emulated RAM that no longer exists.
       // Carrying it over would leave the state file asserting a chest counter
       // and a running boss timer for a game that has been closed.
@@ -334,6 +350,37 @@ function hiddenState(retroarchRunning: boolean): HudState {
     };
   }
   return emptyState(retroarchRunning);
+}
+
+/**
+ * A loaded game RetroAchievements has nothing for: hidden, as in the menus.
+ *
+ * Built on the hidden state so the profile and library breakdown survive, with
+ * every game field cleared: whatever RA's summary says still describes the
+ * previous game, and the state file must not claim otherwise.
+ */
+function suppressedState(
+  status: Extract<RetroArchStatus, { kind: "playing" }>,
+  reason: Suppression,
+): HudState {
+  return {
+    ...hiddenState(true),
+    contentLoaded: true,
+    detection: "command-interface",
+    session: sessionStartedAt
+      ? {
+          system: status.system,
+          game: status.game,
+          startedAt: sessionStartedAt.toISOString(),
+          stats: history?.sessionStats() ?? NO_SESSION_STATS,
+        }
+      : null,
+    suppressed: reason,
+    game: null,
+    progress: null,
+    recent: [],
+    achievements: [],
+  };
 }
 
 /**
@@ -380,7 +427,8 @@ async function publish(state: HudState): Promise<void> {
         `progress=${state.progress ? `${state.progress.earned}/${state.progress.total}` : "-"} ` +
         `mode=${state.hardcore ? "hardcore" : "softcore"}(${state.hardcoreSource})` +
         (state.syncing ? " [syncing]" : "") +
-        (state.stale ? " [stale]" : ""),
+        (state.stale ? " [stale]" : "") +
+        (state.suppressed ? ` [suppressed: ${state.suppressed}]` : ""),
     );
   }
 
@@ -655,7 +703,7 @@ function reconcilePending(): void {
  */
 function caughtUpGameId(): number | null {
   const published = lastPublished;
-  if (!published || published.syncing || !published.session) return null;
+  if (!published || published.syncing || published.suppressed || !published.session) return null;
   if (!sessionStartedAt) return null;
   if (published.session.startedAt !== sessionStartedAt.toISOString()) return null;
   return lastSummary?.LastGameID ?? null;
@@ -878,6 +926,72 @@ async function refreshProgression(gameId: number, signal: AbortSignal): Promise<
   }
 }
 
+/**
+ * RA's set came back, for this session's game, and it is empty.
+ *
+ * Only RA can say so -- the log carries no such line -- which is why this lands
+ * a few seconds after the log's verdicts, once `syncing` has cleared.
+ */
+function setKnownEmpty(state: HudState): boolean {
+  return (
+    !state.syncing &&
+    !state.stale &&
+    state.game !== null &&
+    state.game.id === lastAchievementsGameId &&
+    lastAchievements.length === 0
+  );
+}
+
+/**
+ * Hide the panel when RetroAchievements has nothing for this game, and say so.
+ *
+ * Returns true when it published the hidden state, in which case the tick must
+ * stop there: no RA call, no memory read. An unknown ROM used to keep the panel
+ * on "syncing" for the whole sitting while polling the summary every 3 s, and
+ * ran the previous game's logic against its memory.
+ */
+async function suppressIfPointless(
+  status: Extract<RetroArchStatus, { kind: "playing" }>,
+  now: number,
+): Promise<boolean> {
+  // An unknown ROM stays unknown while it is loaded, so the verdict is held for
+  // the session. Otherwise the log moving on to the *next* ROM -- up to a
+  // presence poll before GET_STATUS reports it, when switching from the quick
+  // menu -- would bring the panel back on this one in between.
+  const reason: Suppression | null =
+    lastSuppression === "unrecognized"
+      ? "unrecognized"
+      : suppressionFor({
+          verdict: logTail.verdict(),
+          statusGame: status.game,
+          sessionAgeMs: sessionStartedAt ? now - sessionStartedAt.getTime() : 0,
+          cheevosEnabled: retroarchSettings?.cheevosEnabled ?? null,
+          emptySet: setIsEmpty,
+        });
+
+  // The grace ran out with rcheevos still silent. Worth a line: the panel now
+  // shows on a doubt, and a log format that changed would look exactly like this.
+  const graceExpired =
+    lastSuppression === "identifying" &&
+    reason === null &&
+    logTail.verdict().kind === "identifying";
+  if (graceExpired) {
+    log(
+      `rcheevos had not identified ${status.game} after ${IDENTIFY_GRACE_MS} ms; ` +
+        "showing the panel rather than hiding it on a guess",
+    );
+  }
+  lastSuppression = reason;
+
+  if (reason === null) return false;
+  if (liveGameId !== null) {
+    live.clear();
+    liveGameId = null;
+  }
+  await publish(suppressedState(status, reason));
+  return true;
+}
+
 async function tick(signal: AbortSignal): Promise<void> {
   const now = Date.now();
 
@@ -888,6 +1002,7 @@ async function tick(signal: AbortSignal): Promise<void> {
     lastStatus = await getStatus(config.commandPort);
     // One stat() in the steady state; only re-parsed when the file moves.
     const settings = await readRetroarchSettings(config.retroarchConfigPaths);
+    retroarchSettings = settings;
     hardcoreMode = settings.hardcore;
     connectCredentials =
       settings.cheevosUsername && settings.cheevosToken
@@ -904,6 +1019,8 @@ async function tick(signal: AbortSignal): Promise<void> {
     sessionStartedAt = null;
     sessionKey = "";
     gameIdBeforeSession = null;
+    setIsEmpty = false;
+    lastSuppression = null;
     if (liveGameId !== null) {
       live.clear();
       liveGameId = null;
@@ -939,13 +1056,17 @@ async function tick(signal: AbortSignal): Promise<void> {
       pendingUnlocks = [];
       lastCounters = null;
       burstUntil = 0;
+      setIsEmpty = false;
+      lastSuppression = null;
       // The previous game's definitions describe different memory entirely.
       live.clear();
       liveGameId = null;
       // A timestamped log is created fresh at every RetroArch launch. Waiting
       // out the recheck interval would leave the tap blind for up to 30 s at the
-      // exact moment a session starts, so re-resolve on the next tick.
+      // exact moment a session starts -- and rcheevos says whether RA knows this
+      // ROM within a second or two of the load -- so re-resolve right now.
       nextLogPathCheckAt = 0;
+      if (retroarchSettings) await refreshLogPath(retroarchSettings, now);
       // Refresh RA promptly rather than waiting out the current interval.
       nextSummaryAllowedAt = 0;
       nextSentinelAllowedAt = 0;
@@ -957,11 +1078,19 @@ async function tick(signal: AbortSignal): Promise<void> {
   // the server to an unlock the player has already seen on screen.
   await drainLogTail();
 
+  // Before any RA call: a game RA has nothing for must cost nothing.
+  if (status.kind === "playing" && (await suppressIfPointless(status, now))) return;
+
   await runApiTasks(status, signal);
 
   await refreshLive(status, now, signal);
 
   const state = buildState(status);
+
+  if (status.kind === "playing" && !setIsEmpty && setKnownEmpty(state)) {
+    setIsEmpty = true;
+    if (await suppressIfPointless(status, now)) return;
+  }
 
   // Still waiting on RA to register the current game: come back in seconds, not
   // a minute. Without this the "syncing" placeholder lingered far too long.

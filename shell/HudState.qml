@@ -68,8 +68,9 @@ Singleton {
 
   readonly property var live: liveMatches ? liveData : null
   // Visibility is keyed off contentLoaded, not retroarchRunning: no HUD while
-  // the user is sitting in the RetroArch menus.
-  readonly property bool active: hasData && data.contentLoaded === true
+  // the user is sitting in the RetroArch menus. Nor while a game RetroAchievements
+  // has nothing for is loaded -- an unknown ROM, an empty set (`suppressed`).
+  readonly property bool active: hasData && data.contentLoaded === true && !data.suppressed
   readonly property bool stale: hasData && data.stale === true
 
   readonly property var game: hasData && data.game ? data.game : null
@@ -182,7 +183,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 9) return parsed;
+      if (parsed && parsed.schemaVersion === 10) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

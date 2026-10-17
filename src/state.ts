@@ -9,6 +9,7 @@ import {
   type UserSummary,
 } from "./ra-api.ts";
 import { NO_MISSABLES, type HudMissables } from "./missables.ts";
+import type { Suppression } from "./suppression.ts";
 import type { Config } from "./config.ts";
 
 /**
@@ -22,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export type HudAchievement = {
   id: number | null;
@@ -237,7 +238,7 @@ export type HudState = {
   /**
    * True only when a game is actually loaded. The panel keys its visibility off
    * this, not off `retroarchRunning`: sitting in the RetroArch menus must not
-   * put a HUD on screen.
+   * put a HUD on screen. See also `suppressed`.
    */
   contentLoaded: boolean;
   /** How contentLoaded was determined, for debugging. */
@@ -259,6 +260,12 @@ export type HudState = {
    * The panel warns instead of confidently showing the wrong game.
    */
   syncing: boolean;
+  /**
+   * Non-null when a game is loaded but RetroAchievements has nothing for it --
+   * an unknown ROM, an empty set, achievements switched off. The panel stays
+   * hidden, exactly as in the menus. See `src/suppression.ts`.
+   */
+  suppressed: Suppression | null;
   /** True when the last poll failed and these values are the previous good ones. */
   stale: boolean;
   /**
@@ -461,6 +468,7 @@ export function toSlowState(
     contentLoaded: state.contentLoaded,
     detection: state.detection,
     syncing: state.syncing,
+    suppressed: state.suppressed,
     stale: state.stale,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
@@ -579,6 +587,8 @@ export function toHudState(
     detection: presence.detection,
     session: presence.session,
     syncing: presence.syncing,
+    // Decided in main.ts, from signals the RA payload does not carry.
+    suppressed: null,
     stale: false,
     // Only fall back to the unlock heuristic when retroarch.cfg had no answer.
     hardcore: presence.hardcore ?? (awarded?.NumAchievedHardcore ?? 0) > 0,
@@ -887,6 +897,7 @@ export function slowFingerprint(state: HudState): string {
     running: state.retroarchRunning,
     content: state.contentLoaded,
     syncing: state.syncing,
+    suppressed: state.suppressed,
     game: state.game?.id ?? null,
     progress: state.progress,
     recent: state.recent.map((a) => `${a.id}:${a.unlockedAt}`),

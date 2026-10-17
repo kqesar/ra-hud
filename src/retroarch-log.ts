@@ -184,6 +184,115 @@ export function parseRcheevosEvents(chunk: string): LogEvents {
   return { unlocks: parseUnlockLines(chunk), leaderboards: parseLeaderboardLines(chunk) };
 }
 
+/**
+ * What rcheevos concluded about the content currently loaded.
+ *
+ * A state, not an event: the daemon needs the *latest* verdict whenever it asks,
+ * and the line that carries it is routinely written before the daemon has
+ * attached to a freshly created log file. See `createLogTail`.
+ *
+ * It is the only generic answer to "does RetroAchievements know this ROM?". A
+ * randomizer seed, a hack, a prototype or a bad dump all hash to something RA has
+ * never seen, and nothing else says so: the web API simply keeps describing the
+ * previous game.
+ */
+export type RcheevosVerdict =
+  /** No log, nothing seen yet, or the content was unloaded. Callers must not act on it. */
+  | { kind: "unknown" }
+  /** rcheevos is hashing the content and asking RA about it. */
+  | { kind: "identifying"; content: string | null }
+  /** RA knows the hash. */
+  | { kind: "identified"; gameId: number; content: string | null }
+  /** RA does not know the hash. */
+  | { kind: "unrecognized"; content: string | null };
+
+export const UNKNOWN_VERDICT: RcheevosVerdict = { kind: "unknown" };
+
+/**
+ * The lines that carry the verdict, observed in RetroArch 1.22.2 (bsnes-mercury,
+ * an ALttP randomizer seed next to the original cartridge):
+ *
+ *   Identifying game: 2097152 bytes at 0x12008680 (/roms/alttpr - seed.sfc)
+ *   Identified game: 355 "The Legend of Zelda: A Link to the Past" (<md5>)
+ *   Load failed (-29): Unknown game
+ *   Game not recognized, pausing hardcore
+ *   Unloading game 0
+ *
+ * "Unknown game" is rcheevos' wording and "Game not recognized" RetroArch's;
+ * matching either keeps the verdict alive if one of the two is reworded. Any
+ * other load failure (no network, RA down) says nothing about the ROM, so it
+ * resets to unknown rather than condemning a game RA may well know.
+ */
+const IDENTIFYING = /\bIdentifying game:\s*(.*?)\s*$/;
+/** The buffer form wraps the path in parentheses; the path itself may contain some. */
+const IDENTIFYING_BUFFER = /^\d+ bytes at \S+ \((.*)\)$/;
+const IDENTIFIED = /\bIdentified game:\s*(\d+)\b/;
+const UNRECOGNIZED = /\bUnknown game\b|\bGame not recognized\b/;
+const LOAD_FAILED = /\bLoad failed\b/;
+const UNLOADING = /\bUnloading game\b/;
+
+function contentPath(raw: string | undefined): string | null {
+  const text = raw?.trim() ?? "";
+  const path = IDENTIFYING_BUFFER.exec(text)?.[1] ?? text;
+  return path === "" || path === "(null)" ? null : path;
+}
+
+function contentOf(verdict: RcheevosVerdict): string | null {
+  return verdict.kind === "unknown" ? null : verdict.content;
+}
+
+function nextVerdict(verdict: RcheevosVerdict, line: string): RcheevosVerdict {
+  const identifying = IDENTIFYING.exec(line);
+  if (identifying) return { kind: "identifying", content: contentPath(identifying[1]) };
+
+  const identified = IDENTIFIED.exec(line);
+  if (identified) {
+    const gameId = validId(identified[1]);
+    return gameId === null ? verdict : { kind: "identified", gameId, content: contentOf(verdict) };
+  }
+
+  // Before LOAD_FAILED: the rcheevos line is "Load failed (-29): Unknown game".
+  if (UNRECOGNIZED.test(line)) return { kind: "unrecognized", content: contentOf(verdict) };
+  if (LOAD_FAILED.test(line) || UNLOADING.test(line)) return UNKNOWN_VERDICT;
+  return verdict;
+}
+
+/**
+ * Fold a block of complete log lines into the verdict.
+ *
+ * Pure, like the parsers above, and for the same reason: it is the part a
+ * RetroArch update is most likely to break.
+ */
+export function applyGameLines(verdict: RcheevosVerdict, chunk: string): RcheevosVerdict {
+  for (const line of chunk.split("\n")) {
+    if (line.includes("[RCHEEVOS]")) verdict = nextVerdict(verdict, line);
+  }
+  return verdict;
+}
+
+/**
+ * Does this verdict describe the content `GET_STATUS` reports?
+ *
+ * The log and the command interface are two independent channels, and a verdict
+ * read off a log is only worth anything once it is tied to the session on screen.
+ * A prefix test, because `GET_STATUS` does not escape commas: it reported
+ * `Legend of Zelda` for `Legend of Zelda, The - A Link to the Past (USA)`, and the
+ * daemon's parser splits on the comma. Both halves of an archive path
+ * (`set.zip#rom.sfc`) are tried, since which one RetroArch names is not something
+ * this code should depend on.
+ *
+ * No path to compare (an unfamiliar log shape) or no name from `GET_STATUS`:
+ * trust the order of the lines, which is right unless the two channels race.
+ */
+export function verdictMatchesContent(verdict: RcheevosVerdict, statusGame: string): boolean {
+  if (verdict.kind === "unknown") return false;
+  const wanted = statusGame.trim();
+  if (verdict.content === null || wanted === "") return true;
+  return verdict.content
+    .split("#")
+    .some((part) => part.slice(part.lastIndexOf("/") + 1).startsWith(wanted));
+}
+
 /** Filename RetroArch uses when `log_to_file_timestamp` is off. */
 const FIXED_LOG_NAME = "retroarch.log";
 const TIMESTAMPED_LOG = /^retroarch__.*\.log$/;
@@ -239,9 +348,48 @@ export type LogTail = {
    * changes when RetroArch rotates a timestamped log) or null to detach.
    */
   poll(path: string | null): Promise<LogEvents>;
+  /** rcheevos' latest verdict on the loaded content, as of the last poll. */
+  verdict(): RcheevosVerdict;
 };
 
 const NO_EVENTS: LogEvents = { unlocks: [], leaderboards: [] };
+
+const NEWLINE = 0x0a;
+
+/**
+ * The verdict already written to a file the tail is only now attaching to, and
+ * where the complete lines end.
+ *
+ * Only the verdict is taken from this backlog -- unlocks in it are history and
+ * must not be replayed. It cannot be skipped like they are, though: rcheevos
+ * settles a ROM a second or two after it loads, and the daemon attaches to a
+ * new timestamped log about as late (2.1 s in the session that motivated this),
+ * so starting at the end routinely missed the one line that mattered.
+ */
+async function readBacklogVerdict(
+  path: string,
+  size: number,
+): Promise<{ verdict: RcheevosVerdict; end: number }> {
+  const start = Math.max(0, size - MAX_CHUNK);
+  const buffer = Buffer.allocUnsafe(size - start);
+  let handle;
+  try {
+    handle = await open(path, "r");
+    await handle.read(buffer, 0, buffer.length, start);
+  } catch {
+    return { verdict: UNKNOWN_VERDICT, end: size };
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+
+  // Whole lines only: a window starting mid-file opens on a fragment, and a
+  // line still being written is left for the next poll to read in one piece.
+  const last = buffer.lastIndexOf(NEWLINE);
+  if (last === -1) return { verdict: UNKNOWN_VERDICT, end: size };
+  const first = start > 0 ? buffer.indexOf(NEWLINE) + 1 : 0;
+  const text = first <= last ? buffer.subarray(first, last).toString("utf8") : "";
+  return { verdict: applyGameLines(UNKNOWN_VERDICT, text), end: start + last + 1 };
+}
 
 export function createLogTail(): LogTail {
   let current: string | null = null;
@@ -249,18 +397,23 @@ export function createLogTail(): LogTail {
   let ino = -1;
   let carry = "";
   let decoder = new StringDecoder("utf8");
+  let verdict: RcheevosVerdict = UNKNOWN_VERDICT;
 
   function rewind(): void {
     offset = 0;
     carry = "";
     decoder = new StringDecoder("utf8");
+    verdict = UNKNOWN_VERDICT;
   }
 
   return {
+    verdict: () => verdict,
+
     async poll(path: string | null): Promise<LogEvents> {
       if (!path) {
         current = null;
         offset = -1;
+        verdict = UNKNOWN_VERDICT;
         return NO_EVENTS;
       }
 
@@ -270,6 +423,7 @@ export function createLogTail(): LogTail {
         ino = -1;
         carry = "";
         decoder = new StringDecoder("utf8");
+        verdict = UNKNOWN_VERDICT;
       }
 
       let size: number;
@@ -281,14 +435,18 @@ export function createLogTail(): LogTail {
       } catch {
         // Not created yet, or removed. Re-attach from scratch when it returns.
         offset = -1;
+        verdict = UNKNOWN_VERDICT;
         return NO_EVENTS;
       }
 
       // First sight of this file: start at the end. Replaying a session that
-      // already happened would resurrect old unlocks as if they were fresh.
+      // already happened would resurrect old unlocks as if they were fresh. The
+      // verdict is the exception -- it is state, not an event.
       if (offset < 0) {
-        offset = size;
+        const backlog = await readBacklogVerdict(path, size);
+        offset = backlog.end;
         ino = inode;
+        verdict = backlog.verdict;
         return NO_EVENTS;
       }
 
@@ -325,7 +483,9 @@ export function createLogTail(): LogTail {
 
       carry = text.slice(lastBreak + 1);
       if (carry.length > MAX_CARRY) carry = "";
-      return parseRcheevosEvents(text.slice(0, lastBreak));
+      const lines = text.slice(0, lastBreak);
+      verdict = applyGameLines(verdict, lines);
+      return parseRcheevosEvents(lines);
     },
   };
 }

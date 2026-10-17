@@ -207,3 +207,195 @@ test("detaching and a vanished file are both harmless", async () => {
     leaderboards: [],
   });
 });
+
+// ---------------------------------------------------------------------------
+// rcheevos' verdict on the loaded content
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether RetroAchievements knows the ROM at all. These are the lines of two
+ * real sessions from RetroArch 1.22.2 -- an ALttP randomizer seed and the
+ * original cartridge -- trimmed to what the verdict reads.
+ */
+import {
+  applyGameLines,
+  UNKNOWN_VERDICT,
+  verdictMatchesContent,
+} from "./retroarch-log.ts";
+
+const RANDO_PATH = "/roms/alttpr/alttpr - Daily Challenge_ Oct 16, 2026_eM43RgZ4Gj.sfc";
+const RANDO_SESSION = [
+  "[INFO] [RCHEEVOS] Load started, hardcore active",
+  `[INFO] [RCHEEVOS] Identifying game: 2097152 bytes at 0x12008680 (${RANDO_PATH})`,
+  "[INFO] [RCHEEVOS] Generated hash 0123456789abcdef0123456789abcdef",
+  "[INFO] [RCHEEVOS] Fetching data for hash 0123456789abcdef0123456789abcdef",
+  "[INFO] [RCHEEVOS] Load failed (-29): Unknown game",
+  "[INFO] [RCHEEVOS] Game not recognized, pausing hardcore",
+  "[INFO] [RCHEEVOS] Hardcore disabled",
+].join("\n");
+
+const CART_PATH =
+  "/roms/snes/Legend of Zelda, The - A Link to the Past (USA).zip" +
+  "#Legend of Zelda, The - A Link to the Past (USA).sfc";
+const CART_SESSION = [
+  `[INFO] [RCHEEVOS] Identifying game: 1048576 bytes at 0x7fd3cc93a010 (${CART_PATH})`,
+  '[INFO] [RCHEEVOS] Identified game: 355 "The Legend of Zelda: A Link to the Past" ' +
+    "(0123456789abcdef0123456789abcdef)",
+  "[INFO] [RCHEEVOS] Starting session for game 355",
+  "[INFO] [RCHEEVOS] Game 355 loaded, hardcore enabled",
+].join("\n");
+
+test("a randomizer seed is unrecognized, and the verdict keeps its path", () => {
+  deepStrictEqual(applyGameLines(UNKNOWN_VERDICT, RANDO_SESSION), {
+    kind: "unrecognized",
+    content: RANDO_PATH,
+  });
+});
+
+test("the original cartridge is identified, archive path and parentheses intact", () => {
+  deepStrictEqual(applyGameLines(UNKNOWN_VERDICT, CART_SESSION), {
+    kind: "identified",
+    gameId: 355,
+    content: CART_PATH,
+  });
+});
+
+test("between the hash and RA's answer, the content is still being identified", () => {
+  const halfway = RANDO_SESSION.split("\n").slice(0, 4).join("\n");
+  deepStrictEqual(applyGameLines(UNKNOWN_VERDICT, halfway), {
+    kind: "identifying",
+    content: RANDO_PATH,
+  });
+});
+
+test("either wording of an unknown ROM is enough on its own", () => {
+  // One comes from rcheevos, the other from RetroArch: a rewording of one must
+  // not bring the panel back on every randomizer seed.
+  for (const line of [
+    "[INFO] [RCHEEVOS] Load failed (-29): Unknown game",
+    "[INFO] [RCHEEVOS] Game not recognized, pausing hardcore",
+  ]) {
+    strictEqual(applyGameLines(UNKNOWN_VERDICT, line).kind, "unrecognized", line);
+  }
+});
+
+test("a load that failed for another reason says nothing about the ROM", () => {
+  // No network, RA down: the game may well be known. Never hide on that.
+  const verdict = applyGameLines(
+    UNKNOWN_VERDICT,
+    `[INFO] [RCHEEVOS] Identifying game: 2097152 bytes at 0x1 (${RANDO_PATH})\n` +
+      "[INFO] [RCHEEVOS] Load failed (-16): Could not connect to server",
+  );
+  deepStrictEqual(verdict, UNKNOWN_VERDICT);
+});
+
+test("unloading the content forgets the verdict", () => {
+  const verdict = applyGameLines(
+    UNKNOWN_VERDICT,
+    `${RANDO_SESSION}\n[INFO] [RCHEEVOS] Unloading game 0`,
+  );
+  deepStrictEqual(verdict, UNKNOWN_VERDICT);
+});
+
+test("the next content's identification replaces the previous verdict", () => {
+  const verdict = applyGameLines(
+    UNKNOWN_VERDICT,
+    `${RANDO_SESSION}\n[INFO] [RCHEEVOS] Unloading game 0\n${CART_SESSION}`,
+  );
+  strictEqual(verdict.kind, "identified");
+});
+
+test("lines from other subsystems are ignored", () => {
+  deepStrictEqual(
+    applyGameLines(UNKNOWN_VERDICT, "[INFO] [Core] Unknown game controller mapping"),
+    UNKNOWN_VERDICT,
+  );
+});
+
+test("GET_STATUS cuts the name at the first comma; the verdict still matches", () => {
+  const verdict = applyGameLines(UNKNOWN_VERDICT, RANDO_SESSION);
+  // Both names were observed in the daemon's journal for these exact ROMs.
+  strictEqual(verdictMatchesContent(verdict, "alttpr - Daily Challenge_ Oct 16"), true);
+  strictEqual(
+    verdictMatchesContent(applyGameLines(UNKNOWN_VERDICT, CART_SESSION), "Legend of Zelda"),
+    true,
+  );
+});
+
+test("a verdict about other content does not match", () => {
+  const verdict = applyGameLines(UNKNOWN_VERDICT, RANDO_SESSION);
+  strictEqual(verdictMatchesContent(verdict, "Legend of Zelda"), false);
+});
+
+test("with nothing to compare, the order of the lines is trusted", () => {
+  strictEqual(verdictMatchesContent({ kind: "unrecognized", content: null }, "X"), true);
+  strictEqual(verdictMatchesContent({ kind: "unrecognized", content: RANDO_PATH }, ""), true);
+  strictEqual(verdictMatchesContent(UNKNOWN_VERDICT, "X"), false);
+});
+
+test("the tail reads the verdict already in a file, without replaying its unlocks", async () => {
+  const path = await scratchLog();
+  // Written before the daemon attached -- the case that made this necessary.
+  await appendFile(
+    path,
+    `${RANDO_SESSION}\n[INFO] [RCHEEVOS] Awarding achievement 111: Old News\n`,
+  );
+
+  const tail = createLogTail();
+  deepStrictEqual(await tail.poll(path), { unlocks: [], leaderboards: [] });
+  strictEqual(tail.verdict().kind, "unrecognized");
+
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("the tail follows the verdict as new content loads", async () => {
+  const path = await scratchLog();
+  const tail = createLogTail();
+  await tail.poll(path);
+  strictEqual(tail.verdict().kind, "unknown");
+
+  await appendFile(path, `${RANDO_SESSION}\n`);
+  await tail.poll(path);
+  strictEqual(tail.verdict().kind, "unrecognized");
+
+  await appendFile(path, `[INFO] [RCHEEVOS] Unloading game 0\n${CART_SESSION}\n`);
+  await tail.poll(path);
+  deepStrictEqual(tail.verdict(), { kind: "identified", gameId: 355, content: CART_PATH });
+
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("a relaunch or a detach forgets the verdict", async () => {
+  const path = await scratchLog();
+  await appendFile(path, `${RANDO_SESSION}\n`);
+  const tail = createLogTail();
+  await tail.poll(path);
+  strictEqual(tail.verdict().kind, "unrecognized");
+
+  // RetroArch truncates the fixed-name log at launch.
+  await writeFile(path, "[INFO] [RCHEEVOS] Load started, hardcore active\n", "utf8");
+  await tail.poll(path);
+  strictEqual(tail.verdict().kind, "unknown");
+
+  await appendFile(path, `${RANDO_SESSION}\n`);
+  await tail.poll(path);
+  await tail.poll(null);
+  strictEqual(tail.verdict().kind, "unknown");
+
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
+
+test("a line still being written at attach is read whole on the next poll", async () => {
+  const path = await scratchLog();
+  await appendFile(path, "[INFO] [RCHEEVOS] Load failed (-29): Unkn");
+
+  const tail = createLogTail();
+  await tail.poll(path);
+  strictEqual(tail.verdict().kind, "unknown");
+
+  await appendFile(path, "own game\n");
+  await tail.poll(path);
+  strictEqual(tail.verdict().kind, "unrecognized");
+
+  await rm(join(path, ".."), { recursive: true, force: true });
+});
