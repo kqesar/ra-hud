@@ -229,6 +229,20 @@ let setIsEmpty = false;
 let lastSuppression: Suppression | null = null;
 
 /**
+ * Leaderboard standings owed for the loaded game: when, and how many tries in.
+ *
+ * Deferred rather than fetched with the game. A game load already fires the
+ * summary, the counters, the set and the medians at once, and the standings'
+ * two requests on top were the ones RA answered 429 to -- three times in a week,
+ * each at a session start. Nothing needs them that early: they decorate a
+ * leaderboard clock, and an attempt rarely starts in a game's first seconds.
+ */
+let standingsDue: { gameId: number; at: number; attempt: number } | null = null;
+const STANDINGS_DELAY_MS = 10_000;
+/** One entry per retry after a failure; past the last, the game goes without. */
+const STANDINGS_RETRY_MS = [30_000, 120_000];
+
+/**
  * Fetch RA's view of this game's leaderboards: the #1 on each, and the player's
  * own best and rank.
  *
@@ -236,22 +250,38 @@ let lastSuppression: Suppression | null = null;
  * people's schedules rather than the player's, so putting them on a poll would
  * be spending requests to watch paint dry.
  *
- * Never fatal, and never retried on a schedule: the timers worked before this
- * existed and work without it. A game with no leaderboards at all costs two
- * small requests, once.
+ * Never fatal: the timers worked before this existed and work without it. A
+ * failure is retried a bounded number of times, a 429 no sooner than the
+ * throttle floor the rest of the daemon observes. A game with no leaderboards at
+ * all costs two small requests, once.
  */
-async function refreshStandings(gameId: number, signal?: AbortSignal): Promise<void> {
+async function refreshStandings(
+  due: { gameId: number; attempt: number },
+  signal?: AbortSignal,
+): Promise<void> {
   if (!config.leaderboards) return;
+  const { gameId, attempt } = due;
   try {
     const [game, user] = await Promise.all([
       fetchGameLeaderboards(config, gameId, signal),
       fetchUserGameLeaderboards(config, gameId, signal),
     ]);
+    // The requests were out for a while; another game may have loaded since.
+    if (liveGameId !== gameId) return;
     const standings = mergeStandings(game, user);
     live.setStandings(standings);
     if (standings.size > 0) log(`leaderboard standings: ${standings.size} board(s) for game ${gameId}`);
   } catch (error) {
-    log(`leaderboard standings unavailable for game ${gameId}: ${(error as Error).message}`);
+    const throttled = error instanceof RaApiError && error.status === 429;
+    const retryIn = STANDINGS_RETRY_MS[attempt];
+    // Not when a submission has asked for a fresh fetch in the meantime.
+    const retry = retryIn !== undefined && liveGameId === gameId && standingsDue === null;
+    const delay = Math.max(retryIn ?? 0, throttled ? THROTTLED_BACKOFF_MS : 0);
+    if (retry) standingsDue = { gameId, at: Date.now() + delay, attempt: attempt + 1 };
+    log(
+      `leaderboard standings unavailable for game ${gameId}: ${(error as Error).message}` +
+        (retry ? `; retrying in ${delay / 1000} s` : ""),
+    );
   }
 }
 
@@ -660,7 +690,9 @@ async function drainLogTail(): Promise<void> {
     }
     // A submission is the one moment the player's own rank can have moved, and
     // seeing it move is half the reward.
-    if (submitted && liveGameId !== null) void refreshStandings(liveGameId);
+    if (submitted && liveGameId !== null) {
+      standingsDue = { gameId: liveGameId, at: Date.now(), attempt: 0 };
+    }
   }
 
   if (events.unlocks.length === 0) return;
@@ -771,9 +803,15 @@ async function refreshLive(
     liveGameId = gameId;
     history?.noteSessionGame(gameId);
     await live.setGame(gameId, connectCredentials, signal);
+    standingsDue = { gameId, at: now + STANDINGS_DELAY_MS, attempt: 0 };
+  }
+
+  if (standingsDue !== null && standingsDue.gameId === liveGameId && now >= standingsDue.at) {
+    const due = standingsDue;
+    standingsDue = null;
     // Not awaited: the timers must start the instant the log says so, and a
     // standing that lands a second later simply appears on the next publish.
-    void refreshStandings(gameId, signal);
+    void refreshStandings(due, signal);
   }
 
   if (status.paused !== lastPausedState) {

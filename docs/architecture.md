@@ -877,6 +877,13 @@ players' schedules rather than yours, so polling them would be spending requests
 to watch paint dry; a submission is the one moment your own rank can have moved,
 and watching it move is half the reward.
 
+The per-game fetch waits **10 s after the game loads** rather than riding the
+load itself, which is a burst already (see *429 is a signal, not a blip*). A
+failure is retried twice, after 30 s and 2 min — a 429 no sooner than the
+five-minute throttle floor — and then the game goes without: the clocks run the
+same, minus the record next to them. A result that lands after another game has
+loaded is dropped rather than applied to it.
+
 Three details that are easy to get wrong:
 
 - **Always render `FormattedScore`.** RA formats per board — `TIME` counts
@@ -1680,6 +1687,13 @@ HTTP 429 on `API_GetGameProgression` during development. Retrying that on the
 ordinary backoff curve — which starts at one poll interval — is how a brief
 throttle becomes a sustained one, so `RaApiError` carries the status code and a
 429 gets a five-minute floor regardless of how few failures preceded it.
+
+Bursts count too. A game load fires up to seven requests within half a second —
+the summary (with the console icons and the library breakdown when those are
+due), the counters, the set, the medians when uncached, and the two standings
+calls. The standings, last in that burst, drew a 429 three times in one week,
+each at a session start; they now wait 10 s (see *Standings*), which spreads the
+load over two moments without delaying anything the panel shows first.
 
 The practical consequence for anything added from here: **caching is mandatory,
 not an optimisation.** Both on-disk caches (the Connect patch, the progression
