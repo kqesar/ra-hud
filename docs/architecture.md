@@ -222,6 +222,13 @@ words and would otherwise be judged the same game. `pnpm test` covers this.
 While syncing, the API is polled every 3 s instead of 60 s, so the placeholder is
 replaced the moment RA agrees.
 
+The live layer waits on the same signal, read off a state published **for this
+session**. It used to read the previous publish, which on a session's first tick
+still describes the menu or the last game and says `syncing: false` — so the
+previous game's logic ran against the new game's memory until RA caught up, and
+its id was written into the session log. On a ROM RA does not know, that lasted
+the whole sitting.
+
 ### Measured latency
 
 From launching a ROM to correct data on screen: **~5.5 s**, of which ~0.7 s is

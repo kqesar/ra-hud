@@ -643,6 +643,25 @@ function reconcilePending(): void {
 }
 
 /**
+ * The RA game id, once the summary is known to describe *this* session's game.
+ *
+ * Read off the last published state because that is where `syncing` is decided.
+ * It has to be this session's state, though: on a session's first tick the last
+ * publish still describes the menu or the previous game, says `syncing: false`,
+ * and `LastGameID` is still the previous game. Trusting it loaded the previous
+ * game's logic against the new game's memory for as long as RA took to catch
+ * up -- forever on a ROM RA does not know -- and wrote that wrong id into the
+ * session log.
+ */
+function caughtUpGameId(): number | null {
+  const published = lastPublished;
+  if (!published || published.syncing || !published.session) return null;
+  if (!sessionStartedAt) return null;
+  if (published.session.startedAt !== sessionStartedAt.toISOString()) return null;
+  return lastSummary?.LastGameID ?? null;
+}
+
+/**
  * The RAM-driven half: live rich presence, progress trackers, leaderboard clocks.
  *
  * Gated exactly like the sentinel -- nothing in emulated RAM can move while the
@@ -661,7 +680,7 @@ async function refreshLive(
   // Which game the definitions must describe. The RA id only becomes known once
   // the summary has caught up with the session, which is why this is not done at
   // session start.
-  const gameId = lastPublished?.syncing === false ? (lastSummary?.LastGameID ?? null) : null;
+  const gameId = caughtUpGameId();
   if (gameId !== null && gameId !== liveGameId) {
     liveGameId = gameId;
     history?.noteSessionGame(gameId);
