@@ -225,6 +225,45 @@ words and would otherwise be judged the same game. `pnpm test` covers this.
 While syncing, the API is polled every 3 s instead of 60 s, so the placeholder is
 replaced the moment RA agrees.
 
+**With the log tap, rcheevos' own id settles it.** rcheevos asks RA which game
+the ROM's hash belongs to a second or two after load, and logs the answer
+(`Identified game: 355 "…"`); the summary names the game only once RA has
+registered the session. Same server, same answer, earlier. When the log holds an
+id for the content on screen (`src/main.ts`, `identifiedGameId`):
+
+- the summary counts as current exactly when its `LastGameID` is that id — the
+  title and timestamp heuristics are bypassed;
+- until then, the panel describes the game from `API_GetGameInfoAndUserProgress`,
+  fetched by that id, instead of waiting (`withGameFromProgress` in
+  `src/state.ts`). Counters and recent unlocks are derived from its achievement
+  list; on game 355 they matched the summary's `Awarded` and
+  `RecentAchievements` exactly. Rich presence stays empty until the local
+  evaluator has a string, because the summary's copy describes the previous
+  game;
+- the live layer, the session log's `game_id` and every per-game RA call use that
+  id from the start.
+
+Without the log, or while its verdict concerns other content, everything above
+falls back to the summary heuristics unchanged.
+
+```mermaid
+flowchart TD
+    S{"log: identified N<br/>for this content?"}
+    S -->|no| H{"title match, id moved on,<br/>or fresh rich presence?"}
+    H -->|yes| CU["summary path"]
+    H -->|no| SY["syncing placeholder"]
+    S -->|yes| L{"summary LastGameID = N?"}
+    L -->|yes| CU
+    L -->|no| P{"payload for N<br/>in hand?"}
+    P -->|yes| GP["payload path:<br/>game, counters, recent from N's set"]
+    P -->|no| SY
+```
+
+The rich-presence oracle only hears the summary while it describes the game the
+live layer is loaded for. The live layer can now start before RA has registered
+the session, and the previous game's string would otherwise count against a
+correct evaluator.
+
 The live layer waits on the same signal, read off a state published **for this
 session**. It used to read the previous publish, which on a session's first tick
 still describes the menu or the last game and says `syncing: false` — so the
@@ -235,9 +274,13 @@ the whole sitting.
 ### Measured latency
 
 From launching a ROM to correct data on screen: **~5.5 s**, of which ~0.7 s is
-RetroArch starting and ~4.6 s is the RA server registering the session. Only the
-last part dominates and it is not ours to optimise — hence showing RetroArch's
-own ROM name immediately rather than waiting for RA to confirm it.
+RetroArch starting and ~4.6 s is the RA server registering the session. That
+figure predates the log's id: with the tap on, the wait becomes rcheevos' own
+identification — the same ~1–3 s as the `unrecognized` verdict below — plus one
+`API_GetGameInfoAndUserProgress` round trip, **not yet measured end to end**.
+Without the tap, the 4.6 s still dominates and is not ours to optimise — hence
+showing RetroArch's own ROM name immediately rather than waiting for RA to
+confirm it.
 
 ### Content RetroAchievements has nothing for
 
@@ -256,7 +299,7 @@ as in the menus. A suppressed session makes no RA call and reads no memory
 |---|---|---|
 | `identifying` | rcheevos has hashed the ROM and is asking RA | at load, for 10 s at most |
 | `unrecognized` | `Load failed (…): Unknown game` or `Game not recognized` | ~1–3 s after load |
-| `no-achievements` | RA's set for this session's game is empty | once `syncing` clears, ~5 s |
+| `no-achievements` | RA's set for this session's game is empty | with the log's id, once that set arrives; else once `syncing` clears, ~5 s |
 | `achievements-off` | `cheevos_enable = "false"`, and no verdict for this content | at load |
 
 **The signal is rcheevos' own verdict**, read from the log. It is the only
@@ -966,7 +1009,8 @@ without parsing, and the only consumer is that file.
 which is up to a couple of minutes before RA agrees on *which* game that is —
 that lag is the whole reason `syncing` exists. Recording the id held at that
 moment would label the session with the previous game, so the column is filled in
-exactly once, later.
+exactly once, later: from rcheevos' identification when the log has one, else
+once the summary has caught up. A ROM RA does not know keeps it null.
 
 `attempt` carries the value twice. `value` is RA's own figure in whatever unit
 the board uses; `value_ms` is the same figure in milliseconds, and only exists
@@ -1861,16 +1905,23 @@ the core's aspect ratio changes.
   does not know the ROM: the panel sits on its syncing placeholder for the whole
   sitting, polling the summary every 3 s, as it always did. See *Content
   RetroAchievements has nothing for*.
-- **An empty set is only known through RA.** `no-achievements` lands once
-  `syncing` clears, ~5 s after load, and relies on RA registering a session for a
-  game with no achievement. A set made only of leaderboards is hidden too.
+- **An empty set is only known through RA.** `no-achievements` lands once RA's
+  set for the session's game has arrived: right after rcheevos' identification
+  with the log tap, otherwise once `syncing` clears, ~5 s after load — and then
+  it relies on RA registering a session for a game with no achievement. A set
+  made only of leaderboards is hidden too.
 - **`cheevos_enable` is read from the file**, which RetroArch rewrites on exit
   only: switching achievements off in the menu takes effect at the next launch.
   Switching them on is seen at once, through rcheevos' own verdict.
 - **Roman numerals defeat the sequel guard.** Title matching compares digits, so
   "Final Fantasy IV" and "Final Fantasy II" are not told apart. Harmless in
   practice — the mismatch only delays clearing the `syncing` placeholder until
-  RA's own data catches up.
+  RA's own data catches up — and moot with the log tap, where rcheevos' id
+  replaces the title match.
+- **The payload path has no server rich presence.** Between rcheevos'
+  identification and the summary catching up, the rich-presence line shows only
+  what the local evaluator computes; with `RA_LOCAL_RICH_PRESENCE=false`, or a
+  game without a script, it stays hidden until the next summary poll (≤60 s).
 - **Measured progress is limited to stateless achievements.** Anything rcheevos
   counts frame by frame ("collect 100 rupees") is refused rather than shown
   wrong; on ALttP that is 1 of 16, but on Donkey Kong Country it is 11 of 14 --

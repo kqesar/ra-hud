@@ -643,6 +643,67 @@ export function toHudState(
 }
 
 /**
+ * Describe the game from its own payload, rather than from the user summary.
+ *
+ * The summary only names a game once RA has registered the session, ~4.6 s after
+ * load, while rcheevos logs the game's id a second or two after load. Asked by
+ * that id, `API_GetGameInfoAndUserProgress` already holds everything the summary
+ * would say about the game: the counters and recent unlocks below are derived
+ * from its list, and matched the summary's figures exactly on game 355.
+ *
+ * Rich presence stays empty: the summary's copy describes the previous game, and
+ * the local evaluator replaces it as soon as it has a string of its own.
+ */
+export function withGameFromProgress(
+  state: HudState,
+  game: GameProgress,
+  achievements: HudGameAchievement[],
+  recentCount: number,
+): HudState {
+  const id = game.ID ?? null;
+  const unlocked = achievements.filter((a) => a.unlocked);
+  const hardcore = unlocked.filter((a) => a.hardcore);
+  const points = (list: HudGameAchievement[]) => list.reduce((sum, a) => sum + a.points, 0);
+
+  return {
+    ...state,
+    game: {
+      id,
+      title: game.Title ?? "",
+      console: game.ConsoleName ?? "",
+      boxArtUrl: mediaUrl(game.ImageBoxArt) ?? null,
+      iconUrl: mediaUrl(game.ImageIcon) ?? null,
+      richPresence: "",
+      richPresenceAt: null,
+      richPresenceSource: "server",
+      url: id !== null ? gamePageUrl(id) : null,
+    },
+    progress: {
+      earned: unlocked.length,
+      total: achievements.length,
+      points: points(unlocked),
+      possiblePoints: points(achievements),
+      earnedHardcore: hardcore.length,
+      pointsHardcore: points(hardcore),
+    },
+    recent: unlocked
+      .toSorted((a, b) => (b.unlockedAt ?? "").localeCompare(a.unlockedAt ?? ""))
+      .slice(0, recentCount)
+      .map((a) => ({
+        id: a.id,
+        title: a.title,
+        description: a.description,
+        points: a.points,
+        badgeUrl: a.badgeUrl,
+        unlockedAt: a.unlockedAt,
+        hardcore: a.hardcore,
+      })),
+    // The no-session-yet unlock heuristic would read the previous game's counts.
+    hardcore: state.hardcoreSource === "retroarch-config" ? state.hardcore : hardcore.length > 0,
+  };
+}
+
+/**
  * Aggregate the library into RA's three progression buckets, per console.
  *
  * RA distinguishes softcore "completed" from hardcore "mastered", and likewise

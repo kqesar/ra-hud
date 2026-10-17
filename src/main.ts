@@ -27,7 +27,7 @@ import {
   type RetroarchSettings,
   type RetroArchStatus,
 } from "./retroarch.ts";
-import { createLogTail, resolveLogPath } from "./retroarch-log.ts";
+import { createLogTail, resolveLogPath, verdictMatchesContent } from "./retroarch-log.ts";
 import { LiveLayer } from "./live.ts";
 import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
@@ -44,6 +44,7 @@ import {
   toHudAchievements,
   toHudConsoles,
   toHudState,
+  withGameFromProgress,
   writeLiveState,
   writeSlowState,
   type HudConsole,
@@ -109,6 +110,8 @@ const CONSOLE_ICONS_POLL_MS = 24 * 60 * 60_000;
 let lastSummary: UserSummary | null = null;
 let lastAchievements: HudGameAchievement[] = [];
 let lastAchievementsGameId: number | null = null;
+/** The payload `lastAchievements` came from: the game's header, before the summary has it. */
+let lastGameProgress: GameProgress | null = null;
 /**
  * Median unlock times for the current game, and the game and mode they describe.
  *
@@ -469,10 +472,23 @@ function buildState(status: RetroArchStatus): HudState {
     status.kind === "playing" &&
     titlesLikelyMatch(lastSummary.LastGame?.Title, status.game);
 
-  const raIsCaughtUp = titleMatches || idMovedOn || presenceIsForThisSession;
-  const syncing = contentLoaded && sessionStartedAt !== null && !raIsCaughtUp;
+  // rcheevos' id, when the log has one for this content, settles it outright:
+  // the summary is current exactly when it names that game. Until it does, the
+  // game's own payload -- fetched by that id -- describes it instead, so the
+  // placeholder lasts as long as that one request rather than until RA has
+  // registered the session.
+  const identified = identifiedGameId(status);
+  const raIsCaughtUp =
+    identified !== null
+      ? lastSummary.LastGameID === identified
+      : titleMatches || idMovedOn || presenceIsForThisSession;
+  const payload =
+    identified !== null && !raIsCaughtUp && lastGameProgress?.ID === identified
+      ? lastGameProgress
+      : null;
+  const syncing = contentLoaded && sessionStartedAt !== null && !raIsCaughtUp && payload === null;
 
-  const state = toHudState(lastSummary, config, {
+  const fromSummary = toHudState(lastSummary, config, {
     retroarchRunning: true,
     contentLoaded,
     detection,
@@ -490,6 +506,9 @@ function buildState(status: RetroArchStatus): HudState {
     syncing,
     hardcore: hardcoreMode,
   });
+  const state = payload
+    ? withGameFromProgress(fromSummary, payload, lastAchievements, config.recentCount)
+    : fromSummary;
 
   // Only attach the achievement list when it belongs to the game on screen,
   // otherwise a game change would briefly show the previous game's list.
@@ -691,6 +710,22 @@ function reconcilePending(): void {
 }
 
 /**
+ * The RA id rcheevos identified the loaded content as, or null.
+ *
+ * rcheevos asks RA about the ROM's hash a second or two after load and logs the
+ * answer; the user summary names the game only once RA has registered the
+ * session, ~4.6 s after load. Same server, same answer, earlier -- so wherever
+ * this is known it outranks the summary and every heuristic built on it. Null
+ * without the log tap, or while the log's verdict concerns other content.
+ */
+function identifiedGameId(status: RetroArchStatus): number | null {
+  if (status.kind !== "playing") return null;
+  const verdict = logTail.verdict();
+  if (verdict.kind !== "identified") return null;
+  return verdictMatchesContent(verdict, status.game) ? verdict.gameId : null;
+}
+
+/**
  * The RA game id, once the summary is known to describe *this* session's game.
  *
  * Read off the last published state because that is where `syncing` is decided.
@@ -706,7 +741,10 @@ function caughtUpGameId(): number | null {
   if (!published || published.syncing || published.suppressed || !published.session) return null;
   if (!sessionStartedAt) return null;
   if (published.session.startedAt !== sessionStartedAt.toISOString()) return null;
-  return lastSummary?.LastGameID ?? null;
+  // The game that state describes, not `LastGameID`: a state built from the
+  // game's own payload is not syncing while the summary still names the
+  // previous game.
+  return published.game?.id ?? null;
 }
 
 /**
@@ -725,10 +763,10 @@ async function refreshLive(
 ): Promise<void> {
   if (status.kind !== "playing") return;
 
-  // Which game the definitions must describe. The RA id only becomes known once
-  // the summary has caught up with the session, which is why this is not done at
-  // session start.
-  const gameId = caughtUpGameId();
+  // Which game the definitions must describe. Without the log's id, the RA id
+  // only becomes known once the summary has caught up with the session, which
+  // is why this is not done at session start.
+  const gameId = identifiedGameId(status) ?? caughtUpGameId();
   if (gameId !== null && gameId !== liveGameId) {
     liveGameId = gameId;
     history?.noteSessionGame(gameId);
@@ -808,8 +846,13 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
       lastSummary = summary;
       // RA is a free oracle for the local evaluator: it publishes the string
       // real rcheevos computed, a couple of minutes late. Persistent
-      // disagreement means our address space is wrong for this console.
-      live.noteServerRichPresence(summary.RichPresenceMsg);
+      // disagreement means our address space is wrong for this console. Only
+      // while the summary describes the loaded script's game, though: the live
+      // layer starts on rcheevos' id, before RA has registered the session, and
+      // the previous game's string would count against a correct evaluator.
+      if (liveGameId !== null && summary.LastGameID === liveGameId) {
+        live.noteServerRichPresence(summary.RichPresenceMsg);
+      }
 
       if (icons) {
         consoleIcons = icons;
@@ -828,7 +871,7 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
     }
   }
 
-  const gameId = lastSummary?.LastGameID;
+  const gameId = identifiedGameId(status) ?? lastSummary?.LastGameID;
   if (typeof gameId !== "number") return;
 
   // The sentinel only makes sense while a game is actually being played: paused
@@ -865,6 +908,7 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
       const progress: GameProgress = await fetchGameProgress(config, gameId, signal);
       lastAchievements = toHudAchievements(progress);
       lastAchievementsGameId = gameId;
+      lastGameProgress = progress;
       recordServerUnlocks();
       gameSetWanted = false;
       noteApiSuccess();

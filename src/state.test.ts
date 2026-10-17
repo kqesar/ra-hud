@@ -8,6 +8,7 @@ import {
   raTimestamp,
   slowFingerprint,
   SCHEMA_VERSION,
+  withGameFromProgress,
   type HudAchievement,
   type HudGameAchievement,
   type HudState,
@@ -319,4 +320,70 @@ test("a running leaderboard clock does not republish on its own", () => {
     liveFingerprint(hudState({ leaderboards: [leaderboard] })),
     liveFingerprint(hudState({ leaderboards: [{ ...leaderboard }] })),
   );
+});
+
+// ---------------------------------------------------------------------------
+// The game's own payload, before the summary catches up
+// ---------------------------------------------------------------------------
+
+/** The summary in that window: it still describes the previous game. */
+function summaryOfPreviousGame(overrides: Partial<HudState> = {}): HudState {
+  return hudState({
+    game: {
+      id: 1, title: "Previous game", console: "NES", boxArtUrl: null, iconUrl: null,
+      richPresence: "Somewhere in the previous game", richPresenceAt: "2026-08-19T11:59:00.000Z",
+      richPresenceSource: "server", url: "https://retroachievements.org/game/1",
+    },
+    recent: [
+      {
+        id: 99, title: "Previous unlock", description: "", points: 50, badgeUrl: null,
+        unlockedAt: "2026-08-19 10:00:00", hardcore: true,
+      },
+    ],
+    ...overrides,
+  });
+}
+
+const ALTTP = {
+  ID: 355,
+  Title: "The Legend of Zelda: A Link to the Past",
+  ConsoleName: "SNES/Super Famicom",
+  ImageBoxArt: "/Images/022504.png",
+  ImageIcon: "/Images/165392.png",
+};
+
+test("the payload describes the game, with counters derived from its list", () => {
+  const list = [
+    achievement(1, { points: 5, unlocked: true, unlockedAt: "2026-08-20 13:05:44", hardcore: true }),
+    achievement(2, { points: 10, unlocked: true, unlockedAt: "2026-08-20 15:04:57" }),
+    achievement(3, { points: 25 }),
+  ];
+  const state = withGameFromProgress(summaryOfPreviousGame(), ALTTP, list, 5);
+
+  strictEqual(state.game?.id, 355);
+  strictEqual(state.game?.title, "The Legend of Zelda: A Link to the Past");
+  strictEqual(state.game?.console, "SNES/Super Famicom");
+  strictEqual(state.game?.boxArtUrl, "https://media.retroachievements.org/Images/022504.png");
+  strictEqual(state.game?.url, "https://retroachievements.org/game/355");
+  deepStrictEqual(state.progress, {
+    earned: 2, total: 3, points: 15, possiblePoints: 40, earnedHardcore: 1, pointsHardcore: 5,
+  });
+  // Newest first, and none of the previous game's.
+  deepStrictEqual(state.recent.map((a) => a.id), [2, 1]);
+  strictEqual(withGameFromProgress(summaryOfPreviousGame(), ALTTP, list, 1).recent.length, 1);
+});
+
+test("the previous game's rich presence is not carried over", () => {
+  const state = withGameFromProgress(summaryOfPreviousGame(), ALTTP, [], 5);
+  strictEqual(state.game?.richPresence, "");
+  strictEqual(state.game?.richPresenceAt, null);
+});
+
+test("without a config answer, the mode is read off this game's unlocks", () => {
+  const softcoreOnly = [achievement(1, { unlocked: true, unlockedAt: "2026-08-20 13:05:44" })];
+  const guessed = summaryOfPreviousGame({ hardcore: true, hardcoreSource: "unlock-heuristic" });
+  strictEqual(withGameFromProgress(guessed, ALTTP, softcoreOnly, 5).hardcore, false);
+
+  const configured = summaryOfPreviousGame({ hardcore: true, hardcoreSource: "retroarch-config" });
+  strictEqual(withGameFromProgress(configured, ALTTP, softcoreOnly, 5).hardcore, true);
 });

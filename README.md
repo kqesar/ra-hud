@@ -72,8 +72,8 @@ falls back to a cheap 15-second counter poll — see
 - RetroArch with `network_cmd_enable = "true"` (recommended — see
   [docs/architecture.md](docs/architecture.md#retroarchs-command-interface-is-unauthenticated-and-world-reachable)
   for the security trade-off)
-- For instant unlocks, and for hiding the panel on ROMs RA does not know
-  (optional): `log_to_file = "true"` and
+- For instant unlocks, a game shown seconds sooner after load, and the panel
+  hidden on ROMs RA does not know (optional): `log_to_file = "true"` and
   `log_verbosity = "true"` in RetroArch's *Settings → Logging*. Set these through
   the menu — RetroArch rewrites its config on exit and overwrites edits made
   while it runs.
