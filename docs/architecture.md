@@ -509,17 +509,20 @@ rcheevos evaluates conditions once per emulated frame. We sample RAM four times 
 second. Anything that depends on frame-by-frame state is therefore unreachable,
 permanently, no matter how fast we poll.
 
-The response is not to approximate it. `src/rcheevos.ts` **refuses to parse**
-anything it does not model exactly, and the caller drops that achievement:
+The response is not to approximate it. `src/rcheevos.ts` **refuses** anything it
+does not model exactly, and the caller drops that achievement. Stateful
+constructs are parsed — the trigger machine needs them, see *Challenge
+indicators* — but `isStateless()` keeps them out of anything that publishes a
+number or a string:
 
-| Supported | Refused |
-|---|---|
-| sizes `0xH` `0x` `0xW` `0xX` `0xI` `0xJ` `0xG`, bits `0xM`–`0xT`, bitcount `0xK`, nibbles `0xL`/`0xU` | hit targets (`.20.`) |
-| `d`/`p` delta and prior | `P:` PauseIf, `R:`/`Z:` ResetIf, `T:` Trigger |
-| `A:` AddSource, `B:` SubSource | `C:`/`D:` AddHits/SubHits |
-| `N:` AndNext, `O:` OrNext | `I:` AddAddress (pointer chains — a second read pass would fix this) |
-| `Q:` MeasuredIf, `M:`/`G:` Measured | `K:` Remember/Recall, float operands |
-| `*` and `/`, with division by zero yielding 0 as rcheevos defines it | |
+| Supported | Stateful: trigger machine only | Refused outright |
+|---|---|---|
+| sizes `0xH` `0x` `0xW` `0xX` `0xI` `0xJ` `0xG`, bits `0xM`–`0xT`, bitcount `0xK`, nibbles `0xL`/`0xU` | hit targets (`.20.`) | `K:` Remember/Recall |
+| `d`/`p` delta and prior | `P:` PauseIf, `R:`/`Z:` ResetIf, `T:` Trigger | float operands |
+| `A:` AddSource, `B:` SubSource | `C:`/`D:` AddHits/SubHits | |
+| `N:` AndNext, `O:` OrNext, `I:` AddAddress (pointer chains) | | |
+| `Q:` MeasuredIf, `M:`/`G:` Measured | | |
+| `*` and `/`, with division by zero yielding 0 as rcheevos defines it | | |
 
 On A Link to the Past this compiles 15 of 16 measured achievements and all 23
 rich-presence display lines. The one refusal counts rupee pickups frame by frame.
@@ -1975,11 +1978,10 @@ the core's aspect ratio changes.
   the daemon observed; a game played while it was stopped is not in it, and
   nothing can reconstruct that afterwards. Restarting the daemon mid-game starts
   a new session rather than resuming the old one.
-- **`AddAddress` pointer chains are not followed yet.** An achievement whose
-  addresses are computed from a pointer needs a second read pass before the real
-  addresses are known. Nothing on ALttP uses it; games with dynamic entity
-  tables do, and their trackers simply do not appear. This is the single largest
-  gap in tracker coverage and the obvious next step.
+- **Pointer chains are followed to a bounded depth.** `readIndirect` stops after
+  `MAX_INDIRECT_ROUNDS` (3) extra read rounds. A condition behind a deeper chain
+  stays unread, and its item drops out for that poll rather than reading an
+  address it could not resolve. See *`AddAddress`: reading through a pointer*.
 - **A running leaderboard timer is an anchored wall clock**, not a frame count.
   It is exact at both ends — start, cancel and the submitted value all come from
   RetroArch's log — but drifts in between if the emulator runs off-speed. Such a
