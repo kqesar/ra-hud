@@ -83,3 +83,12 @@ test("the harness's prefs are the panel's own, defaults included", () => {
   const panel = Object.fromEntries(declared.map(([, name, value]) => [name, JSON.parse(value!.trim())]));
   assert.deepEqual(panel, DEFAULT_PREFS);
 });
+
+test("the core progress follows the patched list, subsets left out", () => {
+  const award = scenarios().find(([f]) => f === "award.json")![1];
+  const state = applyScenario(baseState(NOW), award, NOW);
+  const core = state.achievements.filter((a) => a.set === null);
+  assert.equal(state.progress?.earned, core.filter((a) => a.unlocked).length);
+  const subsets = scenarios().find(([f]) => f === "subsets.json")![1];
+  assert.equal(applyScenario(baseState(NOW), subsets, NOW).progress?.total, 12, "the subset's rows are not in the core count");
+});

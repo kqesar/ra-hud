@@ -1,0 +1,12 @@
+{
+  "description": "The game has just been beaten: the deciding unlock, a TERMINÉ chip, and the moment in the header (switch from another scenario on the same game to see it).",
+  "achievementPatch": {
+    "9012": { "unlocked": true, "hardcore": true, "unlockedAt": "2026-10-18 11:59:00" }
+  },
+  "state": {
+    "award": "beaten",
+    "recent": [
+      { "id": 9012, "title": "The End", "description": "Defeat the vault guardian.", "points": 25, "badgeUrl": null, "unlockedAt": "2026-10-18 11:59:00", "hardcore": true }
+    ]
+  }
+}

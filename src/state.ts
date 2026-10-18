@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 21;
 
 export type HudAchievement = {
   id: number | null;
@@ -432,6 +432,12 @@ export type HudState = {
    * panel marks it on the loaded game's list when it belongs there.
    */
   weekly: HudWeekly | null;
+  /**
+   * The game beaten, or mastered, in the mode played -- by RA's rule, on the
+   * core set, pending unlocks included, so it shows at the deciding unlock.
+   * "mastered" in softcore is what RA calls completed. See `src/award.ts`.
+   */
+  award: "beaten" | "mastered" | null;
 };
 
 export type HudBoard = {
@@ -623,6 +629,7 @@ export function toSlowState(
     boards: state.boards,
     subsets: state.subsets,
     weekly: state.weekly,
+    award: state.award,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -801,6 +808,7 @@ export function toHudState(
     boards: [],
     subsets: [],
     weekly: null,
+    award: null,
     consoles: [],
   };
 }
@@ -1158,6 +1166,7 @@ export function slowFingerprint(state: HudState): string {
     boards: state.boards.map((b) => `${b.id}:${b.rank}:${b.best}:${b.top}`),
     subsets: state.subsets.map((x) => `${x.gameId}:${x.earned}/${x.total}`),
     weekly: state.weekly ? `${state.weekly.achievementId}:${state.weekly.earned}` : null,
+    award: state.award,
   });
 }
 

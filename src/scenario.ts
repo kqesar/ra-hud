@@ -190,6 +190,7 @@ export function baseState(now: number): HudState {
     ],
     subsets: [],
     weekly: null,
+    award: null,
   };
 }
 
@@ -201,7 +202,19 @@ export function baseState(now: number): HudState {
 export function applyScenario(base: HudState, scenario: Scenario, now: number): HudState {
   let achievements = base.achievements.map((a) => ({ ...a, ...(scenario.achievementPatch?.[String(a.id)] ?? {}) }));
   if (scenario.extraAchievements) achievements = [...achievements, ...scenario.extraAchievements];
-  const state: HudState = { ...base, achievements, ...(scenario.state ?? {}) };
+  // The core set's progress follows the patched list, unless the scenario sets it.
+  const core = achievements.filter((a) => a.set === null);
+  const earned = core.filter((a) => a.unlocked);
+  const points = (rows: HudGameAchievement[]) => rows.reduce((sum, a) => sum + a.points, 0);
+  const progress = {
+    earned: earned.length,
+    total: core.length,
+    points: points(earned),
+    possiblePoints: points(core),
+    earnedHardcore: earned.filter((a) => a.hardcore).length,
+    pointsHardcore: points(earned.filter((a) => a.hardcore)),
+  };
+  const state: HudState = { ...base, achievements, progress, ...(scenario.state ?? {}) };
   if (state.recap) state.recap = { ...state.recap, until: new Date(now + 10 * MINUTE).toISOString() };
   state.leaderboards = state.leaderboards.map((b) =>
     b.running ? { ...b, anchorAt: new Date(now - b.elapsedMs).toISOString() } : b,

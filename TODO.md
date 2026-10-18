@@ -76,7 +76,10 @@ Order: data safety, then the test net, then the refactor, then features.
   `GameData` (per-game state, one method per reset), `build-state.ts` (the
   assembly from explicit inputs, now unit-tested), `api-tasks.ts` (every RA
   call). Behaviour unchanged: unit and e2e suites green at each step.
-- [ ] **5. Beaten / mastered** (#2).
+- [x] **5. Beaten / mastered** (#2). RA's rule on the merged core list, so it
+  shows at the deciding unlock with no request: TERMINÉ / MAÎTRISÉ (COMPLÉTÉ in
+  softcore) beside the mode badge, and JEU TERMINÉ in the latest-unlock header
+  for 20 s when it steps up. Schema 21. Seen through the scenario harness.
 - [ ] **6. "Last time"** (#1).
 - [ ] **7. Overview across games** (#3).
 - [ ] **8. RA request budget** (#6).

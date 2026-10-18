@@ -151,6 +151,24 @@ hides them. Loading other content clears it at once, so the next game never
 shows the last one's recap, and a sitting that produced nothing in under a
 minute gets none.
 
+## Beaten, mastered
+
+The game's award sits beside the HARDCORE badge in RA's colours: **TERMINÉ** in
+silver once beaten, **MAÎTRISÉ** in gold once mastered -- **COMPLÉTÉ** in a
+softcore session, RA's own word for the softcore mastery. The daemon decides it
+(`src/award.ts`) by RA's rule, on the core set and the merged list: beaten is
+every `progression` achievement and one `win_condition` if the set has any;
+mastered is every achievement, in the mode played. Pending unlocks count, so it
+shows at the deciding unlock rather than when the site gets to the award, and
+it costs no request.
+
+When the award steps up during a sitting, the DERNIER SUCCÈS header reads
+**JEU TERMINÉ** or **JEU MAÎTRISÉ** in gold for twenty seconds: the deciding
+unlock is already being celebrated there. A game that arrives already beaten, or
+another game loading, only sets the baseline -- the same guard as the unlock's
+own celebration, so a restart never replays it. `pnpm scenario reach --panel`
+then `pnpm scenario award` shows it.
+
 ## The achievement of the week
 
 RA's weekly event is shown where it can be acted on. When it belongs to the

@@ -78,6 +78,7 @@ const FULL: HudState = {
     achievementId: 3, title: "Melted Away", description: "", points: 2, badgeUrl: null, url: "",
     gameId: 9, gameTitle: "Vault Quest DS", console: "Nintendo DS", startAt: "2026-10-12T00:00:00.000Z", earned: null,
   },
+  award: "beaten",
 };
 
 test("every field the panel reads from the state files is one the daemon writes", () => {

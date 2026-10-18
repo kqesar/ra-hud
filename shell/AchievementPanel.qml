@@ -43,6 +43,37 @@ Item {
     else Prefs.sortKey = key;
   }
 
+  /**
+   * The game beaten or mastered during this sitting: said in the latest-unlock
+   * header for twenty seconds -- it lands with the deciding unlock, which is
+   * already being celebrated there. Never for a game that arrives already
+   * beaten: a first sight, or another game, sets the baseline instead, the
+   * same guard as the unlock's own celebration.
+   */
+  property string awardMoment: ""
+  readonly property int awardRank: A.awardRank(HudState.award)
+  readonly property var awardGame: HudState.game ? HudState.game.id : null
+  property int lastAwardRank: -1
+  property var lastAwardGame: null
+  onAwardRankChanged: noteAward()
+  onAwardGameChanged: noteAward()
+
+  function noteAward() {
+    if (root.awardGame === null) return;
+    if (root.lastAwardRank >= 0 && root.awardGame === root.lastAwardGame && root.awardRank > root.lastAwardRank) {
+      root.awardMoment = "JEU " + HudState.awardLabel;
+      awardTimer.restart();
+    }
+    root.lastAwardRank = root.awardRank;
+    root.lastAwardGame = root.awardGame;
+  }
+
+  Timer {
+    id: awardTimer
+    interval: 20000
+    onTriggered: root.awardMoment = ""
+  }
+
   function sortLabel(key, text) {
     if (root.sortKey !== key) return text;
     return text + (root.ascending ? " ▲" : " ▼");
@@ -242,6 +273,29 @@ Item {
           font.bold: true
         }
       }
+
+      // The game's award, in RA's own colours: silver once beaten, gold once
+      // mastered (or completed, in softcore).
+      Rectangle {
+        readonly property color tint: HudState.award === "mastered" ? Theme.raMastered : Theme.raBeaten
+
+        width: awardText.implicitWidth + 12
+        height: awardText.implicitHeight + 4
+        radius: 3
+        color: Theme.tinted(tint, 0.16)
+        border.color: tint
+        border.width: 1
+        visible: HudState.awardLabel !== "" && HudState.progress !== null
+
+        Text {
+          id: awardText
+          anchors.centerIn: parent
+          text: HudState.awardLabel
+          color: parent.tint
+          font.pixelSize: Theme.fontTiny
+          font.bold: true
+        }
+      }
     }
 
     // The bonus sets, one line each under the core set's bar: RA counts them
@@ -272,9 +326,11 @@ Item {
     Rectangle { width: parent.width; height: 1; color: Theme.border }
 
     Text {
-      text: root.latestIsRare ? "DERNIER SUCCÈS · RARE, " + Fmt.percent(root.latestRarity) : "DERNIER SUCCÈS"
-      color: root.latestIsRare ? Theme.raMastered : Theme.textDim
+      text: root.awardMoment !== "" ? root.awardMoment
+        : root.latestIsRare ? "DERNIER SUCCÈS · RARE, " + Fmt.percent(root.latestRarity) : "DERNIER SUCCÈS"
+      color: root.awardMoment !== "" || root.latestIsRare ? Theme.raMastered : Theme.textDim
       font.pixelSize: Theme.fontTiny
+      font.bold: root.awardMoment !== ""
       font.letterSpacing: 1.5
       visible: root.latestUnlock !== null && !HudState.syncing
     }

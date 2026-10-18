@@ -1,3 +1,4 @@
+import { awardOf } from "./award.ts";
 import type { Config } from "./config.ts";
 import type { GameData } from "./game-data.ts";
 import { NO_SESSION_STATS, type History } from "./history.ts";
@@ -115,6 +116,7 @@ export function emptyState(i: StateInputs, retroarchRunning: boolean): HudState 
     boards: [],
     subsets: [],
     weekly: i.weekly,
+    award: null,
   };
 }
 
@@ -205,6 +207,7 @@ export function suppressedState(
         }
       : null,
     suppressed: reason,
+    award: null,
     game: null,
     progress: null,
     recent: [],
@@ -309,6 +312,7 @@ export function buildState(i: StateInputs): HudState {
     boards: session?.liveGameId != null && session.liveGameId === state.game?.id ? live.boardsTable() : [],
     subsets: listIsCurrent ? game.subsets.summary(placed, state.hardcore) : [],
     weekly: i.weekly,
+    award: listIsCurrent ? awardOf(placed.filter((a) => a.set === null), state.hardcore) : null,
     memory: reading.memory,
     paused: status.kind === "playing" && status.paused,
     richPresenceFallback: reading.richPresenceFallback,

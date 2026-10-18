@@ -47,7 +47,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 20,
+  "schemaVersion": 21,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -87,6 +87,9 @@ than a tick of *wrong* ones.
   "weekly": { "achievementId": 611974, "title": "…", "description": "…", "points": 2,
               "badgeUrl": "…", "url": "…", "gameId": 9967, "gameTitle": "…",
               "console": "Nintendo DS", "startAt": "2026-10-12T00:00:00.000Z", "earned": null },
+  // The game beaten or mastered in the mode played, by RA's rule on the core set,
+  // pending unlocks included; "mastered" in softcore is RA's "completed".
+  "award": "beaten",            // | "mastered" | null
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "log",    // | "retroarch-config" | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -140,7 +143,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 20,
+  "schemaVersion": 21,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   // Which game these rows describe. A mismatch against state.json means the
   // pair was caught mid-swap; the panel drops this payload for that tick.

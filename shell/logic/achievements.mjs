@@ -167,3 +167,19 @@ export function weeklyEarned(weekly, achievements, hardcore) {
   const row = weeklyRow(weekly, achievements);
   return row ? earnedInMode(row, hardcore) : weekly.earned;
 }
+
+/**
+ * The game's award as the panel names it, in the mode played: "MAÎTRISÉ" for a
+ * hardcore mastery, "COMPLÉTÉ" for the softcore one (RA's own distinction),
+ * "TERMINÉ" once beaten, "" before. See src/award.ts for the rule.
+ */
+export function awardLabel(award, hardcore) {
+  if (award === "mastered") return hardcore ? "MAÎTRISÉ" : "COMPLÉTÉ";
+  if (award === "beaten") return "TERMINÉ";
+  return "";
+}
+
+/** For telling a step up from anything else: 0 none, 1 beaten, 2 mastered. */
+export function awardRank(award) {
+  return award === "mastered" ? 2 : award === "beaten" ? 1 : 0;
+}

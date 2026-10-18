@@ -89,6 +89,10 @@ Singleton {
   readonly property var subsets: hasData && data.subsets ? data.subsets : []
   /** The site's achievement of the week, whatever its game; null until fetched. */
   readonly property var weekly: hasData && data.weekly ? data.weekly : null
+  /** "beaten", "mastered" (completed, in softcore) or null; see src/award.ts. */
+  readonly property string award: hasData && data.award ? data.award : ""
+  /** The same, as the panel names it in the mode played: "MAÎTRISÉ", "TERMINÉ"… */
+  readonly property string awardLabel: A.awardLabel(award, hardcore)
   /** Its row on the loaded game's list (subsets included), null on another game. */
   readonly property var weeklyRow: A.weeklyRow(weekly, achievements)
   /** Whether you have it: true, false, or null when RA's list cannot say. */
@@ -233,7 +237,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 20) return parsed;
+      if (parsed && parsed.schemaVersion === 21) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);
