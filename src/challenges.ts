@@ -17,6 +17,7 @@
 import type { Peek } from "./rcheevos.ts";
 import { type CompiledTrigger, TriggerRuntime, tryCompileTrigger, triggerAddresses } from "./trigger.ts";
 import type { PatchAchievement } from "./trackers.ts";
+import { LOCAL_ACHIEVEMENT_ID_FLOOR } from "./set-revision.ts";
 
 export type ChallengeAchievement = {
   id: number;
@@ -27,12 +28,6 @@ export type ChallengeAchievement = {
   trigger: CompiledTrigger;
   runtime: TriggerRuntime;
 };
-
-/**
- * RA reserves a block of very high ids for the client-integrity achievements it
- * injects into every set ("Warning: Unknown Emulator"). Never real achievements.
- */
-const LOCAL_ACHIEVEMENT_ID_FLOOR = 100_000_000;
 
 /**
  * Compile the achievements of a set into live triggers.

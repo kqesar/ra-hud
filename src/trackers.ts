@@ -31,6 +31,7 @@ import {
   parseConditionGroup,
   splitAltGroups,
 } from "./rcheevos.ts";
+import { LOCAL_ACHIEVEMENT_ID_FLOOR } from "./set-revision.ts";
 
 /** An achievement whose measurement we were able to compile. */
 export type TrackableAchievement = {
@@ -81,13 +82,6 @@ export type PatchAchievement = {
   Flags?: number | null | undefined;
   Type?: string | null | undefined;
 };
-
-/**
- * RA reserves a block of very high ids for the client-integrity achievements it
- * injects into every set ("Warning: Unknown Emulator"). They are not real
- * achievements and must never appear in the HUD.
- */
-const LOCAL_ACHIEVEMENT_ID_FLOOR = 100_000_000;
 
 /**
  * Compile the measured achievements of a set.

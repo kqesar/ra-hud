@@ -83,9 +83,11 @@ import {
 import {
   type ConnectCredentials,
   fetchPatch,
+  type PatchData,
   readCachedPatch,
   writeCachedPatch,
 } from "./ra-connect.ts";
+import { officialIds, setDrift } from "./set-revision.ts";
 import type { LeaderboardEvent } from "./retroarch-log.ts";
 import type {
   HudChallenge,
@@ -234,6 +236,12 @@ export class LiveLayer {
   private hereReading: HereReading | null = null;
   private available = false;
   private reason: string | null = "no game loaded";
+  /** The official achievement ids of the loaded logic, for `checkRevision`. */
+  private logicIds: Set<number> = new Set();
+  /** Whether the loaded logic came from the disk cache rather than RA this run. */
+  private logicFromCache = false;
+  /** Whether `checkRevision` has already judged this game load. */
+  private revisionChecked = false;
   /**
    * Frames are not advancing. The panel then becomes a reading surface: the
    * player is looking at it rather than at the game, so the row caps that keep
@@ -286,27 +294,97 @@ export class LiveLayer {
     this.gameId = gameId;
 
     let patch = await readCachedPatch(this.config.patchCacheDir, gameId);
+    this.logicFromCache = patch !== null;
     if (!patch) {
       if (!credentials) {
         this.reason = "no RetroAchievements credentials in retroarch.cfg";
         return;
       }
       try {
-        patch = await fetchPatch(gameId, credentials, signal);
+        patch = await this.fetchAndCache(gameId, credentials, signal);
       } catch (error) {
         this.reason = (error as Error).message;
         return;
       }
-      try {
-        await writeCachedPatch(this.config.patchCacheDir, gameId, patch);
-      } catch (error) {
-        // The layer works without the cache; only the next start pays for it.
-        // Saying so out loud is the point -- a silent failure here hid an
-        // unwritable cache directory for several commits.
-        log(`patch cache not written for game ${gameId}: ${String(error)}`);
-      }
     }
+    await this.compile(gameId, patch, credentials, signal);
+  }
 
+  /** Fetch a game's logic from the Connect API and cache it; throws on a failed fetch only. */
+  private async fetchAndCache(
+    gameId: number,
+    credentials: ConnectCredentials,
+    signal?: AbortSignal,
+  ): Promise<PatchData> {
+    const patch = await fetchPatch(gameId, credentials, signal);
+    try {
+      await writeCachedPatch(this.config.patchCacheDir, gameId, patch);
+    } catch (error) {
+      // The layer works without the cache; only the next start pays for it.
+      // Saying so out loud is the point -- a silent failure here hid an
+      // unwritable cache directory for several commits.
+      log(`patch cache not written for game ${gameId}: ${String(error)}`);
+    }
+    return patch;
+  }
+
+  /**
+   * Compare the web set with the logic loaded from the disk cache, once per
+   * game load, and refetch the logic if the set was revised since it was cached
+   * (src/set-revision.ts). RetroArch fetches the logic fresh at every load, so
+   * this brings the layer back to what the emulator is actually evaluating.
+   *
+   * Only cached logic is ever questioned: logic fetched during this run is what
+   * RA serves now, and a web set that still disagrees with it must not cause a
+   * refetch on every poll. A failed refetch keeps the logic already compiled.
+   *
+   * True when the logic was reloaded, which also dropped the standings.
+   */
+  async checkRevision(
+    gameId: number,
+    webIds: number[],
+    credentials: ConnectCredentials | null,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (this.gameId !== gameId || this.revisionChecked || !this.logicFromCache) return false;
+    const drift = setDrift(webIds, this.logicIds);
+    if (drift === null) {
+      this.revisionChecked = true;
+      return false;
+    }
+    log(
+      `live: set ${gameId} revised since its logic was cached ` +
+        `(${drift.added.length} added, ${drift.removed.length} removed); refetching`,
+    );
+    this.revisionChecked = true;
+    if (!credentials) return false;
+    let patch: PatchData;
+    try {
+      patch = await this.fetchAndCache(gameId, credentials, signal);
+    } catch (error) {
+      log(`live: refetching the logic of game ${gameId} failed, keeping the cached one: ${(error as Error).message}`);
+      return false;
+    }
+    // The game may have changed while the request was out.
+    if (this.gameId !== gameId) return false;
+    const after = setDrift(webIds, officialIds(patch.Achievements));
+    if (after !== null) log(`live: the refetched logic of game ${gameId} still differs from the web set; keeping it`);
+    this.clear();
+    this.gameId = gameId;
+    this.logicFromCache = false;
+    this.revisionChecked = true;
+    await this.compile(gameId, patch, credentials, signal);
+    return true;
+  }
+
+  /** Compile a game's definitions into the readers and evaluators below. */
+  private async compile(
+    gameId: number,
+    patch: PatchData,
+    credentials: ConnectCredentials | null,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.logicIds = officialIds(patch.Achievements);
     const addresses = new Map<number, number>();
 
     if (this.config.localRichPresence && patch.RichPresencePatch) {
@@ -475,6 +553,9 @@ export class LiveLayer {
     this.strikes = 0;
     this.distrusted = false;
     this.attempts.clear();
+    this.logicIds = new Set();
+    this.logicFromCache = false;
+    this.revisionChecked = false;
   }
 
   /**

@@ -71,7 +71,10 @@ Order: foundations first, so every later contract change is checked.
   shared policy (still wanted, bounded retries, 429 floor, no retry over a fresh
   request), tested on its own; standings and placement are two jobs. Behaviour
   unchanged.
-- [ ] **3. Set revision detection** (#2).
+- [x] **3. Set revision detection** (#2). Once per game load, the web set's ids
+  against the cached logic's; a difference refetches and recompiles. Free in the
+  normal case, checked on three real sets with no false drift. See
+  `docs/live-memory.md#when-the-set-is-revised`.
 - [ ] **4. Subsets** (#1) — `r=achievementsets`, bonus sets on the panel.
 - [ ] **5. Hardcore followed live from the log** (#3).
 - [ ] **6. Achievement of the week** (#4).

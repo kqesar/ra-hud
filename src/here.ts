@@ -53,12 +53,7 @@ import {
 } from "./rcheevos.ts";
 import type { RichPresenceScript } from "./richpresence.ts";
 import { findPlaceDiscriminators, gateEqualities, type PatchAchievement } from "./trackers.ts";
-
-/**
- * RA reserves a block of very high ids for the client-integrity achievements it
- * injects into every set. They are not real achievements.
- */
-const LOCAL_ACHIEVEMENT_ID_FLOOR = 100_000_000;
+import { LOCAL_ACHIEVEMENT_ID_FLOOR } from "./set-revision.ts";
 
 /** One achievement, and the places its trigger says it belongs to. */
 export type HereEntry = {

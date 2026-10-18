@@ -787,3 +787,72 @@ test("the dashboard gets every board with where you stand, running or not", asyn
     best: "0:16.10", rank: 445, top: "0:07.93", topUser: "x",
   });
 });
+
+// ---------------------------------------------------------------------------
+// Set revisions: the cached logic against the web set (src/set-revision.ts)
+// ---------------------------------------------------------------------------
+
+const credentials = { username: "player", token: "not-a-real-token" };
+
+/** The radar patch as RA would serve it after a revision that added 7003. */
+function revisedPatchResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      Success: true,
+      PatchData: {
+        ID: 900,
+        Title: "Radar Quest",
+        Achievements: [
+          { ID: 7001, Title: "Cellar Cleared", MemAddr: "0xH0101=3_0xH0231=6", Points: 10, Flags: 3 },
+          { ID: 7002, Title: "Elsewhere Entirely", MemAddr: "0xH0101=9_0xH0231=6", Points: 10, Flags: 3 },
+          { ID: 7003, Title: "New in the revision", MemAddr: "0xH0101=4", Points: 5, Flags: 3 },
+        ],
+        Leaderboards: [],
+      },
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}
+
+test("cached logic matching the web set costs no request", async (t) => {
+  const fetched = t.mock.method(globalThis, "fetch", async () => revisedPatchResponse());
+  const live = new LiveLayer(await configWithRadarPatch(), fixtureReader());
+  await live.setGame(900, credentials);
+  assert.equal(await live.checkRevision(900, [7001, 7002], credentials), false);
+  assert.equal(fetched.mock.callCount(), 0);
+});
+
+test("a revised set refetches the logic once and rewrites the cache", async (t) => {
+  const fetched = t.mock.method(globalThis, "fetch", async () => revisedPatchResponse());
+  const config = await configWithRadarPatch();
+  const live = new LiveLayer(config, fixtureReader());
+  await live.setGame(900, credentials);
+
+  assert.equal(await live.checkRevision(900, [7001, 7002, 7003], credentials), true);
+  assert.equal(fetched.mock.callCount(), 1);
+  const cached = JSON.parse(readFileSync(join(config.patchCacheDir, "900.json"), "utf8")) as {
+    Achievements: { ID: number }[];
+  };
+  assert.deepEqual(cached.Achievements.map((a) => a.ID), [7001, 7002, 7003]);
+
+  // Judged once per game load: the next web set does not ask again.
+  assert.equal(await live.checkRevision(900, [7001, 7002, 7003, 7004], credentials), false);
+  assert.equal(fetched.mock.callCount(), 1);
+});
+
+test("a failed refetch keeps the logic already loaded", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 503 }));
+  const live = new LiveLayer(await configWithRadarPatch(), fixtureReader());
+  await live.setGame(900, credentials);
+  assert.equal(await live.checkRevision(900, [7001, 7002, 7003], credentials), false);
+  assert.deepEqual(live.boardsTable().map((b) => b.title), ["Cellar Speedrun"], "still compiled");
+});
+
+test("logic fetched this run is never questioned", async (t) => {
+  const fetched = t.mock.method(globalThis, "fetch", async () => revisedPatchResponse());
+  const live = new LiveLayer(await configWithCachedPatch(), fixtureReader());
+  await live.setGame(901, credentials); // not cached: fetched now
+  assert.equal(fetched.mock.callCount(), 1);
+  assert.equal(await live.checkRevision(901, [1, 2, 3], credentials), false);
+  assert.equal(fetched.mock.callCount(), 1);
+});

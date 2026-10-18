@@ -186,6 +186,7 @@ sequenceDiagram
 | `src/live.ts` | Assembles the four above into the panel-facing view |
 | `src/titles.test.ts` | Its test cases, including the sequel-number trap |
 | `src/session.ts` | One loaded game's lifetime, and whether RA has caught up with it |
+| `src/set-revision.ts` | Whether the set was revised since its logic was cached: the web set's ids against the patch's |
 | `src/owed.ts` | Per-game fetches deferred off the game-load burst, and their shared retry policy |
 | `src/api-schedule.ts` | When each RA call may next go out: due times, the shared backoff, the 429 floor, the post-unlock burst |
 | `src/checkup.ts` | The verdicts behind `pnpm checkup` (`scripts/checkup.ts`) |

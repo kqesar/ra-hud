@@ -805,6 +805,8 @@ async function refreshLive(
     await live.setGame(gameId, connectCredentials, signal);
     session.standingsDue = { gameId, at: now + STANDINGS_DELAY_MS, attempt: 0 };
     session.placementDue = { gameId, at: now + PLACEMENT_DELAY_MS, attempt: 0 };
+    // The web set usually arrives first, at the same game change.
+    if (lastAchievementsGameId === gameId) await checkSetRevision(gameId, signal);
   }
 
   // Not awaited: the timers must start the instant the log says so, and a
@@ -951,12 +953,26 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
       api.succeeded();
       api.gameSetAt = Date.now() + config.pollIntervalMs;
       reconcilePending();
+      await checkSetRevision(gameId, signal);
     } catch (error) {
       backOffAfterFailure(error, "game set poll");
     }
   }
 
   await refreshProgression(gameId, signal);
+}
+
+/**
+ * Reload the live layer's logic when the web set says the cached logic is out
+ * of date. Judged once per game load and free in the normal case: both id lists
+ * are already in hand. See src/set-revision.ts.
+ */
+async function checkSetRevision(gameId: number, signal: AbortSignal): Promise<void> {
+  const reloaded = await live.checkRevision(gameId, lastAchievements.map((a) => a.id), connectCredentials, signal);
+  // Reloading dropped the standings; owe them again rather than wait for a submission.
+  if (reloaded && session && session.liveGameId === gameId) {
+    session.standingsDue = { gameId, at: Date.now() + STANDINGS_DELAY_MS, attempt: 0 };
+  }
 }
 
 /**

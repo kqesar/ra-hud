@@ -78,6 +78,45 @@ Three properties are non-negotiable, and `src/ra-connect.ts` enforces them:
 RA answers a request with no `User-Agent` with a bare `403`. The daemon sends
 `ra-hud/0.1.0`, so the traffic is attributable rather than anonymous.
 
+### When the set is revised
+
+The cache has no expiry, and a set does get revised: achievements added,
+removed, promoted from unofficial. RetroArch fetches the logic fresh at every
+game load and follows the revision at once; the cache would keep the old logic
+for good, and the new achievements would get no tracker, no radar row and no
+place, with nothing saying why.
+
+The web set the daemon already fetches for the achievement list names the
+official achievements, so `checkRevision` (`src/live.ts`, pure part in
+`src/set-revision.ts`) compares its ids with the cached logic's -- `Flags` 3,
+the injected integrity achievements (ids from 100 000 000) left out -- once per
+game load. A difference refetches the logic, rewrites the cache, recompiles and
+owes the standings again, since recompiling drops them. The normal case costs
+nothing: both lists are already in hand.
+
+```mermaid
+flowchart LR
+  load[game load] --> cache{logic from<br/>the disk cache?}
+  cache -- no, fetched this run --> done[trusted: what RA serves now]
+  cache -- yes --> web[web set arrives]
+  web --> drift{same official ids?}
+  drift -- yes --> done
+  drift -- no --> refetch[refetch logic, rewrite cache,<br/>recompile, re-owe standings]
+  refetch -- request failed --> keep[keep the cached logic]
+```
+
+Two guards keep it from costing requests on its own:
+
+- **Only cached logic is questioned.** Logic fetched during this run is what RA
+  serves now; if the web set still disagreed with it, refetching would not help
+  and would repeat on every poll.
+- **An empty web set says nothing.** A failed or partial answer never throws the
+  cache away.
+
+Checked on real data (2026-10-18): A Link to the Past (109), Congo's Caper (14)
+and Super Mario 64 (114 official beside 51 unofficial) show no drift, so a
+normal start costs no extra request.
+
 ### Planning the reads
 
 Addresses are planned, never guessed. The compiled rich-presence script, the
