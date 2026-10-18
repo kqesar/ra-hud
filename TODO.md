@@ -93,7 +93,9 @@ Order: foundations first, so every later contract change is checked.
   SEMAINE tag on its row and a block heading À PORTÉE; always named in the
   dashboard. RA's unlock list holds the latest 500 only, so "earned" can be
   unknown off the loaded game. Schema 20.
-- [ ] **7. French console legend** (#5) — "Beaten / Mastered" and the rest.
+- [x] **7. French console legend** (#5). Terminés / Maîtrisés in RA's colours,
+  "manquables restants", and "présence enrichie" (RetroArch's own French) in the
+  degraded line. Every other panel string was already French.
 - [ ] **8. Scenario harness** (#9) — `scripts/scenario.ts`, synthetic fixtures.
 - [ ] **9. KDE shortcut for the dashboard** (#10). `qs ipc -p <shell.qml> call
   dashboard toggle` verified on 2026-10-18.

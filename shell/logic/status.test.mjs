@@ -11,7 +11,7 @@ test("nothing is degraded in the normal case", () => {
 
 test("server rich presence is flagged only with a known reason", () => {
   deepStrictEqual(labels(healthy, { richPresenceSource: "server", richPresenceFallback: "no-memory" }),
-                  ["rich presence ~2 min"]);
+                  ["présence enrichie ~2 min"]);
   // No reason means the server was the plan, not a fallback.
   deepStrictEqual(labels(healthy, { richPresenceSource: "server", richPresenceFallback: null }), []);
   deepStrictEqual(labels(healthy, { richPresenceSource: "server", richPresenceFallback: "something-new" }), []);

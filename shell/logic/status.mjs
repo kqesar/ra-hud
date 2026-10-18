@@ -8,7 +8,7 @@
 
 const RICH_PRESENCE_WHY = {
   "distrusted": "le calcul local contredisait le serveur, il a été écarté",
-  "no-script": "aucun script de rich presence n'a pu être chargé pour ce jeu",
+  "no-script": "aucun script de présence enrichie n'a pu être chargé pour ce jeu",
   "no-memory": "la mémoire émulée est illisible pour l'instant",
 };
 
@@ -24,8 +24,9 @@ export function degraded(data, live) {
   const source = live ? live.richPresenceSource : "server";
   const fallback = live ? live.richPresenceFallback : null;
   if (source === "server" && fallback && RICH_PRESENCE_WHY[fallback] !== undefined)
-    out.push({ label: "rich presence ~2 min",
-               detail: "Rich presence du serveur, jusqu'à 2 min de retard : " + RICH_PRESENCE_WHY[fallback] + "." });
+    // "Présence enrichie": RetroArch's own French for rich presence.
+    out.push({ label: "présence enrichie ~2 min",
+               detail: "Présence enrichie du serveur, jusqu'à 2 min de retard : " + RICH_PRESENCE_WHY[fallback] + "." });
   if (data.logTap === false)
     out.push({ label: "journal non lu",
                detail: "RetroArch n'écrit pas son journal : les succès s'affichent au prochain sondage, pas à l'instant." });

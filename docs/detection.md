@@ -340,7 +340,8 @@ stays neutral.
 the RA profile shows. RA distinguishes softcore "completed" from hardcore
 "mastered" and likewise for beaten; the bar only has room for the site's three
 columns, so both completion kinds collapse to *mastered* and both beaten kinds to
-*beaten*. Short console labels ("SNES", "GBA") are taken from RA's own icon
+*beaten* -- labelled *Maîtrisés* and *Terminés* on the panel, in the site's
+colours, beside *Inachevés*. Short console labels ("SNES", "GBA") are taken from RA's own icon
 filenames rather than a hand-written mapping that would drift from the site, and
 the icons themselves come from `API_GetConsoleIDs.php` so they match exactly.
 

@@ -695,7 +695,7 @@ Item {
 
         Text {
           width: parent.width
-          text: "sur " + HudState.missablesRemaining + " missables restants"
+          text: "sur " + HudState.missablesRemaining + " manquables restants"
           color: Theme.textDim
           font.pixelSize: Theme.fontTiny
           wrapMode: Text.WordWrap
@@ -815,8 +815,9 @@ Item {
         Repeater {
           model: [
             { label: "Inachevés", color: Theme.textDim, dot: false },
-            { label: "Beaten", color: Theme.raBeaten, dot: true },
-            { label: "Mastered", color: Theme.raMastered, dot: true },
+            // RA's "Beaten" and "Mastered", in the site's own colours.
+            { label: "Terminés", color: Theme.raBeaten, dot: true },
+            { label: "Maîtrisés", color: Theme.raMastered, dot: true },
           ]
           Row {
             spacing: 3
