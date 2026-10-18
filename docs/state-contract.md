@@ -47,7 +47,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 23,
+  "schemaVersion": 24,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -98,6 +98,10 @@ than a tick of *wrong* ones.
   "overview": { "week":  { "ms": 9900000, "evenings": 2, "unlocks": 12, "points": 145,
                            "games": [ { "title": "…", "ms": 9900000, "unlocks": 12, "points": 145 } ] },
                 "month": { "ms": 32400000, "evenings": 6, "unlocks": 20, "points": 260, "games": [] } },
+  // Requests to RA in the last hour, by endpoint, and the 429s; a snapshot taken
+  // every five minutes. Null before the first. See docs/polling.md.
+  "requests": { "total": 83, "throttled": 0, "at": "2026-10-18T13:55:00.000Z",
+                "byEndpoint": [ { "name": "API_GetUserSummary", "count": 60 } ] },
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "log",    // | "retroarch-config" | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -151,7 +155,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 23,
+  "schemaVersion": 24,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   // Which game these rows describe. A mismatch against state.json means the
   // pair was caught mid-swap; the panel drops this payload for that tick.

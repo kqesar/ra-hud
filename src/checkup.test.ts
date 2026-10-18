@@ -2,6 +2,7 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   checkBackup,
+  checkThrottling,
   checkCommandAnswers,
   checkEnvFile,
   checkRaReachable,
@@ -117,4 +118,11 @@ test("a session-log copy is judged by reading it back", () => {
   });
   strictEqual(checkBackup(true, { ...good, integrity: "row 3 missing from index" }, null).status, "fail");
   strictEqual(checkBackup(true, { ...good, ageDays: 20 }, null).status, "warn", "the daemon stopped making them");
+});
+
+test("throttling is judged on the journal's last day", () => {
+  strictEqual(checkThrottling(null).status, "info");
+  strictEqual(checkThrottling(0).status, "ok");
+  strictEqual(checkThrottling(1).status, "info", "one is a blip the backoff absorbs");
+  strictEqual(checkThrottling(4).status, "warn");
 });

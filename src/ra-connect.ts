@@ -25,6 +25,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { RA_SERVER } from "./ra-server.ts";
+import { requestBudget } from "./request-budget.ts";
 
 const ENDPOINT = `${RA_SERVER}/dorequest.php`;
 
@@ -116,11 +117,13 @@ export async function fetchPatch(
       ...(signal ? { signal } : {}),
     });
   } catch (error) {
+    requestBudget.note("connect:patch", 0);
     throw new ConnectError(
       `patch request for game ${gameId} failed: ${(error as Error).message}`,
     );
   }
 
+  requestBudget.note("connect:patch", response.status);
   if (!response.ok) {
     throw new ConnectError(`patch request for game ${gameId}: HTTP ${response.status}`);
   }
@@ -248,8 +251,10 @@ export async function fetchSubsets(
       ...(signal ? { signal } : {}),
     });
   } catch (error) {
+    requestBudget.note("connect:achievementsets", 0);
     throw new ConnectError(`set list request failed: ${(error as Error).message}`);
   }
+  requestBudget.note("connect:achievementsets", response.status);
   if (!response.ok) throw new ConnectError(`set list request: HTTP ${response.status}`);
 
   const parsed = achievementSetsSchema.safeParse(await response.json());

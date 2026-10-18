@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RA_SERVER } from "./ra-server.ts";
+import { endpointOf, requestBudget } from "./request-budget.ts";
 import type { Config } from "./config.ts";
 
 const API_BASE = `${RA_SERVER}/API`;
@@ -351,10 +352,17 @@ export function buildGameProgressUrl(config: Config, gameId: number): string {
 }
 
 async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
-  const response = await fetch(url, {
-    headers: { "User-Agent": "ra-hud/0.1 (personal pillarbox HUD)" },
-    ...(signal ? { signal } : {}),
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { "User-Agent": "ra-hud/0.1 (personal pillarbox HUD)" },
+      ...(signal ? { signal } : {}),
+    });
+  } catch (error) {
+    requestBudget.note(endpointOf(url), 0);
+    throw error;
+  }
+  requestBudget.note(endpointOf(url), response.status);
 
   if (!response.ok) {
     throw new RaApiError(

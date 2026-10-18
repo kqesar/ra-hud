@@ -90,7 +90,10 @@ Order: data safety, then the test net, then the refactor, then features.
   dashboard. Schema 23. Seen on the real log: it lists ALttPR seed sittings
   recorded before the unknown-ROM change -- a trade-off flagged to the user,
   since seeds are now left out of the overview too.
-- [ ] **8. RA request budget** (#6).
+- [x] **8. RA request budget** (#6). Every RA call counted for the last hour:
+  an hourly journal line, a 5-min snapshot in the dashboard (429s in amber),
+  and a `checkup` verdict from 24 h of journal. Schema 24. First real run: two
+  429s from the evening before, both on API_GetGameLeaderboards.
 
 ---
 

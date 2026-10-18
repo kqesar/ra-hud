@@ -153,3 +153,14 @@ export function periodLine(period) {
 export function periodGameLine(game) {
   return game.title + " · " + playtime(game.ms / 1000) + (game.unlocks > 0 ? " · " + game.unlocks + " succès" : "");
 }
+
+/** "83 requêtes · 0 × 429": the request budget's last hour. */
+export function requestsLine(snapshot) {
+  if (!snapshot) return "";
+  return thousands(snapshot.total) + (snapshot.total > 1 ? " requêtes" : " requête") + " · " + snapshot.throttled + " × 429";
+}
+
+/** "GetUserSummary · 60": one endpoint's share, RA's name without its prefix. */
+export function requestEndpointLine(entry) {
+  return entry.name.replace(/^API_/, "") + " · " + thousands(entry.count);
+}

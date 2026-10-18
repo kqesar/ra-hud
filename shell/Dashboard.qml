@@ -17,7 +17,8 @@ import "logic/achievements.mjs" as A
  *   - what is within reach, without the bar's row cap;
  *   - every leaderboard with where you stand, not only the one running;
  *   - the game evening by evening, from the session log;
- *   - every game over the last week and month.
+ *   - every game over the last week and month;
+ *   - the requests sent to RetroAchievements in the last hour.
  */
 FloatingWindow {
   id: window
@@ -336,6 +337,37 @@ FloatingWindow {
                   elide: Text.ElideRight
                 }
               }
+            }
+          }
+
+          // What the daemon asked RetroAchievements for in the last hour. RA
+          // publishes no limit and answers bursts with 429; seeing the count,
+          // and any 429 in amber, beats finding out in the journal.
+          Item { width: 1; height: Theme.gap; visible: HudState.requests !== null }
+
+          Text {
+            text: "REQUÊTES RA · DERNIÈRE HEURE"
+            color: Theme.accent
+            font.pixelSize: Theme.fontTiny
+            font.letterSpacing: 1.2
+            visible: HudState.requests !== null
+          }
+          Text {
+            width: parent.width
+            visible: HudState.requests !== null
+            text: Fmt.requestsLine(HudState.requests)
+            color: HudState.requests && HudState.requests.throttled > 0 ? Theme.warn : Theme.text
+            font.pixelSize: Theme.fontSmall
+          }
+          Repeater {
+            model: HudState.requests ? HudState.requests.byEndpoint.slice(0, 6) : []
+            Text {
+              required property var modelData
+              width: parent.width
+              text: Fmt.requestEndpointLine(modelData)
+              color: Theme.textDim
+              font.pixelSize: Theme.fontSmall
+              elide: Text.ElideRight
             }
           }
         }

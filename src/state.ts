@@ -12,6 +12,7 @@ import { NO_MISSABLES, type HudMissables } from "./missables.ts";
 import type { Suppression } from "./suppression.ts";
 import type { Config } from "./config.ts";
 import type { Overview } from "./history.ts";
+import type { BudgetSnapshot } from "./request-budget.ts";
 
 /**
  * The contract between the daemon and the QML panel.
@@ -24,7 +25,7 @@ import type { Overview } from "./history.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 export type HudAchievement = {
   id: number | null;
@@ -444,6 +445,12 @@ export type HudState = {
    * session log; null without one. For the dashboard. See `History.overview`.
    */
   overview: Overview | null;
+  /**
+   * Requests sent to RetroAchievements in the last hour, by endpoint, and how
+   * many came back 429; a snapshot refreshed every five minutes, for the
+   * dashboard. Null before the first. See `src/request-budget.ts`.
+   */
+  requests: BudgetSnapshot | null;
 };
 
 export type HudBoard = {
@@ -643,6 +650,7 @@ export function toSlowState(
     weekly: state.weekly,
     award: state.award,
     overview: state.overview,
+    requests: state.requests,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -823,6 +831,7 @@ export function toHudState(
     weekly: null,
     award: null,
     overview: null,
+    requests: null,
     consoles: [],
   };
 }
@@ -1182,6 +1191,8 @@ export function slowFingerprint(state: HudState): string {
     weekly: state.weekly ? `${state.weekly.achievementId}:${state.weekly.earned}` : null,
     award: state.award,
     overview: state.overview,
+    // A snapshot every five minutes at most: its time is what moves.
+    requests: state.requests?.at ?? null,
   });
 }
 

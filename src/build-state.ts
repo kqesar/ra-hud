@@ -21,6 +21,7 @@ import {
   type HudWeekly,
 } from "./state.ts";
 import type { Suppression } from "./suppression.ts";
+import type { BudgetSnapshot } from "./request-budget.ts";
 
 /**
  * Assembling the `HudState` the daemon publishes, from everything it holds.
@@ -59,6 +60,8 @@ export type StateInputs = {
   previous: HudState | null;
   /** The finished sitting's recap while it is held. */
   recap: HudRecap | null;
+  /** The last snapshot of the request budget; see `src/request-budget.ts`. */
+  requests: BudgetSnapshot | null;
 };
 
 /**
@@ -118,6 +121,7 @@ export function emptyState(i: StateInputs, retroarchRunning: boolean): HudState 
     weekly: i.weekly,
     award: null,
     overview: i.history?.overview(i.now) ?? null,
+    requests: i.requests,
   };
 }
 
@@ -320,6 +324,7 @@ export function buildState(i: StateInputs): HudState {
     weekly: i.weekly,
     award: listIsCurrent ? awardOf(placed.filter((a) => a.set === null), state.hardcore) : null,
     overview: i.history?.overview(i.now) ?? null,
+    requests: i.requests,
     memory: reading.memory,
     paused: status.kind === "playing" && status.paused,
     richPresenceFallback: reading.richPresenceFallback,

@@ -77,6 +77,23 @@ or as soon as the week it describes is over, 30 s into a sitting rather than in
 the game-load burst, and cached on disk as its projection only. A failure waits
 an hour; a 429, the five-minute floor if longer.
 
+### Watching the budget
+
+Every HTTP call to RA, web API and Connect alike, notes itself in
+`src/request-budget.ts`: endpoint, and whether RA answered 429. Only the last
+hour is kept. From it:
+
+- a journal line every hour: `RA, last hour: 75 requests (API_GetUserSummary
+  60, …), 0 × 429`;
+- a snapshot every five minutes in `state.json` (`requests`), which the dashboard
+  shows under REQUÊTES RA, any 429 in amber;
+- `pnpm checkup` counts the `HTTP 429` lines in the daemon's journal over 24 h,
+  since the budget itself lives in the daemon's memory: one is a blip the backoff
+  absorbs (`info`), several are a pattern (`warn`).
+
+The first real run of that check, on 2026-10-18, found two from the evening
+before, both on `API_GetGameLeaderboards`.
+
 The practical consequence for anything added from here: **caching is mandatory,
 not an optimisation.** Both on-disk caches (the Connect patch, the progression
 medians) exist for that reason, and the failure to write either one is logged

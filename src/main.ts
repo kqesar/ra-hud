@@ -23,6 +23,7 @@ import {
 } from "./build-state.ts";
 import { ApiTasks, PLACEMENT_DELAY_MS, STANDINGS_DELAY_MS } from "./api-tasks.ts";
 import { BACKUP_CHECK_MS, backupIfDue } from "./backup.ts";
+import { budgetLine, requestBudget, type BudgetSnapshot } from "./request-budget.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
 import { IDENTIFY_GRACE_MS, suppressionFor, type Suppression } from "./suppression.ts";
@@ -222,6 +223,7 @@ function stateInputs(status: RetroArchStatus): StateInputs {
     apiFailing: tasks.schedule.apiFailing,
     previous: lastPublished,
     recap: heldRecap(),
+    requests: budget,
   };
 }
 
@@ -657,6 +659,25 @@ async function beginSession(
   tasks.schedule.newContent();
 }
 
+/**
+ * The request budget's last snapshot, refreshed every five minutes for the
+ * dashboard, and a line in the journal every hour. See `src/request-budget.ts`.
+ */
+let budget: BudgetSnapshot | null = null;
+let nextBudgetAt = 0;
+let nextBudgetLogAt = Date.now() + 60 * 60_000;
+
+function refreshBudget(now: number): void {
+  if (now >= nextBudgetAt) {
+    budget = requestBudget.snapshot(now);
+    nextBudgetAt = now + 5 * 60_000;
+  }
+  if (now >= nextBudgetLogAt) {
+    log(budgetLine(requestBudget.snapshot(now)));
+    nextBudgetLogAt = now + 60 * 60_000;
+  }
+}
+
 /** When to next ask whether the session log is due a copy; see `src/backup.ts`. */
 let nextBackupCheckAt = 0;
 
@@ -676,6 +697,7 @@ async function backupHistory(now: number): Promise<void> {
 async function tick(signal: AbortSignal): Promise<void> {
   const now = Date.now();
   await backupHistory(now);
+  refreshBudget(now);
 
   // Presence and the config file are checked on their own cadence: the loop
   // itself runs far faster than either needs.

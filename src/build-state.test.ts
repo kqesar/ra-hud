@@ -58,7 +58,7 @@ function inputs(overrides: Partial<StateInputs> = {}): StateInputs {
   return {
     config, now: NOW, status: { kind: "playing", system: "super_nes", game: CONTENT, paused: false },
     summary, session, identifiedId: 900, mode: { hardcore: true, source: "log" }, game, history: null, live,
-    consoles: [], weekly: null, capture: null, logTap: true, apiFailing: false, previous: null, recap: null,
+    consoles: [], weekly: null, capture: null, logTap: true, apiFailing: false, previous: null, recap: null, requests: null,
     ...overrides,
   };
 }

@@ -193,6 +193,7 @@ sequenceDiagram
 | `src/scenario.ts` | The made-up game `pnpm scenario` lays situations over (`scripts/scenario.ts`, `src/fixtures/scenarios/`) |
 | `src/e2e/` | Integration tests: the real daemon against a fake RetroAchievements and a fake RetroArch |
 | `src/ra-server.ts` | Where RetroAchievements is: the real site, or the tests' stand-in on loopback |
+| `src/request-budget.ts` | Requests to RA in the last hour, by endpoint, and the 429s: the journal line, the dashboard, `checkup` |
 | `src/owed.ts` | Per-game fetches deferred off the game-load burst, and their shared retry policy |
 | `src/api-schedule.ts` | When each RA call may next go out: due times, the shared backoff, the 429 floor, the post-unlock burst |
 | `src/checkup.ts` | The verdicts behind `pnpm checkup` (`scripts/checkup.ts`) |

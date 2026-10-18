@@ -1,6 +1,6 @@
 import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { ago, approximate, attemptNote, periodGameLine, periodLine, clock, decimal, percent, placeLabel, playtime, standing, thousands } from "./format.mjs";
+import { ago, approximate, attemptNote, periodGameLine, periodLine, requestEndpointLine, requestsLine, clock, decimal, percent, placeLabel, playtime, standing, thousands } from "./format.mjs";
 
 const T = " ";
 
@@ -93,4 +93,12 @@ test("an overview period reads as time, evenings, then what it earned", () => {
   strictEqual(periodLine({ ms: 0, evenings: 0, unlocks: 0, points: 0, games: [] }), "rien de joué");
   strictEqual(periodGameLine({ title: "Vault Quest", ms: 7_500_000, unlocks: 4, points: 35 }), "Vault Quest · 2 h 05 · 4 succès");
   strictEqual(periodGameLine({ title: "Sky Garden", ms: 600_000, unlocks: 0, points: 0 }), "Sky Garden · 10 min");
+});
+
+test("the request budget reads as a total and the 429s, then each endpoint", () => {
+  strictEqual(requestsLine({ total: 1083, byEndpoint: [], throttled: 2, at: "" }), `1${T}083 requêtes · 2 × 429`);
+  strictEqual(requestsLine({ total: 1, byEndpoint: [], throttled: 0, at: "" }), "1 requête · 0 × 429");
+  strictEqual(requestsLine(null), "");
+  strictEqual(requestEndpointLine({ name: "API_GetUserSummary", count: 60 }), "GetUserSummary · 60");
+  strictEqual(requestEndpointLine({ name: "connect:patch", count: 1 }), "connect:patch · 1");
 });

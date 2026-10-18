@@ -234,6 +234,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     weekly: null,
     award: null,
     overview: null,
+    requests: null,
     ...overrides,
   };
 }

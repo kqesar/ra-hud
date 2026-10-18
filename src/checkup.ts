@@ -317,3 +317,23 @@ export function checkBackup(enabled: boolean, newest: BackupReading | null, erro
   }
   return { name, status: "ok", detail };
 }
+
+/**
+ * Has RetroAchievements throttled the daemon lately? Counted from the journal's
+ * last 24 hours ("HTTP 429" in a failure line), since the daemon's own budget
+ * only lives in its memory. One is a blip the backoff absorbs; several mean
+ * bursts worth looking at.
+ */
+export function checkThrottling(count: number | null): Check {
+  const name = "RetroAchievements throttling";
+  if (count === null) return { name, status: "info", detail: "journal not readable; not checked" };
+  if (count === 0) return { name, status: "ok", detail: "no 429 in the last 24 h" };
+  const detail = `${count} × 429 in the last 24 h`;
+  if (count === 1) return { name, status: "info", detail: `${detail}; the backoff absorbs one` };
+  return {
+    name,
+    status: "warn",
+    detail,
+    fix: "the dashboard's REQUÊTES RA shows which calls; see docs/polling.md (429 is a signal, not a blip)",
+  };
+}

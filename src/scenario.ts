@@ -208,6 +208,17 @@ export function baseState(now: number): HudState {
         ],
       },
     },
+    requests: {
+      total: 83,
+      byEndpoint: [
+        { name: "API_GetUserSummary", count: 60 },
+        { name: "API_GetUserProgress", count: 18 },
+        { name: "API_GetGameInfoAndUserProgress", count: 4 },
+        { name: "connect:patch", count: 1 },
+      ],
+      throttled: 0,
+      at: new Date(now - 2 * MINUTE).toISOString(),
+    },
   };
 }
 

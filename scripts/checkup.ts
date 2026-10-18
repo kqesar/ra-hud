@@ -31,6 +31,7 @@ import {
   checkUnitNode,
   checkWritableDir,
   checkBackup,
+  checkThrottling,
   type BackupReading,
   nodeOfUnit,
   parseEnvFile,
@@ -162,7 +163,18 @@ if (fileEnv && problems?.length === 0) {
     // must not reach a terminal by any route.
     raError = String(error instanceof Error ? error.message : error).replaceAll(config.apiKey, "***");
   }
-  sections.push(["RetroAchievements", [checkRaReachable(raError, raUser)]]);
+  // RA's 429s over the last day, from the daemon's journal.
+  let throttled: number | null = null;
+  try {
+    const journal = execFileSync("journalctl", ["--user", "-u", "ra-hud.service", "--since", "-24h", "--no-pager", "-o", "cat"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    throttled = journal.split("\n").filter((line) => /HTTP 429/.test(line)).length;
+  } catch {
+    throttled = null;
+  }
+  sections.push(["RetroAchievements", [checkRaReachable(raError, raUser), checkThrottling(throttled)]]);
 
   // Where the daemon writes, against what its sandbox allows.
   const roots = [join(STATE_HOME, "ra-hud"), join(CACHE_HOME, "ra-hud")];

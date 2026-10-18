@@ -95,6 +95,8 @@ Singleton {
   readonly property string award: hasData && data.award ? data.award : ""
   /** The last 7 and 30 days across every game; null without a session log. */
   readonly property var overview: hasData && data.overview ? data.overview : null
+  /** Requests to RA in the last hour, by endpoint, and the 429s; refreshed every 5 min. */
+  readonly property var requests: hasData && data.requests ? data.requests : null
   /** The same, as the panel names it in the mode played: "MAÎTRISÉ", "TERMINÉ"… */
   readonly property string awardLabel: A.awardLabel(award, hardcore)
   /** Its row on the loaded game's list (subsets included), null on another game. */
@@ -241,7 +243,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 23) return parsed;
+      if (parsed && parsed.schemaVersion === 24) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

@@ -38,6 +38,7 @@ import { z } from "zod";
 import type { Condition, MemSize, Operand } from "./rcheevos.ts";
 import { ConnectError, type ConnectCredentials } from "./ra-connect.ts";
 import { RA_SERVER } from "./ra-server.ts";
+import { requestBudget } from "./request-budget.ts";
 
 const ENDPOINT = `${RA_SERVER}/dorequest.php`;
 const USER_AGENT = "ra-hud/0.1.0";
@@ -90,11 +91,13 @@ export async function fetchCodeNotes(
       ...(signal ? { signal } : {}),
     });
   } catch (error) {
+    requestBudget.note("connect:codenotes2", 0);
     throw new ConnectError(
       `code notes request for game ${gameId} failed: ${(error as Error).message}`,
     );
   }
 
+  requestBudget.note("connect:codenotes2", response.status);
   if (!response.ok) {
     throw new ConnectError(`code notes request for game ${gameId}: HTTP ${response.status}`);
   }

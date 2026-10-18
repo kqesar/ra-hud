@@ -21,6 +21,8 @@ Singleton {
   function ago(milliseconds) { return F.ago(milliseconds); }
   function periodLine(period) { return F.periodLine(period); }
   function periodGameLine(game) { return F.periodGameLine(game); }
+  function requestsLine(snapshot) { return F.requestsLine(snapshot); }
+  function requestEndpointLine(entry) { return F.requestEndpointLine(entry); }
   function attemptNote(attempts, bestMs, medianMs, bestAllMs) { return F.attemptNote(attempts, bestMs, medianMs, bestAllMs); }
   function standing(s) { return F.standing(s); }
 }
