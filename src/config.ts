@@ -217,14 +217,23 @@ export type Config = {
   historyPath: string;
 };
 
+/**
+ * What is wrong with an environment, one line per failing key, or [] if
+ * nothing is. Names the keys, never the values -- one of them is the API key.
+ */
+export function envProblems(env: Record<string, string | undefined>): string[] {
+  const result = envSchema.safeParse(env);
+  if (result.success) return [];
+  return result.error.issues.map(
+    (issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`,
+  );
+}
+
 export function loadConfig(): Config {
   const result = envSchema.safeParse(process.env);
 
   if (!result.success) {
-    // Print the failing keys, never the values -- one of them is the API key.
-    const problems = result.error.issues
-      .map((issue) => `  ${issue.path.join(".") || "(root)"}: ${issue.message}`)
-      .join("\n");
+    const problems = envProblems(process.env).map((line) => `  ${line}`).join("\n");
     console.error(`Invalid configuration:\n${problems}\n\nSee .env.example.`);
     process.exit(1);
   }

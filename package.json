@@ -19,7 +19,8 @@
     "probe": "tsx src/probe.ts",
     "test": "node --test src/*.test.ts",
     "verify:live": "tsx scripts/verify-live.ts",
-    "coverage": "tsx scripts/coverage.ts"
+    "coverage": "tsx scripts/coverage.ts",
+    "checkup": "tsx scripts/checkup.ts"
   },
   "license": "MIT",
   "dependencies": {

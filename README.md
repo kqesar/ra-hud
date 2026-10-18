@@ -115,6 +115,7 @@ to write, such as its on-disk caches.
 pnpm dev                # daemon, tsx watch
 qs -p shell/shell.qml   # panel, hot-reloads QML on save
 pnpm probe              # dump the raw API payload
+pnpm checkup            # is this machine set up right? one line per check, with the fix
 pnpm typecheck
 pnpm test               # unit tests: parsers, triggers, aggregates, state contract
 ```

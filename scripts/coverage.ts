@@ -9,11 +9,10 @@
  * set here and counting the refusals *by reason* turns "AddAddress is the biggest
  * gap" from a belief into a number.
  *
- * The question it exists to answer: `I:` (AddAddress, pointer chains) is refused
- * outright today, so any achievement using one contributes no tracker, no radar
- * row and no challenge indicator. On the SNES that is rare. On consoles whose
- * games allocate dynamically it may be most of a set -- and implementing a second
- * read pass is a large enough job to be worth measuring before starting.
+ * The question it was built to answer was whether `I:` (AddAddress, pointer
+ * chains) was worth a second read pass: on Metal Gear Solid it was the whole set.
+ * The engine follows pointer chains now; what this still answers is how much of a
+ * given set is readable before playing it, and what the rest needs.
  *
  * Reads nothing but the Connect API's `r=patch`, cached the same way the daemon
  * caches it. It touches no emulator and needs no game running.

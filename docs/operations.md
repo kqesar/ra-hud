@@ -226,6 +226,29 @@ minutes instead of two seconds. `RA_RP_FRESHNESS_MS` tunes that trade-off.
   ~3.4 KB. The span planner is what keeps that at four rather than seventeen --
   see `MERGE_GAP` in `src/core-memory.ts`.
 
+## Checking the setup: `pnpm checkup`
+
+Everything that breaks this setup breaks quietly: the panel does not say that
+the unit still points at a Node nvm has replaced, that the installed unit is
+older than its template (which denies the sandboxed daemon a directory rather
+than failing), that a cache directory was moved outside `ReadWritePaths`, or
+that RetroArch stopped logging to a file. `pnpm checkup` asks each question once
+and prints one line per answer, with the exact fix for anything wrong:
+
+| Area | Checked against |
+|---|---|
+| Node | `.nvmrc`, resolved in nvm's install tree as `install-service.sh` does |
+| Units | each installed unit equals its template rendered today; the daemon's `ExecStart` node exists and matches `.nvmrc`; both services active |
+| Daemon config | `~/.config/ra-hud/env` exists, is mode 600, and passes the same Zod schema as the daemon |
+| RetroArch | `network_cmd_enable`, `log_to_file` + `log_verbosity`, `cheevos_enable`; `GET_STATUS` answers when RetroArch runs |
+| RetroAchievements | one `API_GetUserSummary` call |
+| Directories | state, session log and both caches are writable **and** inside the unit's `ReadWritePaths` |
+
+It changes nothing, and exits 1 when something fails. The verdicts are pure
+functions in `src/checkup.ts`, tested in `src/checkup.test.ts`; the script only
+gathers facts. It is not called `pnpm doctor` because pnpm 12 has a built-in of
+that name, and a built-in wins over a package script.
+
 ## Operations
 
 Both units start with the **graphical session**, not at machine boot: user units

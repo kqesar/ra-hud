@@ -1,0 +1,100 @@
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import {
+  checkCommandAnswers,
+  checkEnvFile,
+  checkRaReachable,
+  checkRetroarchConfig,
+  checkUnitCurrent,
+  checkUnitNode,
+  checkWritableDir,
+  insideAny,
+  nodeOfUnit,
+  parseEnvFile,
+  pickNodeVersion,
+  renderUnit,
+} from "./checkup.ts";
+
+const INSTALLED = ["v22.23.2", "v24.19.0", "v24.22.0", "v26.12.0"];
+
+test(".nvmrc picks the highest matching install", () => {
+  strictEqual(pickNodeVersion("26", INSTALLED), "v26.12.0");
+  strictEqual(pickNodeVersion("24", INSTALLED), "v24.22.0");
+  strictEqual(pickNodeVersion("v24.19", INSTALLED), "v24.19.0");
+  strictEqual(pickNodeVersion("2", INSTALLED), null);
+  strictEqual(pickNodeVersion("lts/*", INSTALLED), null);
+});
+
+test("an installed unit is judged against the template rendered today", () => {
+  const template = "ExecStart=@NODE@ @PROJECT@/src/main.ts\n";
+  const rendered = renderUnit(template, { project: "/p", node: "/n/node", qs: "/qs" });
+  strictEqual(rendered, "ExecStart=/n/node /p/src/main.ts\n");
+  strictEqual(checkUnitCurrent("ra-hud.service", rendered, rendered).status, "ok");
+  strictEqual(checkUnitCurrent("ra-hud.service", rendered, "ExecStart=/old/node /p/src/main.ts\n").status, "fail");
+  strictEqual(checkUnitCurrent("ra-hud.service", rendered, null).status, "fail");
+});
+
+test("the daemon's Node is read from ExecStart, and a vanished one fails", () => {
+  const unit = "[Service]\nExecStart=/home/u/.nvm/versions/node/v26.12.0/bin/node /p/src/main.ts\n";
+  strictEqual(nodeOfUnit(unit), "/home/u/.nvm/versions/node/v26.12.0/bin/node");
+  strictEqual(nodeOfUnit("ExecStart=/usr/bin/qs -p shell.qml"), null);
+
+  strictEqual(checkUnitNode("/x/node", true, "v26.12.0", "26").status, "ok");
+  strictEqual(checkUnitNode("/x/node", true, "v24.22.0", "26").status, "warn");
+  strictEqual(checkUnitNode("/x/node", false, null, "26").status, "fail");
+});
+
+test("the env file is read the way systemd reads it", () => {
+  deepStrictEqual(
+    parseEnvFile('# comment\nRA_USERNAME=player\nRA_API_KEY="abc"\n\nBROKEN\nRA_X=\'y\'\n'),
+    { RA_USERNAME: "player", RA_API_KEY: "abc", RA_X: "y" },
+  );
+});
+
+test("the env file must exist, be private, and validate", () => {
+  strictEqual(checkEnvFile("/e", null, null)[0]?.status, "fail");
+  const loose = checkEnvFile("/e", 0o100644, []);
+  strictEqual(loose[0]?.status, "warn");
+  strictEqual(loose[1]?.status, "ok");
+  const invalid = checkEnvFile("/e", 0o100600, ["RA_API_KEY: Invalid input"]);
+  strictEqual(invalid[0]?.status, "ok");
+  strictEqual(invalid[1]?.status, "fail");
+});
+
+test("RetroArch's settings each say what turning them off costs", () => {
+  const all = new Map([
+    ["network_cmd_enable", "true"],
+    ["log_to_file", "true"],
+    ["log_verbosity", "true"],
+    ["cheevos_enable", "true"],
+  ]);
+  deepStrictEqual(checkRetroarchConfig("/cfg", all).map((c) => c.status), ["ok", "ok", "ok"]);
+
+  const noLog = new Map(all);
+  noLog.set("log_verbosity", "false");
+  deepStrictEqual(checkRetroarchConfig("/cfg", noLog).map((c) => c.status), ["ok", "warn", "ok"]);
+
+  strictEqual(checkRetroarchConfig(null, null)[0]?.status, "warn");
+});
+
+test("a closed RetroArch is not a failure, a silent running one is a warning", () => {
+  strictEqual(checkCommandAnswers(false, null).status, "info");
+  strictEqual(checkCommandAnswers(true, null).status, "warn");
+  strictEqual(checkCommandAnswers(true, { kind: "menu" }).status, "ok");
+});
+
+test("a rejected key points at the key", () => {
+  strictEqual(checkRaReachable(null, "player").status, "ok");
+  const rejected = checkRaReachable("HTTP 401 Unauthenticated", null);
+  strictEqual(rejected.status, "fail");
+  strictEqual(rejected.fix, "check RA_API_KEY and RA_USERNAME");
+});
+
+test("a directory outside the sandbox fails even when it is writable from here", () => {
+  const roots = ["/home/u/.local/state/ra-hud", "/home/u/.cache/ra-hud"];
+  strictEqual(insideAny("/home/u/.cache/ra-hud/media", roots), true);
+  strictEqual(insideAny("/home/u/.cache/ra-hud-other", roots), false);
+  strictEqual(checkWritableDir("media", "/home/u/.cache/ra-hud/media", true, roots).status, "ok");
+  strictEqual(checkWritableDir("media", "/home/u/Pictures/ra", true, roots).status, "fail");
+  strictEqual(checkWritableDir("media", "/home/u/.cache/ra-hud/media", false, roots).status, "fail");
+});

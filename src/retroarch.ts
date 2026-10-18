@@ -332,19 +332,25 @@ function asOptionalBool(value: string | undefined): boolean | null {
   return value === "true" ? true : value === "false" ? false : null;
 }
 
-function parseSettings(content: string, configPath: string): RetroarchSettings {
+/**
+ * The values of `keys` in a retroarch.cfg, unquoted; absent keys are absent.
+ *
+ * One pass over the file for every key at once: the config is ~4000 lines and a
+ * regex per key would walk it once per key.
+ */
+export function readCfgValues(content: string, keys: readonly string[]): Map<string, string> {
   const values = new Map<string, string>();
-
-  // One pass over the file for every key at once: the config is ~4000 lines and
-  // a regex per key would walk it four times.
   for (const line of content.split("\n")) {
     const match = /^\s*([a-z0-9_]+)\s*=\s*"?(.*?)"?\s*$/.exec(line);
     if (!match) continue;
     const [, key, value] = match;
-    if (key && WANTED_KEYS.includes(key as (typeof WANTED_KEYS)[number])) {
-      values.set(key, value ?? "");
-    }
+    if (key && keys.includes(key)) values.set(key, value ?? "");
   }
+  return values;
+}
+
+function parseSettings(content: string, configPath: string): RetroarchSettings {
+  const values = readCfgValues(content, WANTED_KEYS);
 
   const home = retroarchHome(configPath, homedir());
   const configDir = dirname(configPath);
