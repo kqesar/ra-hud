@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 export type HudAchievement = {
   id: number | null;
@@ -160,6 +160,8 @@ export type HudLeaderboard = {
     topUser: string | null;
     rankAsc: boolean;
   } | null;
+  /** The submission just shown beat your personal best on RA. */
+  newRecord: boolean;
 };
 
 /**
@@ -1018,7 +1020,7 @@ export function liveFingerprint(state: HudState): string {
     trackers: state.trackers.map((t) => `${t.id}:${t.current}/${t.target}`),
     leaderboards: state.leaderboards.map(
       (l) =>
-        `${l.id}:${l.anchorAt}:${l.running}:${l.value ?? ""}:${l.attempts}` +
+        `${l.id}:${l.anchorAt}:${l.running}:${l.value ?? ""}:${l.attempts}:${l.newRecord}` +
         `:${l.standing?.rank ?? ""}:${l.standing?.best ?? ""}`,
     ),
     challenges: state.challenges.map((c) => c.id),

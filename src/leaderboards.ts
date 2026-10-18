@@ -304,6 +304,12 @@ export type Attempt = {
   submitted: string | null;
   /** When a submitted result stops being shown. Null while the attempt runs. */
   expiresAt: number | null;
+  /**
+   * The submission beat the personal best RA held for you when it landed. Judged
+   * then and frozen: the standings are refetched right after a submission, and
+   * the new best would otherwise erase the very comparison it came from.
+   */
+  newRecord: boolean;
 };
 
 /**
@@ -311,6 +317,8 @@ export type Attempt = {
  * short enough not to sit there while the player has moved on.
  */
 const RESULT_LINGER_MS = 8_000;
+/** A personal best is worth reading twice. */
+const RECORD_LINGER_MS = 15_000;
 
 /**
  * Tracks live attempts, driven by RetroArch's log events plus the pause state.
@@ -335,6 +343,7 @@ export class AttemptTracker {
       value: null,
       submitted: null,
       expiresAt: null,
+      newRecord: false,
     });
   }
 
@@ -348,13 +357,14 @@ export class AttemptTracker {
    * The entry is kept for a few seconds carrying that exact figure, rather than
    * vanishing the instant the run ends.
    */
-  submit(id: number, formatted: string, now: number): void {
+  submit(id: number, formatted: string, now: number, newRecord = false): void {
     const attempt = this.attempts.get(id);
     if (!attempt) return;
     attempt.running = false;
     attempt.elapsedMs = now - attempt.anchorAt;
     attempt.submitted = formatted;
-    attempt.expiresAt = now + RESULT_LINGER_MS;
+    attempt.newRecord = newRecord;
+    attempt.expiresAt = now + (newRecord ? RECORD_LINGER_MS : RESULT_LINGER_MS);
   }
 
   /**
@@ -420,6 +430,16 @@ export class AttemptTracker {
  * best in the same unit as the clock it is ticking to colour one against the
  * other.
  */
+/**
+ * Did a submission beat the personal best RA held? Only on a timed board, where
+ * both sides are milliseconds; a first-ever entry has nothing to beat, and a
+ * board RA has not answered for yet cannot be judged.
+ */
+export function beatsBest(valueMs: number | null, bestMs: number | null, lowerIsBetter: boolean): boolean {
+  if (valueMs === null || bestMs === null) return false;
+  return lowerIsBetter ? valueMs < bestMs : valueMs > bestMs;
+}
+
 export type LeaderboardStanding = {
   /** Your personal best, as RA formats it. Null if you have never submitted. */
   best: string | null;

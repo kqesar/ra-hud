@@ -69,6 +69,13 @@ Item {
    * It decides which end of the range gets the accent colour.
    */
   property bool sparkLowerIsBetter: true
+  /**
+   * Turning true plays one gold sweep across the row -- a personal best landing.
+   * Once, never looping, for the same reason as the unlock sweep: this sits in
+   * peripheral vision beside a game.
+   */
+  property bool celebrate: false
+  onCelebrateChanged: if (celebrate) recordSweep.restart()
 
   implicitHeight: content.implicitHeight
 
@@ -224,6 +231,43 @@ Item {
       elide: Text.ElideRight
       // Paused, the bar is being read rather than glanced at.
       visible: text !== "" && (hover.containsMouse || HudState.paused)
+    }
+  }
+
+  // Clipped on its own, so the sweep stays inside the row without clipping the
+  // hover background that deliberately overhangs it.
+  Item {
+    anchors.fill: parent
+    clip: true
+
+    Rectangle {
+      id: recordBand
+      width: parent.width * 0.6
+      height: parent.height
+      x: -width
+      opacity: 0
+      gradient: Gradient {
+        orientation: Gradient.Horizontal
+        GradientStop { position: 0.0; color: "transparent" }
+        GradientStop { position: 0.5; color: Theme.tinted(Theme.raMastered, 0.5) }
+        GradientStop { position: 1.0; color: "transparent" }
+      }
+    }
+  }
+
+  SequentialAnimation {
+    id: recordSweep
+    ParallelAnimation {
+      NumberAnimation {
+        target: recordBand; property: "x"
+        from: -recordBand.width; to: row.width
+        duration: 1400; easing.type: Easing.InOutQuad
+      }
+      SequentialAnimation {
+        NumberAnimation { target: recordBand; property: "opacity"; to: 1; duration: 150 }
+        PauseAnimation { duration: 950 }
+        NumberAnimation { target: recordBand; property: "opacity"; to: 0; duration: 300 }
+      }
     }
   }
 

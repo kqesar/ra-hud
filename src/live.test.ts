@@ -735,3 +735,44 @@ test("the panel is told why rich presence is the server's copy", async () => {
   await off.poll();
   assert.equal(off.reading(noneEarned, true).richPresenceFallback, "disabled");
 });
+
+/**
+ * Judged when the submission lands, against the best RA held then. The
+ * standings are refetched right after, and the new best must not erase the
+ * comparison it came from.
+ */
+test("a run that beats your best on RA is marked, and stays marked", async () => {
+  const live = new LiveLayer(await configWithRadarPatch(), fixtureReader());
+  await live.setGame(900, null);
+  const standing = (bestMs: number) =>
+    new Map([[65174, { best: "x", rank: 445, bestMs, top: null, topUser: null, rankAsc: true }]]);
+  const run = (raw: number, at: number) => {
+    live.applyLeaderboardEvents([{ kind: "started", leaderboardId: 65174, title: null }], at);
+    live.applyLeaderboardEvents(
+      [{ kind: "submitted", leaderboardId: 65174, title: null, formatted: "…", raw }],
+      at + 1000,
+    );
+    return live.reading(noneEarned, true, at + 1100).leaderboards[0];
+  };
+
+  live.setStandings(standing(17_000));
+  // 966 frames = 16.10 s, under the 17.00 s RA had.
+  assert.equal(run(966, 0)?.newRecord, true);
+  // The refetch arrives with the new best; the row already shown keeps its mark.
+  live.setStandings(standing(16_100));
+  assert.equal(live.reading(noneEarned, true, 1_200).leaderboards[0]?.newRecord, true);
+
+  // 1200 frames = 20 s: slower than the best, not a record.
+  assert.equal(run(1200, 100_000)?.newRecord, false);
+});
+
+test("no best on RA to beat, no record claimed", async () => {
+  const live = new LiveLayer(await configWithRadarPatch(), fixtureReader());
+  await live.setGame(900, null);
+  live.applyLeaderboardEvents([{ kind: "started", leaderboardId: 65174, title: null }], 0);
+  live.applyLeaderboardEvents(
+    [{ kind: "submitted", leaderboardId: 65174, title: null, formatted: "…", raw: 966 }],
+    1000,
+  );
+  assert.equal(live.reading(noneEarned, true, 1100).leaderboards[0]?.newRecord, false);
+});

@@ -314,7 +314,11 @@ Item {
             width: liveBlock.width
             title: modelData.title
             subtitle: modelData.description
-            accent: Theme.raBarHardcoreEnd
+            accent: modelData.newRecord ? Theme.raMastered : Theme.raBarHardcoreEnd
+            // Beat the best RA held for you: the one result worth marking. The
+            // daemon judged it the moment it landed, so the standings refetch
+            // that follows cannot take it back.
+            celebrate: modelData.newRecord
             // A RAM-backed leaderboard reports a real value; a frame-counted one
             // is a wall clock anchored on RetroArch's own "started" log line.
             exact: modelData.value !== null
@@ -342,8 +346,9 @@ Item {
             // How this attempt sits against the evening's others, then where the
             // board stands on RA. The daemon keeps the evening's log; RA only
             // ever knew your all-time best and the world's.
-            note: Fmt.attemptNote(modelData.attempts, modelData.bestMs,
-                                  modelData.medianMs)
+            note: modelData.newRecord
+              ? "RECORD PERSONNEL"
+              : Fmt.attemptNote(modelData.attempts, modelData.bestMs, modelData.medianMs)
             extraNote: Fmt.standing(modelData.standing)
             spark: modelData.recent || []
           }

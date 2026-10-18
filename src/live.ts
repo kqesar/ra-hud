@@ -32,6 +32,7 @@ import {
   type CompiledLeaderboard,
   type LeaderboardStanding,
   AttemptTracker,
+  beatsBest,
   compileLeaderboards,
   formatValue,
   leaderboardAddresses,
@@ -496,17 +497,20 @@ export class LiveLayer {
         continue;
       }
       if (event.kind === "submitted") {
+        const compiled = this.leaderboards.get(event.leaderboardId);
+        const valueMs = compiled ? valueMilliseconds(compiled.format, event.raw) : null;
+        // Against the best RA held when this landed -- see `Attempt.newRecord`.
+        const record = beatsBest(
+          valueMs,
+          this.standings.get(event.leaderboardId)?.bestMs ?? null,
+          compiled?.lowerIsBetter ?? true,
+        );
         // Replace our approximation with the figure RetroArch actually sent.
-        this.attempts.submit(event.leaderboardId, event.formatted, now);
-        const format = this.leaderboards.get(event.leaderboardId)?.format ?? null;
+        this.attempts.submit(event.leaderboardId, event.formatted, now, record);
         this.sessionHistory?.attemptClosed(
           event.leaderboardId,
           "submitted",
-          {
-            value: event.raw,
-            valueMs: format === null ? null : valueMilliseconds(format, event.raw),
-            formatted: event.formatted,
-          },
+          { value: event.raw, valueMs, formatted: event.formatted },
           now,
         );
         continue;
@@ -923,6 +927,7 @@ export class LiveLayer {
           medianMs: stats.medianMs,
           recent: stats.recent,
           standing: this.standings.get(attempt.id) ?? null,
+          newRecord: attempt.newRecord,
         };
       }),
       memory: { available: this.available, reason: this.reason },
