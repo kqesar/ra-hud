@@ -269,7 +269,7 @@ FloatingWindow {
             width: parent.width
             visible: HudState.lastTime !== null
             text: HudState.lastTime
-              ? "La dernière fois, " + Fmt.ago(Date.now() - Date.parse(HudState.lastTime.endedAt))
+              ? "La dernière fois, " + Fmt.ago(Clock.now() - Date.parse(HudState.lastTime.endedAt))
                 + " : " + HudState.lastTime.presence
               : ""
             color: Theme.text

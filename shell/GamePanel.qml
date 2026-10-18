@@ -193,7 +193,7 @@ Item {
         visible: !HudState.syncing && HudState.sessionStats !== null
           && HudState.session !== null && sessionLine.elapsedMs > 60000
 
-        property double now: Date.now()
+        property double now: Clock.now()
         readonly property double elapsedMs: HudState.session
           ? sessionLine.now - Date.parse(HudState.session.startedAt)
           : 0
@@ -212,7 +212,7 @@ Item {
           interval: 30000
           repeat: true
           running: HudState.active && HudState.session !== null
-          onTriggered: sessionLine.now = Date.now()
+          onTriggered: sessionLine.now = Clock.now()
         }
 
         Text {
@@ -407,9 +407,9 @@ Item {
           interval: 100
           repeat: true
           running: liveBlock.visible && HudState.leaderboards.length > 0
-          onTriggered: liveBlock.now = Date.now()
+          onTriggered: liveBlock.now = Clock.now()
         }
-        property double now: Date.now()
+        property double now: Clock.now()
 
         Repeater {
           model: HudState.leaderboards
@@ -820,12 +820,12 @@ Item {
       visible: !HudState.syncing && !HudState.ended && g !== null && lines.length > 0
 
       // Minute resolution, like the session line, and for the same reason.
-      property double now: Date.now()
+      property double now: Clock.now()
       Timer {
         interval: 30000
         repeat: true
         running: HudState.active && HudState.session !== null
-        onTriggered: gameBlock.now = Date.now()
+        onTriggered: gameBlock.now = Clock.now()
       }
 
       readonly property var lines: {

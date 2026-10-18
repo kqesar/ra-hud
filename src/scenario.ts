@@ -1,5 +1,8 @@
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { NO_MISSABLES } from "./missables.ts";
-import { SCHEMA_VERSION, type HudGameAchievement, type HudState } from "./state.ts";
+import { SCHEMA_VERSION, writeLiveState, writeSlowState, type HudGameAchievement, type HudState } from "./state.ts";
 
 /**
  * Panel scenarios: a whole state built from a made-up game, then one situation
@@ -12,6 +15,8 @@ import { SCHEMA_VERSION, type HudGameAchievement, type HudState } from "./state.
  */
 
 export const SCENARIO_GAME_ID = 900;
+
+const SCENARIOS = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "scenarios");
 
 /** The panel's saved choices, as `Prefs.qml` defaults them. */
 export const DEFAULT_PREFS = {
@@ -261,4 +266,34 @@ export function applyScenario(base: HudState, scenario: Scenario, now: number): 
 /** The saved choices a scenario runs with. */
 export function scenarioPrefs(scenario: Scenario): Prefs {
   return { ...DEFAULT_PREFS, ...(scenario.prefs ?? {}) };
+}
+
+/** The scenarios on disk, by name, sorted. */
+export async function scenarioNames(): Promise<string[]> {
+  return (await readdir(SCENARIOS))
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => file.replace(/\.json$/, ""))
+    .sort();
+}
+
+/** One scenario, or null when there is none of that name. */
+export async function readScenario(name: string): Promise<Scenario | null> {
+  try {
+    return JSON.parse(await readFile(join(SCENARIOS, `${name}.json`), "utf8")) as Scenario;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A scenario's files, dated at `now`, in a panel's state directory: both
+ * state files and the saved choices. `pnpm scenario` and `pnpm visual` both
+ * write through here.
+ */
+export async function writeScenario(stateDir: string, scenario: Scenario, now: number): Promise<void> {
+  const state = applyScenario(baseState(now), scenario, now);
+  await mkdir(stateDir, { recursive: true });
+  await writeSlowState(join(stateDir, "state.json"), state);
+  await writeLiveState(join(stateDir, "live.json"), state);
+  await writeFile(join(stateDir, "panel-prefs.json"), `${JSON.stringify(scenarioPrefs(scenario), null, 4)}\n`);
 }

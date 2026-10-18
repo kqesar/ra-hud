@@ -85,6 +85,46 @@ accepts plain http only to the loopback interface, since Connect requests carry
 the account's token. It runs in CI as its own step, and a deliberate mutation
 (a subset unlock refetching the core set) was checked to make it fail.
 
+## Visual tests
+
+`pnpm visual` (`scripts/visual.ts`) renders every scenario and compares the
+pictures with approved ones. The logic tests say a rule decides right; only a
+picture says the bar still *looks* right -- a row overflowing at 240 px, a chip
+pushed under the next line, a block that no longer fits the 4K band.
+
+```mermaid
+flowchart LR
+  F["src/fixtures/scenarios/*.json"] -->|writeScenario, dated at a fixed instant| S["state.json, live.json,<br/>panel-prefs.json"]
+  S --> Q["qs -p shell/shell.qml<br/>RA_HUD_CAPTURE, RA_HUD_NOW"]
+  Q -->|Capture.qml: grabToImage| P["left/right ×<br/>240×1080, 320×1440, 480×2160"]
+  P -->|magick compare -fuzz 2%| V{"0 px differ?"}
+  B[".visual/baselines/"] --> V
+```
+
+- **Capture mode.** With `RA_HUD_CAPTURE=<dir>`, `shell.qml` creates no bar on
+  the screens; `shell/Capture.qml` holds both bars' content (`BarContent.qml`,
+  the same component `SideBar.qml` puts on the black band) as items of the
+  three band sizes, in a one-pixel transparent overlay that takes no input.
+  `grabToImage` renders each item at its own size, whatever the window's, so a
+  1440p desktop renders the 4K band. Four seconds after the state loads (every
+  animation done), it writes the PNGs and quits.
+- **A frozen clock.** Scenarios are dated relative to "now", and the panel
+  prints ages and durations. `RA_HUD_NOW` freezes the panel's clock
+  (`shell/Clock.qml`) at the instant the scenario was written for;
+  `src/contract.test.ts` refuses a `Date.now()` anywhere else in `shell/`.
+  `TZ` is fixed too: clock times are local.
+- **Comparison.** A 2 % colour fuzz absorbs antialiasing noise -- two renders
+  of the same state differed by one pixel without it, by none with it -- and
+  not one pixel beyond that is accepted. A one-pixel change of the bar padding
+  was caught on every capture.
+- **Local, and not committed.** The approved captures live in
+  `.visual/baselines/` (ignored by git): they depend on this machine's fonts,
+  its Qt and its display scale -- captures come out at the screen's pixel ratio,
+  1.65 here, so a 320-px band is a 528-px picture. Committed, 78 pictures of up
+  to 150 KB would weigh on every clone for a check no other machine can run.
+  After a font, Qt or scale change, check out a known-good commit, run
+  `pnpm visual --update`, and return. CI keeps the logic tests and the e2e.
+
 ## A failing tick is logged, not fatal
 
 An exception escaping one 250 ms tick is caught in the main loop, logged with
@@ -398,6 +438,11 @@ pnpm test:e2e                 # ~30 s, the files in parallel
 pnpm scenario                 # list: reach, places, degraded, pinned, rare, recap, ...
 pnpm scenario record --panel  # write it and run a panel on it; Ctrl+C stops
 pnpm scenario recap           # with that panel running: switch it in place
+
+# every scenario captured at the 1080p, 1440p and 4K band widths, compared to
+# the approved captures (~70 s; local only) -- see "Visual tests" above
+pnpm visual
+pnpm visual --update          # approve this run once the captures are right
 
 # inspect: the daemon logs one JSON object per line (src/log.ts)
 systemctl --user status ra-hud.service

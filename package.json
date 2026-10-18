@@ -25,6 +25,7 @@
     "checkup": "tsx scripts/checkup.ts",
     "logs": "tsx scripts/logs.ts",
     "scenario": "tsx scripts/scenario.ts",
+    "visual": "node scripts/visual.ts",
     "deploy": "./scripts/deploy.sh"
   },
   "license": "MIT",

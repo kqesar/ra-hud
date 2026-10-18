@@ -41,30 +41,8 @@ PanelWindow {
     right: side === "right"
   }
 
-  Rectangle {
+  BarContent {
     anchors.fill: parent
-    color: Theme.bg
-
-    // Hairline facing the game, so the panel reads as a frame rather than a
-    // window floating over the picture.
-    Rectangle {
-      width: 1
-      color: Theme.border
-      anchors {
-        top: parent.top
-        bottom: parent.bottom
-        left: bar.side === "right" ? parent.left : undefined
-        right: bar.side === "left" ? parent.right : undefined
-      }
-    }
-
-    Loader {
-      anchors.fill: parent
-      anchors.margins: Theme.pad
-      sourceComponent: bar.side === "left" ? gameSide : achievementSide
-    }
+    side: bar.side
   }
-
-  Component { id: gameSide; GamePanel {} }
-  Component { id: achievementSide; AchievementPanel {} }
 }

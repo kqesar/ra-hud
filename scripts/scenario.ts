@@ -5,6 +5,8 @@
  *   pnpm scenario                  list the scenarios
  *   pnpm scenario <name>           write one into the scenario directory
  *   pnpm scenario <name> --panel   write it, then run a panel on it (Ctrl+C stops)
+ *   pnpm scenario <name> --now <ms>   date it at that instant instead of now
+ *                                  (the visual tests freeze the panel's clock there)
  *
  * Scenarios live in `src/fixtures/scenarios/<name>.json`, laid over the base in
  * `src/scenario.ts`. They are written to `$XDG_RUNTIME_DIR/ra-hud-scenario`,
@@ -19,41 +21,29 @@
  */
 
 import { spawn } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyScenario, baseState, scenarioPrefs, type Scenario } from "../src/scenario.ts";
-import { writeLiveState, writeSlowState } from "../src/state.ts";
+import { readScenario, scenarioNames, writeScenario } from "../src/scenario.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SCENARIOS = join(ROOT, "src", "fixtures", "scenarios");
 const STATE_HOME = join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), "ra-hud-scenario");
 const STATE_DIR = join(STATE_HOME, "ra-hud");
 
 async function list(): Promise<void> {
-  const files = (await readdir(SCENARIOS)).filter((f) => f.endsWith(".json")).sort();
-  for (const file of files) {
-    const scenario = JSON.parse(await readFile(join(SCENARIOS, file), "utf8")) as Scenario;
-    console.log(`${file.replace(/\.json$/, "").padEnd(10)} ${scenario.description}`);
+  for (const name of await scenarioNames()) {
+    console.log(`${name.padEnd(10)} ${(await readScenario(name))?.description ?? ""}`);
   }
-  console.log("\npnpm scenario <name> [--panel]");
+  console.log("\npnpm scenario <name> [--panel] [--now <ms>]");
 }
 
-async function write(name: string): Promise<void> {
-  let scenario: Scenario;
-  try {
-    scenario = JSON.parse(await readFile(join(SCENARIOS, `${name}.json`), "utf8")) as Scenario;
-  } catch {
+async function write(name: string, now: number): Promise<void> {
+  const scenario = await readScenario(name);
+  if (!scenario) {
     console.error(`no scenario "${name}" in src/fixtures/scenarios; \`pnpm scenario\` lists them`);
     process.exit(1);
   }
-  const now = Date.now();
-  const state = applyScenario(baseState(now), scenario, now);
-  await mkdir(STATE_DIR, { recursive: true });
-  await writeSlowState(join(STATE_DIR, "state.json"), state);
-  await writeLiveState(join(STATE_DIR, "live.json"), state);
-  await writeFile(join(STATE_DIR, "panel-prefs.json"), `${JSON.stringify(scenarioPrefs(scenario), null, 4)}\n`);
+  await writeScenario(STATE_DIR, scenario, now);
   console.log(`${name}: ${scenario.description}`);
   console.log(`written to ${STATE_DIR}`);
 }
@@ -68,10 +58,17 @@ function panel(): void {
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill(signal));
 }
 
-const [name, flag] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const name = args[0]?.startsWith("--") ? undefined : args[0];
+const nowAt = args.indexOf("--now");
+const now = nowAt >= 0 ? Number(args[nowAt + 1]) : Date.now();
+if (!Number.isFinite(now) || now <= 0) {
+  console.error("--now takes milliseconds since the epoch");
+  process.exit(1);
+}
 if (!name) {
   await list();
 } else {
-  await write(name);
-  if (flag === "--panel") panel();
+  await write(name, now);
+  if (args.includes("--panel")) panel();
 }

@@ -41,8 +41,17 @@ ShellRoot {
     }
   }
 
+  // `pnpm visual`: fixed-size bands written to PNG, instead of the real bars.
+  readonly property string captureDir: Quickshell.env("RA_HUD_CAPTURE") ?? ""
+
+  LazyLoader {
+    active: captureDir !== ""
+    Capture { dir: captureDir }
+  }
+
   Variants {
     model: {
+      if (captureDir !== "") return [];
       const wanted = HudState.screenName;
       if (!wanted) return Quickshell.screens;
       return Quickshell.screens.filter(s => s.name === wanted);

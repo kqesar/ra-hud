@@ -203,8 +203,13 @@ sequenceDiagram
 | `src/build-state.ts` | Assembles the published `HudState` from explicit inputs; unit-tested on its own |
 | `src/api-tasks.ts` | Every RetroAchievements call on its own schedule: the polls, their shared backoff, the decorations |
 | `src/probe.ts` | One-shot raw payload dump, for confirming field shapes |
+| `src/notify.ts` | Readiness and watchdog messages to systemd ([operations](operations.md#readiness-and-the-watchdog)) |
+| `src/retroarch-process.ts` | Tells a tool's test launch of RetroArch (`--appendconfig`) from the player's ([history](history.md#test-launches)) |
 | `shell/HudState.qml` | Singleton: watches both state files, exposes parsed fields |
 | `shell/SideBar.qml` | One pillarbox bar; computes its own width from screen geometry |
+| `shell/BarContent.qml` | What a bar draws, without its window: shared by `SideBar.qml` and the capture mode |
+| `shell/Capture.qml` | Capture mode for `pnpm visual`: both bars at three band sizes, written to PNG ([operations](operations.md#visual-tests)) |
+| `shell/Clock.qml` | Singleton: the panel's "now", frozen under `RA_HUD_NOW` for the visual tests |
 | `shell/GamePanel.qml` | Left bar content |
 | `shell/AchievementPanel.qml` | Right bar: progress, filters, sort, list |
 | `shell/AchievementRow.qml` | One achievement row; opens its RA page on click |
@@ -216,4 +221,4 @@ sequenceDiagram
 | `shell/logic/*.mjs` | The panel's own decisions as plain ES modules, tested by Node: typography, sorts and grouping, degradations ([panel](panel.md#logic-outside-qml)) |
 | `shell/Links.qml` | Singleton: `xdg-open` wrapper |
 | `shell/Theme.qml` | Colours and metrics |
-| `shell/shell.qml` | Entry point; instantiates two bars per selected screen |
+| `shell/shell.qml` | Entry point; instantiates two bars per selected screen, or the capture mode |

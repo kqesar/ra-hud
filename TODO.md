@@ -68,9 +68,11 @@ found while planning; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   after the first tick, `WATCHDOG=1` every 20 s while ticks keep finishing,
   `WatchdogSec=60`, all through `systemd-notify` (`src/notify.ts`); deploy
   waits on readiness; `checkup` counts watchdog restarts.
-- [ ] **3. Local visual tests.** `pnpm visual`: every scenario captured at
-  240×1080, 320×1440 and 480×2160 with a frozen clock, compared to approved
-  baselines.
+- [x] **3. Local visual tests.** `pnpm visual`: every scenario captured at
+  240×1080, 320×1440 and 480×2160 (`shell/Capture.qml`, `grabToImage`) with a
+  frozen clock (`shell/Clock.qml`), compared with `magick compare -fuzz 2%`.
+  Approved captures stay local (`.visual/`, machine-specific). A one-pixel
+  padding change was caught.
 - [ ] **4. Dashboard tabs.** Jeu / Soirées & bilan / Technique; "SUCCÈS
   MANQUANTS" no longer shown without a game.
 - [ ] **2. Measure "À faire maintenant".** Decided in the daemon, published in

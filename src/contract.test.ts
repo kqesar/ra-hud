@@ -159,3 +159,10 @@ test("the panel watches every logic module for its reload", () => {
   const watched = [...listed[1]!.matchAll(/"([\w-]+)"/g)].map(([, name]) => name!).sort();
   assert.deepEqual(watched, modules);
 });
+
+test("the panel reads the time from Clock alone, so a capture can freeze it", () => {
+  const direct = [...panelSources()]
+    .filter(([file, text]) => file.endsWith(".qml") && file !== "Clock.qml" && /\bDate\.now\(\)/.test(text))
+    .map(([file]) => file);
+  assert.deepEqual(direct, []);
+});

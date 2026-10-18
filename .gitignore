@@ -8,3 +8,4 @@ dist/
 # The real value lives in ~/.config/ra-hud/env (chmod 600), read by systemd.
 .env
 env
+.visual/
