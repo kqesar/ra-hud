@@ -288,3 +288,32 @@ export function checkWritableDir(
   }
   return { name, status: "ok", detail: dir };
 }
+
+/** What the newest session-log copy read back as; null when there is none. */
+export type BackupReading = { name: string; ageDays: number; integrity: string; sessions: number };
+
+/**
+ * Is the newest copy of the session log usable? Opened read-only and checked,
+ * because a backup nobody has restored is a hope, not a backup.
+ */
+export function checkBackup(enabled: boolean, newest: BackupReading | null, error: string | null): Check {
+  const name = "session log backup";
+  if (!enabled) return { name, status: "info", detail: "session log is off (RA_HISTORY=false)" };
+  if (error !== null) return { name, status: "fail", detail: `newest copy unreadable: ${error}` };
+  if (newest === null) {
+    return {
+      name,
+      status: "warn",
+      detail: "no copy yet",
+      fix: "systemctl --user restart ra-hud.service (it makes one at start)",
+    };
+  }
+  if (newest.integrity !== "ok") {
+    return { name, status: "fail", detail: `${newest.name}: integrity check says "${newest.integrity}"` };
+  }
+  const detail = `${newest.name}: ${newest.sessions} sessions, intact, ${newest.ageDays} day(s) old`;
+  if (newest.ageDays > 14) {
+    return { name, status: "warn", detail, fix: "a copy is made weekly while the daemon runs; is it running?" };
+  }
+  return { name, status: "ok", detail };
+}

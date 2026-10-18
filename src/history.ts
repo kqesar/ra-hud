@@ -630,6 +630,16 @@ export class History {
     return { ...this.totalsCache, elapsedMs: Math.max(0, now - this.sessionStartedAt) };
   }
 
+  /**
+   * Write a consistent copy of the whole database to `path`, which must not
+   * exist. `VACUUM INTO` reads through the WAL, so writes not yet checkpointed
+   * are in the copy -- which a plain file copy does not guarantee. See
+   * `src/backup.ts`.
+   */
+  backupTo(path: string): void {
+    this.db.prepare("VACUUM INTO ?").run(path);
+  }
+
   close(now = Date.now()): void {
     this.endSession(now);
     this.db.close();

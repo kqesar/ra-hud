@@ -150,6 +150,22 @@ and the table did not move.
 
 A known game with an empty set is still recorded: RA knows which game it is.
 
+### Backups
+
+The daemon copies the log once a week into `backups/` beside it
+(`history-YYYY-MM-DD.db`, the four newest kept), at start and then on a 6 h
+check (`src/backup.ts`). The copy is made by SQLite's `VACUUM INTO`, not by
+copying the file: in WAL mode recent writes live in `history.db-wal` until a
+checkpoint, and a `cp` of the main file can miss them. `pnpm checkup` opens the
+newest copy read-only, runs `PRAGMA integrity_check` and counts its sessions --
+a backup nobody has read back is a hope, not a backup.
+
+A systemd timer was the alternative, and was not worth it: a unit to install,
+enable and watch, for a 28 KB file the daemon already holds open. Only files
+named like its own copies are ever pruned; anything else in the directory is
+left alone. To restore, stop the daemon and copy a backup over `history.db`
+(removing `history.db-wal` and `-shm`, which belong to the replaced file).
+
 ### Failure is not fatal
 
 A state directory that cannot be written, or a corrupt file, disables history and

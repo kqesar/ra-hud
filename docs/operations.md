@@ -294,6 +294,10 @@ journalctl --user -u ra-hud.service -f
 cat ~/.local/state/ra-hud/state.json     # slow half: identity, set, library
 cat ~/.local/state/ra-hud/live.json      # fast half: RAM-derived rows
 
+# the session log's weekly copy, read back
+ls ~/.local/state/ra-hud/backups/
+pnpm checkup                  # "session log backup — …: N sessions, intact"
+
 # confirm the live payload shape after an RA API change
 pnpm probe | less
 

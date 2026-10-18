@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.ts";
 import {
@@ -41,6 +41,7 @@ import { History, NO_SESSION_STATS } from "./history.ts";
 import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
 import { runOwed, type OwedContext, type OwedJob } from "./owed.ts";
 import { Subsets } from "./subsets.ts";
+import { BACKUP_CHECK_MS, backupIfDue } from "./backup.ts";
 import { readCachedWeekly, toHudWeekly, weeklyDueAt, writeCachedWeekly } from "./weekly.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
@@ -1325,8 +1326,25 @@ async function beginSession(
   api.newContent();
 }
 
+/** When to next ask whether the session log is due a copy; see `src/backup.ts`. */
+let nextBackupCheckAt = 0;
+
+/** A weekly copy of the session log, made through SQLite rather than by copying the file. */
+async function backupHistory(now: number): Promise<void> {
+  if (!history || now < nextBackupCheckAt) return;
+  nextBackupCheckAt = now + BACKUP_CHECK_MS;
+  const open = history;
+  try {
+    const path = await backupIfDue(join(dirname(config.historyPath), "backups"), (to) => open.backupTo(to));
+    if (path) log(`session log backed up to ${path}`);
+  } catch (error) {
+    log(`session log backup failed: ${String(error)}`);
+  }
+}
+
 async function tick(signal: AbortSignal): Promise<void> {
   const now = Date.now();
+  await backupHistory(now);
 
   // Presence and the config file are checked on their own cadence: the loop
   // itself runs far faster than either needs.

@@ -16,8 +16,10 @@ import { execFileSync } from "node:child_process";
 import { access, constants, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { envProblems, loadConfig } from "../src/config.ts";
+import { backups } from "../src/backup.ts";
 import {
   checkCommandAnswers,
   checkEnvFile,
@@ -28,6 +30,8 @@ import {
   checkUnitCurrent,
   checkUnitNode,
   checkWritableDir,
+  checkBackup,
+  type BackupReading,
   nodeOfUnit,
   parseEnvFile,
   pickNodeVersion,
@@ -173,6 +177,27 @@ if (fileEnv && problems?.length === 0) {
     dirChecks.push(checkWritableDir(label, dir, await writable(dir), roots));
   }
   sections.push(["Directories", dirChecks]);
+
+  // The newest session-log copy, read back rather than assumed (src/backup.ts).
+  let newest: BackupReading | null = null;
+  let backupError: string | null = null;
+  if (config.history) {
+    const dir = join(dirname(config.historyPath), "backups");
+    const name = backups(await readdir(dir).catch(() => []))[0];
+    if (name) {
+      try {
+        const copy = new DatabaseSync(join(dir, name), { readOnly: true });
+        const integrity = (copy.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check;
+        const sessions = Number((copy.prepare("SELECT COUNT(*) AS n FROM session").get() as { n: number }).n);
+        copy.close();
+        const ageDays = Math.floor((Date.now() - (await stat(join(dir, name))).mtimeMs) / 86_400_000);
+        newest = { name, ageDays, integrity, sessions };
+      } catch (error) {
+        backupError = String(error instanceof Error ? error.message : error);
+      }
+    }
+  }
+  sections.push(["Session log", [checkBackup(config.history, newest, backupError)]]);
 } else {
   sections.push(["RetroArch, RetroAchievements, directories", [
     { name: "skipped", status: "info", detail: "they need a valid daemon configuration first" },

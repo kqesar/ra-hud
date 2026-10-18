@@ -1,6 +1,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
+  checkBackup,
   checkCommandAnswers,
   checkEnvFile,
   checkRaReachable,
@@ -102,4 +103,18 @@ test("a directory outside the sandbox fails even when it is writable from here",
   strictEqual(checkWritableDir("media", "/home/u/.cache/ra-hud/media", true, roots).status, "ok");
   strictEqual(checkWritableDir("media", "/home/u/Pictures/ra", true, roots).status, "fail");
   strictEqual(checkWritableDir("media", "/home/u/.cache/ra-hud/media", false, roots).status, "fail");
+});
+
+test("a session-log copy is judged by reading it back", () => {
+  strictEqual(checkBackup(false, null, null).status, "info");
+  strictEqual(checkBackup(true, null, null).status, "warn", "none yet");
+  strictEqual(checkBackup(true, null, "file is not a database").status, "fail");
+  const good = { name: "history-2026-10-18.db", ageDays: 2, integrity: "ok", sessions: 33 };
+  deepStrictEqual(checkBackup(true, good, null), {
+    name: "session log backup",
+    status: "ok",
+    detail: "history-2026-10-18.db: 33 sessions, intact, 2 day(s) old",
+  });
+  strictEqual(checkBackup(true, { ...good, integrity: "row 3 missing from index" }, null).status, "fail");
+  strictEqual(checkBackup(true, { ...good, ageDays: 20 }, null).status, "warn", "the daemon stopped making them");
 });
