@@ -113,6 +113,17 @@ than letting the loop pay for a query it cannot change. The session totals are
 memoised the same way; only the elapsed figure is computed each time, and it is
 one subtraction.
 
+### Across games
+
+`History.overview` sums the finished sittings of the last 7 and 30 days over
+every game: time, distinct evenings, unlocks, points, and each game's share. It
+is memoised like the per-game figures and recomputed when a sitting opens or
+closes, when an unlock lands, or after ten minutes, since the window slides.
+Titles come from `game_title` (revision 3); older rows, and content RA never
+named, show their file name. Content RA does not know is no longer recorded at
+all (see *What it does not record*), so a randomizer's evenings do not appear
+from 2026-10-18 on; rows recorded before stay.
+
 ### Across evenings
 
 Every session row carries its `game_id`, so the log answers questions about a

@@ -384,3 +384,31 @@ test("the RA title is written once per session", async () => {
   assert.equal(row.game_title, "The Legend of Zelda: A Link to the Past");
   assert.equal(row.last_presence, "Light World", "closing the daemon records it too");
 });
+
+test("the overview sums finished sittings over 7 and 30 days, per game, with RA's titles", () => {
+  const history = open();
+  const DAY = 86_400_000;
+  const now = Date.parse("2026-10-18T20:00:00Z");
+  // Twenty days ago: counts in the month, not the week.
+  history.startSession({ ...SESSION, gameId: 1, game: "Other Quest (USA)" }, now - 20 * DAY);
+  history.recordUnlock({ achievementId: 1, points: 10, hardcore: true }, now - 20 * DAY + 1000);
+  history.endSession(now - 20 * DAY + 3_600_000);
+  // Two sittings of Vault Quest this week, one of which learned its title.
+  history.startSession(SESSION, now - 2 * DAY);
+  history.noteSessionTitle("Vault Quest");
+  history.recordUnlock({ achievementId: 2, points: 5, hardcore: true }, now - 2 * DAY + 1000);
+  history.endSession(now - 2 * DAY + 1_800_000);
+  history.startSession(SESSION, now - DAY);
+  history.endSession(now - DAY + 600_000);
+  // Still open: not in the overview.
+  history.startSession(SESSION, now - 60_000);
+
+  const overview = history.overview(now);
+  assert.deepEqual(overview.week, {
+    ms: 2_400_000, evenings: 2, unlocks: 1, points: 5,
+    games: [{ title: "Vault Quest", ms: 2_400_000, unlocks: 1, points: 5 }],
+  });
+  assert.equal(overview.month.ms, 6_000_000);
+  assert.deepEqual(overview.month.games.map((g) => g.title), ["Other Quest (USA)", "Vault Quest"], "longest first; no title, the file name");
+  history.close();
+});

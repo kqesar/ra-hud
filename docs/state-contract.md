@@ -47,7 +47,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 22,
+  "schemaVersion": 23,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -93,6 +93,11 @@ than a tick of *wrong* ones.
   // The game beaten or mastered in the mode played, by RA's rule on the core set,
   // pending unlocks included; "mastered" in softcore is RA's "completed".
   "award": "beaten",            // | "mastered" | null
+  // Every game, the last 7 and 30 days, finished sittings only; null without a
+  // session log. Games longest first.
+  "overview": { "week":  { "ms": 9900000, "evenings": 2, "unlocks": 12, "points": 145,
+                           "games": [ { "title": "…", "ms": 9900000, "unlocks": 12, "points": 145 } ] },
+                "month": { "ms": 32400000, "evenings": 6, "unlocks": 20, "points": 260, "games": [] } },
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "log",    // | "retroarch-config" | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -146,7 +151,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 22,
+  "schemaVersion": 23,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   // Which game these rows describe. A mismatch against state.json means the
   // pair was caught mid-swap; the panel drops this payload for that tick.

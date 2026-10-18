@@ -11,6 +11,7 @@ import {
 import { NO_MISSABLES, type HudMissables } from "./missables.ts";
 import type { Suppression } from "./suppression.ts";
 import type { Config } from "./config.ts";
+import type { Overview } from "./history.ts";
 
 /**
  * The contract between the daemon and the QML panel.
@@ -23,7 +24,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 export type HudAchievement = {
   id: number | null;
@@ -438,6 +439,11 @@ export type HudState = {
    * "mastered" in softcore is what RA calls completed. See `src/award.ts`.
    */
   award: "beaten" | "mastered" | null;
+  /**
+   * The last 7 and 30 days across every game, finished sittings only, from the
+   * session log; null without one. For the dashboard. See `History.overview`.
+   */
+  overview: Overview | null;
 };
 
 export type HudBoard = {
@@ -636,6 +642,7 @@ export function toSlowState(
     subsets: state.subsets,
     weekly: state.weekly,
     award: state.award,
+    overview: state.overview,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -815,6 +822,7 @@ export function toHudState(
     subsets: [],
     weekly: null,
     award: null,
+    overview: null,
     consoles: [],
   };
 }
@@ -1173,6 +1181,7 @@ export function slowFingerprint(state: HudState): string {
     subsets: state.subsets.map((x) => `${x.gameId}:${x.earned}/${x.total}`),
     weekly: state.weekly ? `${state.weekly.achievementId}:${state.weekly.earned}` : null,
     award: state.award,
+    overview: state.overview,
   });
 }
 

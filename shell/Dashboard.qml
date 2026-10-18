@@ -16,7 +16,8 @@ import "logic/achievements.mjs" as A
  *   - the site's achievement of the week, whatever its game;
  *   - what is within reach, without the bar's row cap;
  *   - every leaderboard with where you stand, not only the one running;
- *   - the game evening by evening, from the session log.
+ *   - the game evening by evening, from the session log;
+ *   - every game over the last week and month.
  */
 FloatingWindow {
   id: window
@@ -293,6 +294,48 @@ FloatingWindow {
               color: Theme.textDim
               font.pixelSize: Theme.fontSmall
               elide: Text.ElideRight
+            }
+          }
+
+          // Every game, the last week and month: what the session log knows
+          // beyond the game loaded. Finished sittings only, like the evenings.
+          Repeater {
+            model: HudState.overview
+              ? [{ label: "BILAN · 7 JOURS", period: HudState.overview.week },
+                 { label: "BILAN · 30 JOURS", period: HudState.overview.month }]
+              : []
+
+            Column {
+              required property var modelData
+              width: parent.width
+              spacing: 2
+
+              Item { width: 1; height: Theme.gap }
+
+              Text {
+                text: modelData.label
+                color: Theme.accent
+                font.pixelSize: Theme.fontTiny
+                font.letterSpacing: 1.2
+              }
+              Text {
+                width: parent.width
+                text: Fmt.periodLine(modelData.period)
+                color: Theme.text
+                font.pixelSize: Theme.fontSmall
+                elide: Text.ElideRight
+              }
+              Repeater {
+                model: modelData.period.games.slice(0, 5)
+                Text {
+                  required property var modelData
+                  width: parent.width
+                  text: Fmt.periodGameLine(modelData)
+                  color: Theme.textDim
+                  font.pixelSize: Theme.fontSmall
+                  elide: Text.ElideRight
+                }
+              }
             }
           }
         }

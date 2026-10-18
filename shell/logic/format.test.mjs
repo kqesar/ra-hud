@@ -1,6 +1,6 @@
 import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { ago, approximate, attemptNote, clock, decimal, percent, placeLabel, playtime, standing, thousands } from "./format.mjs";
+import { ago, approximate, attemptNote, periodGameLine, periodLine, clock, decimal, percent, placeLabel, playtime, standing, thousands } from "./format.mjs";
 
 const T = " ";
 
@@ -85,4 +85,12 @@ test("how long ago, coarsely, by elapsed time", () => {
   strictEqual(ago(3 * 86_400_000), "il y a 3 j");
   strictEqual(ago(65 * 86_400_000), "il y a 2 mois");
   strictEqual(ago(-5000), "à l'instant", "a clock slightly behind the daemon's");
+});
+
+test("an overview period reads as time, evenings, then what it earned", () => {
+  strictEqual(periodLine({ ms: 9_900_000, evenings: 2, unlocks: 12, points: 1450, games: [] }), `2 h 45 · 2 soirées · 12 succès · 1${T}450 pts`);
+  strictEqual(periodLine({ ms: 2_700_000, evenings: 1, unlocks: 0, points: 0, games: [] }), "45 min · 1 soirée");
+  strictEqual(periodLine({ ms: 0, evenings: 0, unlocks: 0, points: 0, games: [] }), "rien de joué");
+  strictEqual(periodGameLine({ title: "Vault Quest", ms: 7_500_000, unlocks: 4, points: 35 }), "Vault Quest · 2 h 05 · 4 succès");
+  strictEqual(periodGameLine({ title: "Sky Garden", ms: 600_000, unlocks: 0, points: 0 }), "Sky Garden · 10 min");
 });

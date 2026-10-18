@@ -76,6 +76,22 @@ export const NO_LEADERBOARD_STATS: LeaderboardStats = {
 };
 
 /** One calendar day of a game, finished sittings only. See `History.gameEvenings`. */
+/** One game's share of a period in the overview. */
+export type OverviewGame = { title: string; ms: number; unlocks: number; points: number };
+
+/** Finished sittings over a period, across every game. See `History.overview`. */
+export type OverviewPeriod = {
+  ms: number;
+  /** Distinct local days with a sitting. */
+  evenings: number;
+  unlocks: number;
+  points: number;
+  /** Longest first. */
+  games: OverviewGame[];
+};
+
+export type Overview = { week: OverviewPeriod; month: OverviewPeriod };
+
 /** Where the latest finished sitting of a game ended. See `History.lastTime`. */
 export type LastTime = { presence: string; endedAt: number };
 
@@ -194,6 +210,7 @@ export class History {
     setLastPresence: StatementSync;
     setSessionTitle: StatementSync;
     lastTime: StatementSync;
+    finishedSince: StatementSync;
     deleteSession: StatementSync;
     deleteSessionUnlocks: StatementSync;
     deleteSessionAttempts: StatementSync;
@@ -223,6 +240,8 @@ export class History {
   private eveningsByGame: GameEvening[] | null = null;
   /** Same lifetime as `totalsByGame`; `undefined` until asked. */
   private lastTimeByGame: LastTime | null | undefined = undefined;
+  /** The overview and when it was computed; see `overview`. */
+  private overviewCache: { at: number; value: Overview } | null = null;
   /** Whether the open session has its RA title yet; see `noteSessionTitle`. */
   private sessionTitled = false;
   private sessionStartedAt = 0;
@@ -246,6 +265,16 @@ export class History {
       endSession: db.prepare(`UPDATE session SET ended_at = ? WHERE id = ?`),
       setLastPresence: db.prepare(`UPDATE session SET last_presence = ? WHERE id = ?`),
       setSessionTitle: db.prepare(`UPDATE session SET game_title = ? WHERE id = ? AND game_title IS NULL`),
+      // Finished sittings since a moment, each with what it earned.
+      finishedSince: db.prepare(
+        `SELECT s.game_id AS gameId, s.game AS game, s.game_title AS title,
+                s.started_at AS startedAt, s.ended_at - s.started_at AS ms,
+                (SELECT COUNT(*) FROM unlock u WHERE u.session_id = s.id) AS unlocks,
+                (SELECT COALESCE(SUM(points), 0) FROM unlock u WHERE u.session_id = s.id) AS points
+           FROM session s
+          WHERE s.started_at >= ? AND s.ended_at IS NOT NULL
+          ORDER BY s.started_at`,
+      ),
       // The latest *finished* sitting of this game that said where it was.
       lastTime: db.prepare(
         `SELECT last_presence AS presence, ended_at AS endedAt FROM session
@@ -387,6 +416,7 @@ export class History {
     this.totalsByGame = null;
     this.eveningsByGame = null;
     this.lastTimeByGame = undefined;
+    this.overviewCache = null;
   }
 
   /**
@@ -404,6 +434,7 @@ export class History {
     this.totalsByGame = null;
     this.eveningsByGame = null;
     this.lastTimeByGame = undefined;
+    this.overviewCache = null;
     this.boardCache.clear();
   }
   /**
@@ -466,6 +497,7 @@ export class History {
     this.totalsByGame = null;
     this.eveningsByGame = null;
     this.lastTimeByGame = undefined;
+    this.overviewCache = null;
   }
 
   /**
@@ -498,6 +530,7 @@ export class History {
     this.totalsByGame = null;
     this.eveningsByGame = null;
     this.lastTimeByGame = undefined;
+    this.overviewCache = null;
   }
 
   /**
@@ -529,7 +562,10 @@ export class History {
       unlock.points,
       unlock.hardcore ? 1 : 0,
     );
-    if (result.changes > 0) this.totalsCache = null;
+    if (result.changes > 0) {
+      this.totalsCache = null;
+      this.overviewCache = null;
+    }
   }
 
   attemptStarted(leaderboardId: number, now = Date.now()): void {
@@ -628,6 +664,47 @@ export class History {
    * This game, evening by evening, newest first: the dashboard's table. Finished
    * sittings only -- see the statement. Memoised with `gameTotals`.
    */
+  /**
+   * The last 7 and 30 days across every game: time played, evenings, unlocks
+   * and points, and each game's share. Finished sittings only, like the
+   * evenings -- an open sitting's time grows every tick. Memoised: recomputed
+   * when a session opens or closes, an unlock lands, or ten minutes pass (the
+   * window slides, so a value cannot be kept forever).
+   */
+  overview(now = Date.now()): Overview {
+    if (this.overviewCache && now - this.overviewCache.at < 10 * 60_000) return this.overviewCache.value;
+    const DAY = 24 * 60 * 60_000;
+    const rows = (this.statements.finishedSince.all(now - 30 * DAY) as {
+      gameId: number | null; game: string; title: string | null; startedAt: number; ms: number; unlocks: number; points: number;
+    }[]).map((r) => ({ ...r, startedAt: Number(r.startedAt), ms: Number(r.ms), unlocks: Number(r.unlocks), points: Number(r.points) }));
+    const period = (since: number): OverviewPeriod => {
+      const within = rows.filter((r) => r.startedAt >= since);
+      const days = new Set(within.map((r) => new Date(r.startedAt).toDateString()));
+      const byGame = new Map<string, OverviewGame>();
+      for (const r of within) {
+        const key = r.gameId !== null ? `id:${r.gameId}` : `rom:${r.game}`;
+        const entry = byGame.get(key) ?? { title: r.game, ms: 0, unlocks: 0, points: 0 };
+        // RA's title when a sitting of the game recorded one; the file name otherwise.
+        if (r.title) entry.title = r.title;
+        entry.ms += r.ms;
+        entry.unlocks += r.unlocks;
+        entry.points += r.points;
+        byGame.set(key, entry);
+      }
+      const games = [...byGame.values()].sort((a, b) => b.ms - a.ms);
+      return {
+        ms: games.reduce((sum, g) => sum + g.ms, 0),
+        evenings: days.size,
+        unlocks: games.reduce((sum, g) => sum + g.unlocks, 0),
+        points: games.reduce((sum, g) => sum + g.points, 0),
+        games,
+      };
+    };
+    const value = { week: period(now - 7 * DAY), month: period(now - 30 * DAY) };
+    this.overviewCache = { at: now, value };
+    return value;
+  }
+
   gameEvenings(limit = 30): GameEvening[] {
     if (this.sessionId === null || this.sessionGameId === null) return [];
     if (!this.eveningsByGame) {

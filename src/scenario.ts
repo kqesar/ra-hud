@@ -194,6 +194,20 @@ export function baseState(now: number): HudState {
     subsets: [],
     weekly: null,
     award: null,
+    overview: {
+      week: {
+        ms: 2 * 60 * MINUTE + 45 * MINUTE, evenings: 2, unlocks: 2, points: 15,
+        games: [{ title: "Vault Quest", ms: 2 * 60 * MINUTE + 45 * MINUTE, unlocks: 2, points: 15 }],
+      },
+      month: {
+        ms: 9 * 60 * MINUTE, evenings: 6, unlocks: 7, points: 60,
+        games: [
+          { title: "Vault Quest", ms: 6 * 60 * MINUTE, unlocks: 4, points: 35 },
+          { title: "Sky Garden", ms: 2 * 60 * MINUTE, unlocks: 3, points: 25 },
+          { title: "Tower Climber (USA)", ms: 60 * MINUTE, unlocks: 0, points: 0 },
+        ],
+      },
+    },
   };
 }
 

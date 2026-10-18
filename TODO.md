@@ -85,7 +85,11 @@ Order: data safety, then the test net, then the refactor, then features.
   The presence is recorded only when the last state described the session's
   own game. First 15 min: a line under the rich presence; then in SUR CE JEU;
   always in the dashboard. Schema 22; checked end to end.
-- [ ] **7. Overview across games** (#3).
+- [x] **7. Overview across games** (#3). `History.overview`: last 7 and 30
+  days, every game, finished sittings, memoised; a BILAN section in the
+  dashboard. Schema 23. Seen on the real log: it lists ALttPR seed sittings
+  recorded before the unknown-ROM change -- a trade-off flagged to the user,
+  since seeds are now left out of the overview too.
 - [ ] **8. RA request budget** (#6).
 
 ---

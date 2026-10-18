@@ -82,6 +82,10 @@ const FULL: HudState = {
     gameId: 9, gameTitle: "Vault Quest DS", console: "Nintendo DS", startAt: "2026-10-12T00:00:00.000Z", earned: null,
   },
   award: "beaten",
+  overview: {
+    week: { ms: 0, evenings: 0, unlocks: 0, points: 0, games: [] },
+    month: { ms: 0, evenings: 0, unlocks: 0, points: 0, games: [{ title: "Vault Quest", ms: 0, unlocks: 0, points: 0 }] },
+  },
 };
 
 test("every field the panel reads from the state files is one the daemon writes", () => {

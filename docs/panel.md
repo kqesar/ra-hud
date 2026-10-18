@@ -212,7 +212,10 @@ nothing the daemon did not publish:
   standings the running clock already fetched, published as `boards` at no
   extra request;
 - **the game evening by evening** from the session log (`byEvening`), finished
-  sittings only.
+  sittings only;
+- **every game over the last 7 and 30 days** (`overview`): time, evenings,
+  unlocks and points, then each game's share, longest first -- RA's title when a
+  sitting recorded one, the content's file name otherwise.
 
 A `LazyLoader` builds the window on demand and tears it down on close, so it
 costs nothing until opened. It opens from **"tableau de bord ⤢"** at the top of

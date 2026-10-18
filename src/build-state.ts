@@ -47,7 +47,7 @@ export type StateInputs = {
   /** The session's mode and where it was read; see `sessionMode` in main.ts. */
   mode: { hardcore: boolean | null; source: "log" | "retroarch-config" };
   game: GameData;
-  history: Pick<History, "sessionStats" | "gameTotals" | "gameEvenings" | "lastTime"> | null;
+  history: Pick<History, "sessionStats" | "gameTotals" | "gameEvenings" | "lastTime" | "overview"> | null;
   live: LiveView;
   consoles: HudConsole[];
   weekly: HudWeekly | null;
@@ -117,6 +117,7 @@ export function emptyState(i: StateInputs, retroarchRunning: boolean): HudState 
     subsets: [],
     weekly: i.weekly,
     award: null,
+    overview: i.history?.overview(i.now) ?? null,
   };
 }
 
@@ -318,6 +319,7 @@ export function buildState(i: StateInputs): HudState {
     subsets: listIsCurrent ? game.subsets.summary(placed, state.hardcore) : [],
     weekly: i.weekly,
     award: listIsCurrent ? awardOf(placed.filter((a) => a.set === null), state.hardcore) : null,
+    overview: i.history?.overview(i.now) ?? null,
     memory: reading.memory,
     paused: status.kind === "playing" && status.paused,
     richPresenceFallback: reading.richPresenceFallback,

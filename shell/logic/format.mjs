@@ -140,3 +140,16 @@ export function standing(s) {
   if (s.top) bits.push("#1 " + s.top + (s.topUser ? " (" + s.topUser + ")" : ""));
   return bits.join("   ");
 }
+
+/** "2 h 45 · 2 soirées · 12 succès · 145 pts": one period of the overview. */
+export function periodLine(period) {
+  if (!period || period.ms <= 0) return "rien de joué";
+  let line = playtime(period.ms / 1000) + " · " + period.evenings + (period.evenings > 1 ? " soirées" : " soirée");
+  if (period.unlocks > 0) line += " · " + period.unlocks + " succès · " + thousands(period.points) + " pts";
+  return line;
+}
+
+/** "Vault Quest · 2 h 05 · 4 succès": one game's share of a period. */
+export function periodGameLine(game) {
+  return game.title + " · " + playtime(game.ms / 1000) + (game.unlocks > 0 ? " · " + game.unlocks + " succès" : "");
+}
