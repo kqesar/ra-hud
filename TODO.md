@@ -39,9 +39,19 @@ Three causes, the third not in the original diagnosis:
 `ORACLE_STRIKES` stays at 3. Three new tests in `src/live.test.ts`, each
 confirmed to fail on the old code. Docs: `docs/architecture.md#the-server-as-an-oracle`.
 
-- [ ] **Still to verify in a real session:** reset a game mid-session and
-  confirm the evaluator survives; then confirm it still demotes when the local
-  string is deliberately corrupted.
+- [x] **Reset mid-session: the evaluator survives.** Verified 2026-10-18 on A
+  Link to the Past (game 355): two core resets in RetroArch's log over a
+  13-minute session (~9 min un-paused, read off the per-minute poll counts),
+  the oracle active (`LastGameID` = the loaded game), no
+  `disagreed with the server` line in the journal, `richPresenceSource` still
+  `local` at the end. The server was caught lagging at that point — its last
+  ping showed *Light World • Master Sword & Flute* while the evaluator had moved
+  on to *Dark World • Master Sword & Bow* — and the evaluator stayed trusted.
+  This shows no false demotion; it cannot show the old code would have
+  demoted in this particular session. The deterministic reproduction is the
+  unit test.
+- [ ] **A deliberately corrupted local string still demotes** — covered by
+  `src/live.test.ts` only, not exercised live.
 
 ---
 
