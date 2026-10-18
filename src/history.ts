@@ -181,6 +181,9 @@ export class History {
   private readonly statements: {
     insertSession: StatementSync;
     endSession: StatementSync;
+    deleteSession: StatementSync;
+    deleteSessionUnlocks: StatementSync;
+    deleteSessionAttempts: StatementSync;
     setSessionGame: StatementSync;
     endDangling: StatementSync;
     insertUnlock: StatementSync;
@@ -224,6 +227,9 @@ export class History {
          VALUES (?, ?, ?, ?, ?)`,
       ),
       endSession: db.prepare(`UPDATE session SET ended_at = ? WHERE id = ?`),
+      deleteSession: db.prepare(`DELETE FROM session WHERE id = ?`),
+      deleteSessionUnlocks: db.prepare(`DELETE FROM unlock WHERE session_id = ?`),
+      deleteSessionAttempts: db.prepare(`DELETE FROM attempt WHERE session_id = ?`),
       setSessionGame: db.prepare(
         `UPDATE session SET game_id = ? WHERE id = ? AND game_id IS NULL`,
       ),
@@ -392,6 +398,37 @@ export class History {
   endSession(now = Date.now()): void {
     if (this.sessionId === null) return;
     this.statements.endSession.run(now, this.sessionId);
+    this.sessionId = null;
+    this.sessionGameId = null;
+    this.boardCache.clear();
+    this.totalsCache = null;
+    this.totalsByGame = null;
+    this.eveningsByGame = null;
+  }
+
+  /**
+   * Forget the open session as if it had never been recorded.
+   *
+   * For content RetroAchievements does not know: rcheevos says so a second or
+   * two after the load, by which time the session is already open. Such a
+   * sitting has no game id, so no figure read from this log can use it, and
+   * kept it only fills the table -- a randomizer tested for a minute was three
+   * rows in one afternoon. Nothing can have been earned on it, but anything
+   * attached goes too, in one transaction, so the foreign keys never trip.
+   */
+  discardSession(): void {
+    if (this.sessionId === null) return;
+    const id = this.sessionId;
+    this.db.exec("BEGIN");
+    try {
+      this.statements.deleteSessionAttempts.run(id);
+      this.statements.deleteSessionUnlocks.run(id);
+      this.statements.deleteSession.run(id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
     this.sessionId = null;
     this.sessionGameId = null;
     this.boardCache.clear();

@@ -134,6 +134,22 @@ Cancelled attempts count as attempts. Most attempts at a boss end in a reset, an
 "your fourth try tonight" has to include them or the number describes a different
 evening than the one you had.
 
+### What it does not record
+
+A ROM RetroAchievements does not know -- a randomizer seed, a hack, a bad dump
+-- is not a sitting worth keeping. It has no game id, so no figure here can use
+it, and on 2026-10-18 another tool testing ALttPR seeds left three such rows in
+one afternoon. The session opens when the content loads, like any other, and
+`discardSession` deletes it the moment rcheevos' verdict says the hash is unknown
+(about a second later; see *Does RA know this ROM?* in
+[detection](detection.md)). The deletion runs in one transaction, attempts and
+unlocks first, so the foreign keys never trip; nothing can have been earned on
+such content anyway. No recap is shown when it closes either: the panel hid it
+throughout. Verified on a real seed: the daemon logged `session not recorded`
+and the table did not move.
+
+A known game with an empty set is still recorded: RA knows which game it is.
+
 ### Failure is not fatal
 
 A state directory that cannot be written, or a corrupt file, disables history and

@@ -1231,6 +1231,12 @@ async function suppressIfPointless(
         "showing the panel rather than hiding it on a guess",
     );
   }
+  // RA does not know this ROM: the sitting has no game, and no figure in the
+  // session log could use it. Dropped the moment rcheevos says so.
+  if (reason === "unrecognized" && current.suppression !== "unrecognized" && history) {
+    history.discardSession();
+    log(`session not recorded: RetroAchievements does not know ${status.game}`);
+  }
   current.suppression = reason;
 
   if (reason === null) return false;
@@ -1254,7 +1260,8 @@ function heldRecap(): HudRecap | null {
 /** What the session that just ended produced; see `src/recap.ts`. */
 function recapOf(ended: Session, now: number): HudRecap | null {
   const log = history;
-  if (!log) return null;
+  // A ROM RA does not know was hidden throughout; a recap would be its first appearance.
+  if (!log || ended.suppression === "unrecognized") return null;
   const boards = log.sessionBoards().map((id) => {
     const info = live.leaderboardInfo(id);
     return { id, title: info?.title ?? `#${id}`, stats: log.statsFor(id, info?.lowerIsBetter ?? true) };

@@ -312,3 +312,30 @@ test("the dashboard's evenings: one row per day, finished sittings, newest first
   ]);
   history.close();
 });
+
+test("a discarded session leaves no row, and the sessions around it stay", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const path = join(await mkdtemp(join(tmpdir(), "ra-hud-history-")), "history.db");
+
+  const history = History.open(path);
+  history.startSession(SESSION, 0);
+  history.endSession(60_000);
+  // An unknown ROM: no game id, and -- defensively -- something attached.
+  history.startSession({ ...SESSION, gameId: null, game: "alttpr seed" }, 100_000);
+  attempt(history, 101_000, 16_100, 966);
+  history.discardSession();
+  history.discardSession(); // a second call is a no-op
+  assert.deepEqual(history.sessionStats(102_000), { unlocks: 0, points: 0, elapsedMs: 0 });
+  history.startSession(SESSION, 200_000);
+  history.close(260_000);
+
+  const check = new DatabaseSync(path);
+  const sessions = check.prepare(`SELECT game FROM session ORDER BY id`).all().map((r) => r.game);
+  const attempts = check.prepare(`SELECT COUNT(*) AS n FROM attempt`).get() as { n: number };
+  check.close();
+  assert.deepEqual(sessions, ["Vault Quest", "Vault Quest"]);
+  assert.equal(attempts.n, 0);
+});

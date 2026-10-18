@@ -123,6 +123,11 @@ Order: foundations first, so every later contract change is checked.
 - [x] **Number formatting** — French typography panel-wide since 2026-10-18
   (`118 378`, `15,6 %`), clocks excepted; see `docs/panel.md#typography`. The
   English profile line ("Site Rank: … of …") went French with it.
+- [x] **Sittings of unknown ROMs are no longer recorded** (2026-10-18, asked by
+  the user): `discardSession` drops the row the moment rcheevos says the hash is
+  unknown, and no recap is shown for it. Verified on a real ALttPR seed. Sessions
+  49–51, recorded before the fix from another tool's seed tests, are left for
+  the user to delete.
 - Correction: commit `cead390` says declaring pnpm in `devEngines.packageManager`
   is what records its checksums in the lockfile. Measured afterwards, it is
   **pnpm 12** that records them, from `packageManager` alone as well; pnpm 11
