@@ -776,3 +776,14 @@ test("no best on RA to beat, no record claimed", async () => {
   );
   assert.equal(live.reading(noneEarned, true, 1100).leaderboards[0]?.newRecord, false);
 });
+
+test("the dashboard gets every board with where you stand, running or not", async () => {
+  const live = new LiveLayer(await configWithRadarPatch(), fixtureReader());
+  await live.setGame(900, null);
+  assert.deepEqual(live.boardsTable().map((b) => [b.title, b.rank]), [["Cellar Speedrun", null]]);
+  live.setStandings(new Map([[65174, { best: "0:16.10", rank: 445, bestMs: 16_100, top: "0:07.93", topUser: "x", rankAsc: true }]]));
+  assert.deepEqual(live.boardsTable()[0], {
+    id: 65174, title: "Cellar Speedrun", description: "Clear the cellar without stopping.",
+    best: "0:16.10", rank: 445, top: "0:07.93", topUser: "x",
+  });
+});

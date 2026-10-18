@@ -144,6 +144,42 @@ hides them. Loading other content clears it at once, so the next game never
 shows the last one's recap, and a sitting that produced nothing in under a
 minute gets none.
 
+## The dashboard
+
+The bars have 291 logical pixels of width, and everything competes for them:
+descriptions on hover, capped lists, blocks that give way. The dashboard is
+where nothing has to: an ordinary window (`FloatingWindow`), not a third
+layer-shell surface — the second screen is in use while playing, so it is
+opened when wanted and moved, resized, parked on another desktop or closed like
+any window. It reads the same `HudState` and reuses the bars' rows; it computes
+nothing the daemon did not publish:
+
+- every missing achievement, **grouped by place** in play order, descriptions
+  always visible;
+- **within reach, uncapped**: every unearned achievement the set ties to the
+  current place (read off `achievements[].places`, so the bar's row cap and its
+  reserve stay where they are tested, in the daemon), then the radar's finds
+  from elsewhere;
+- **every leaderboard** with your best, your rank and the world's #1 — the
+  standings the running clock already fetched, published as `boards` at no
+  extra request;
+- **the game evening by evening** from the session log (`byEvening`), finished
+  sittings only.
+
+A `LazyLoader` builds the window on demand and tears it down on close, so it
+costs nothing until opened. It opens from **"tableau de bord ⤢"** at the top of
+the right bar, or over IPC for a keyboard shortcut bound in the desktop's own
+settings — the panel never grabs one:
+
+```bash
+qs ipc --pid "$(qs list --all | awk '/Process ID/ {print $3}')" call dashboard toggle
+```
+
+An `IpcHandler` added to a running panel is not registered by a hot reload:
+restart `ra-hud-panel.service` once after pulling it in (observed with
+Quickshell 0.3.2). Opening and closing it mid-game moves neither the bars nor
+the game.
+
 ## Bar geometry
 
 The bar width is derived, never hardcoded:

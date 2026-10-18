@@ -376,6 +376,7 @@ function emptyState(retroarchRunning: boolean): HudState {
     latestCapture: null,
     recap: null,
     onThisGame: null,
+    boards: [],
   };
 }
 
@@ -400,6 +401,7 @@ function onThisGame(
       missables.positionSeconds,
       achievements.length - earned,
     ),
+    byEvening: history?.gameEvenings() ?? [],
   };
 }
 
@@ -656,6 +658,8 @@ function buildState(status: RetroArchStatus): HudState {
       listIsCurrent && state.game?.id != null
         ? onThisGame(state.game.id, placed, missables, state.hardcore)
         : null,
+    // The live layer's boards, only when it describes the game on screen.
+    boards: session?.liveGameId != null && session.liveGameId === state.game?.id ? live.boardsTable() : [],
     memory: reading.memory,
     paused: status.kind === "playing" && status.paused,
     richPresenceFallback: reading.richPresenceFallback,

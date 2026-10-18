@@ -6,6 +6,10 @@ Item {
 
   property var achievement: null
   property bool showRarity: true
+  /** Always show the description, as the dashboard does; the bar keeps it on hover. */
+  property bool describe: false
+  /** Off where the place is already the heading the row sits under. */
+  property bool showPlace: true
   /** Pinned as the evening's goal; a right click toggles it. */
   readonly property bool pinned: achievement && HudState.game
     ? Prefs.isPinned(HudState.game.id, achievement.id) : false
@@ -131,7 +135,7 @@ Item {
           }
           // Last, so it is what elides when the line runs out of room. The first
           // place and a count for the rest: almost always there is only one.
-          const places = row.achievement.places || [];
+          const places = row.showPlace ? (row.achievement.places || []) : [];
           if (places.length > 0)
             bits.push(places[0] + (places.length > 1 ? " +" + (places.length - 1) : ""));
           return bits.join(" · ");
@@ -153,7 +157,7 @@ Item {
           return row.achievement.description
             + (row.achievement.unlocked ? "" : (row.pinned ? "\nClic droit : retirer de l'objectif"
                                                            : "\nClic droit : épingler comme objectif"));
-        return HudState.paused ? row.achievement.description : "";
+        return HudState.paused || row.describe ? row.achievement.description : "";
       }
       visible: text !== ""
       color: Theme.textDim

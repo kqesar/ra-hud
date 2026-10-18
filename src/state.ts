@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 export type HudAchievement = {
   id: number | null;
@@ -368,6 +368,23 @@ export type HudState = {
    * `src/placement.ts` and `History.gameTotals`.
    */
   onThisGame: HudOnThisGame | null;
+  /**
+   * Every leaderboard of the game with where you stand, for the dashboard.
+   * Already fetched for the running clock's standings; publishing it costs no
+   * request. Empty until the set's logic and the standings are loaded.
+   */
+  boards: HudBoard[];
+};
+
+export type HudBoard = {
+  id: number;
+  title: string;
+  description: string;
+  /** RA's own FormattedScore strings; null when you have no entry, or RA has not answered. */
+  best: string | null;
+  rank: number | null;
+  top: string | null;
+  topUser: string | null;
 };
 
 export type HudOnThisGame = {
@@ -383,6 +400,8 @@ export type HudOnThisGame = {
   share: { atLeast: number; pct: number } | null;
   /** Seconds still to master at the median pace; see `remainingToMaster`. */
   remainingSeconds: number | null;
+  /** Evening by evening, newest first, finished sittings only; see `History.gameEvenings`. */
+  byEvening: { day: string; sessions: number; ms: number; unlocks: number; points: number }[];
 };
 
 export type HudRecap = {
@@ -543,6 +562,7 @@ export function toSlowState(
     latestCapture: state.latestCapture,
     recap: state.recap,
     onThisGame: state.onThisGame,
+    boards: state.boards,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -716,6 +736,7 @@ export function toHudState(
     latestCapture: null,
     recap: null,
     onThisGame: null,
+    boards: [],
     consoles: [],
   };
 }
@@ -1062,6 +1083,7 @@ export function slowFingerprint(state: HudState): string {
     recap: state.recap?.until ?? null,
     // Every figure in it moves a few times an evening at most.
     onThisGame: state.onThisGame,
+    boards: state.boards.map((b) => `${b.id}:${b.rank}:${b.best}:${b.top}`),
   });
 }
 

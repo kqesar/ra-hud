@@ -222,7 +222,14 @@ load.
 Files: `src/history.ts` (cross-session queries), `src/ra-api.ts` (two fetchers +
 Zod schemas), `src/state.ts`, `shell/GamePanel.qml`.
 
-### 5. B — On-demand dashboard  *(large)*
+### 5. B — On-demand dashboard  *(large)* — **done 2026-10-18**
+
+As specified: `FloatingWindow` in a `LazyLoader`, an `IpcHandler` (`dashboard
+toggle`) and a button on the bar. Within reach is uncapped by reading `places`
+in QML rather than moving the daemon's tested cap. `boards` and `byEvening` are
+published at no extra request (schema 18). Found: a hot reload does not register
+a new `IpcHandler`; the panel needs one restart. Docs: `docs/panel.md#the-dashboard`.
+
 
 The biggest item, and the one that lifts the standing constraint: **291 logical
 pixels of width.** Everything above competes for it — descriptions on hover,

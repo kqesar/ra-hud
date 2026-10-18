@@ -68,6 +68,12 @@ it immediately, then reconciles against the RA servers. Turn that off and it
 falls back to a cheap 15-second counter poll — see
 [docs/log-tap.md](docs/log-tap.md#instant-unlocks-reading-retroarchs-log).
 
+An on-demand dashboard window, opened from the bar or bound to a keyboard
+shortcut over Quickshell's IPC, carries what the bars have no room for: every
+missing achievement grouped by place with its description, every leaderboard
+with your rank, and the game evening by evening — see
+[docs/panel.md](docs/panel.md#the-dashboard).
+
 ## Requirements
 
 - KDE Plasma / Wayland (validated on KWin 6.7.4)

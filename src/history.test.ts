@@ -292,3 +292,23 @@ test("a session that does not know its game yet claims no totals", () => {
   assert.equal(history.gameTotals()?.evenings, 1);
   history.close();
 });
+
+test("the dashboard's evenings: one row per day, finished sittings, newest first", () => {
+  const history = open();
+  const day = (d: number, h: number) => new Date(2026, 9, d, h).getTime();
+  history.startSession({ ...SESSION, gameId: 355 }, day(16, 20));
+  history.recordUnlock({ achievementId: 1, points: 10, hardcore: true }, day(16, 20) + 1);
+  history.endSession(day(16, 21));
+  history.startSession({ ...SESSION, gameId: 355 }, day(16, 22));
+  history.recordUnlock({ achievementId: 2, points: 5, hardcore: true }, day(16, 22) + 1);
+  history.endSession(day(16, 23));
+  history.startSession({ ...SESSION, gameId: 355 }, day(17, 21));
+  history.endSession(day(17, 22));
+
+  history.startSession({ ...SESSION, gameId: 355 }, day(18, 20));
+  assert.deepEqual(history.gameEvenings(), [
+    { day: "2026-10-17", sessions: 1, ms: 3600_000, unlocks: 0, points: 0 },
+    { day: "2026-10-16", sessions: 2, ms: 7200_000, unlocks: 2, points: 15 },
+  ]);
+  history.close();
+});

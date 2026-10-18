@@ -1,4 +1,5 @@
 import Quickshell
+import Quickshell.Io
 import QtQuick
 
 /**
@@ -9,6 +10,20 @@ import QtQuick
  * Run standalone with:  qs -p shell/shell.qml
  */
 ShellRoot {
+  // The dashboard costs nothing until opened: the loader builds the window on
+  // demand and tears it down on close. See shell/Dashboard.qml.
+  LazyLoader {
+    active: Ui.dashboardOpen
+    Dashboard {}
+  }
+
+  // `qs ipc -p <path to shell.qml> call dashboard toggle` -- for a keyboard
+  // shortcut bound in the desktop's own settings, never grabbed by the panel.
+  IpcHandler {
+    target: "dashboard"
+    function toggle(): void { Ui.toggleDashboard(); }
+  }
+
   Variants {
     model: {
       const wanted = HudState.screenName;

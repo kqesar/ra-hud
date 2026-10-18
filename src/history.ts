@@ -75,6 +75,16 @@ export const NO_LEADERBOARD_STATS: LeaderboardStats = {
   bestAllMs: null,
 };
 
+/** One calendar day of a game, finished sittings only. See `History.gameEvenings`. */
+export type GameEvening = {
+  /** Local date, YYYY-MM-DD. */
+  day: string;
+  sessions: number;
+  ms: number;
+  unlocks: number;
+  points: number;
+};
+
 /** One game, across every sitting the log holds. See `History.gameTotals`. */
 export type GameTotals = {
   /** Distinct calendar days with a session of this game, today's included. */
@@ -185,6 +195,7 @@ export class History {
     sessionBoards: StatementSync;
     gameTotals: StatementSync;
     bestAll: StatementSync;
+    gameEvenings: StatementSync;
   };
 
   private sessionId: number | null = null;
@@ -192,6 +203,8 @@ export class History {
   private sessionGameId: number | null = null;
   /** `gameTotals` changes only when a session opens, closes or learns its game. */
   private totalsByGame: GameTotals | null = null;
+  /** Same lifetime as `totalsByGame`. */
+  private eveningsByGame: GameEvening[] | null = null;
   private sessionStartedAt = 0;
   /**
    * Aggregates are recomputed only when an attempt closes or an unlock lands,
@@ -280,6 +293,18 @@ export class History {
                 COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN ended_at - started_at END), 0) AS past
            FROM session WHERE game_id = ?`,
       ),
+      // Finished sittings only: tonight's open one is on screen already, and a
+      // row whose time grows every tick would rewrite state.json just as often.
+      gameEvenings: db.prepare(
+        `WITH per AS (
+           SELECT date(s.started_at / 1000, 'unixepoch', 'localtime') AS day,
+                  s.ended_at - s.started_at AS ms,
+                  (SELECT COUNT(*) FROM unlock u WHERE u.session_id = s.id) AS unlocks,
+                  (SELECT COALESCE(SUM(points), 0) FROM unlock u WHERE u.session_id = s.id) AS points
+             FROM session s WHERE s.game_id = ? AND s.ended_at IS NOT NULL)
+         SELECT day, COUNT(*) AS sessions, SUM(ms) AS ms, SUM(unlocks) AS unlocks, SUM(points) AS points
+           FROM per GROUP BY day ORDER BY day DESC LIMIT ?`,
+      ),
       bestAll: db.prepare(
         `SELECT MIN(a.value_ms) AS low, MAX(a.value_ms) AS high
            FROM attempt a JOIN session s ON s.id = a.session_id
@@ -327,6 +352,7 @@ export class History {
     this.boardCache.clear();
     this.totalsCache = null;
     this.totalsByGame = null;
+    this.eveningsByGame = null;
   }
 
   /**
@@ -342,6 +368,7 @@ export class History {
     this.statements.setSessionGame.run(gameId, this.sessionId);
     this.sessionGameId = gameId;
     this.totalsByGame = null;
+    this.eveningsByGame = null;
     this.boardCache.clear();
   }
 
@@ -370,6 +397,7 @@ export class History {
     this.boardCache.clear();
     this.totalsCache = null;
     this.totalsByGame = null;
+    this.eveningsByGame = null;
   }
 
   /**
@@ -494,6 +522,30 @@ export class History {
 
     this.boardCache.set(leaderboardId, stats);
     return stats;
+  }
+
+  /**
+   * This game, evening by evening, newest first: the dashboard's table. Finished
+   * sittings only -- see the statement. Memoised with `gameTotals`.
+   */
+  gameEvenings(limit = 30): GameEvening[] {
+    if (this.sessionId === null || this.sessionGameId === null) return [];
+    if (!this.eveningsByGame) {
+      this.eveningsByGame = (this.statements.gameEvenings.all(this.sessionGameId, limit) as {
+        day: string;
+        sessions: number;
+        ms: number;
+        unlocks: number;
+        points: number;
+      }[]).map((row) => ({
+        day: String(row.day),
+        sessions: Number(row.sessions),
+        ms: Number(row.ms),
+        unlocks: Number(row.unlocks),
+        points: Number(row.points),
+      }));
+    }
+    return this.eveningsByGame;
   }
 
   /** This session's unlocks, oldest first, for the end-of-session recap. */

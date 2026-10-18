@@ -125,11 +125,33 @@ Item {
     anchors { left: parent.left; right: parent.right; top: parent.top }
     spacing: Theme.gap
 
-    Text {
-      text: "PROGRESSION"
-      color: Theme.textDim
-      font.pixelSize: Theme.fontTiny
-      font.letterSpacing: 1.5
+    Item {
+      width: parent.width
+      height: progressLabel.implicitHeight
+
+      Text {
+        id: progressLabel
+        text: "PROGRESSION"
+        color: Theme.textDim
+        font.pixelSize: Theme.fontTiny
+        font.letterSpacing: 1.5
+      }
+
+      // Opens the on-demand dashboard: everything the bar has no room for.
+      Text {
+        anchors.right: parent.right
+        text: Ui.dashboardOpen ? "fermer le tableau" : "tableau de bord ⤢"
+        color: dashArea.containsMouse ? Theme.accent : Theme.textDim
+        font.pixelSize: Theme.fontTiny
+
+        MouseArea {
+          id: dashArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: Ui.toggleDashboard()
+        }
+      }
     }
 
     Row {

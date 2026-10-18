@@ -92,6 +92,7 @@ import type {
   HudGameAchievement,
   HudHere,
   HudHereAchievement,
+  HudBoard,
   HudLeaderboard,
   HudTracker,
   RichPresenceFallback,
@@ -636,6 +637,25 @@ export class LiveLayer {
    */
   placesFor(gameId: number | null): ReadonlyMap<number, string[]> {
     return gameId !== null && gameId === this.gameId ? this.places : NO_PLACES;
+  }
+
+  /**
+   * Every leaderboard of this game with where you stand on it, for the
+   * dashboard -- the bar only ever shows the one running. Order is the set's.
+   */
+  boardsTable(): HudBoard[] {
+    return [...this.leaderboards.values()].map((board) => {
+      const standing = this.standings.get(board.id) ?? null;
+      return {
+        id: board.id,
+        title: board.title,
+        description: board.description,
+        best: standing?.best ?? null,
+        rank: standing?.rank ?? null,
+        top: standing?.top ?? null,
+        topUser: standing?.topUser ?? null,
+      };
+    });
   }
 
   /** A compiled leaderboard's title and direction, for the end-of-session recap. */

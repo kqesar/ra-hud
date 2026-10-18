@@ -67,7 +67,14 @@ than a tick of *wrong* ones.
   "recap": null,
   // This game across evenings and players -- see *Across evenings* in history.md.
   "onThisGame": { "evenings": 3, "pastMs": 19835944, "rank": 4358, "players": 48916,
-                  "share": { "atLeast": 74, "pct": 10.2 }, "remainingSeconds": 37440 },
+                  "share": { "atLeast": 74, "pct": 10.2 }, "remainingSeconds": 37440,
+                  // Evening by evening, newest first, finished sittings only.
+                  "byEvening": [ { "day": "2026-08-20", "sessions": 18, "ms": 18628057,
+                                   "unlocks": 16, "points": 119 } ] },
+  // Every leaderboard with where you stand -- the dashboard's table. RA's own
+  // FormattedScore strings; null where you have no entry.
+  "boards": [ { "id": 65174, "title": "Moldorm Speedrun", "description": "…",
+                "best": "0:16.10", "rank": 476, "top": "0:07.93", "topUser": "…" } ],
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "retroarch-config",   // | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,

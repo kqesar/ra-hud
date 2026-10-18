@@ -228,6 +228,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     latestCapture: null,
     recap: null,
     onThisGame: null,
+    boards: [],
     ...overrides,
   };
 }
