@@ -69,7 +69,10 @@ Six proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   not come up, five releases kept; `--rollback`. Units name `current`; `pnpm
   dev` / `dev:panel` use `.dev-state/`. `qs` keeps the symlink path, so the
   KDE shortcut names `current`. See `docs/deployment.md`.
-- [ ] **3. Security alerts** — Dependabot alerts, `pnpm audit` in CI.
+- [x] **3. Security alerts.** Dependabot vulnerability alerts and security
+  updates enabled and read back through the API; CI runs `pnpm audit --audit-level
+  high` and `pnpm audit signatures` (68 packages signed). See *Supply chain* in
+  `docs/deployment.md`.
 - [ ] **4. e2e failure paths** — RA down, 429, RetroArch relaunched.
 - [ ] **5. Structured JSON logs** — `src/log.ts`, `pnpm logs`.
 - [ ] **6. "À faire maintenant"** — facts only, silent otherwise, 3 s stability.

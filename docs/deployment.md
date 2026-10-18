@@ -98,3 +98,25 @@ the launcher re-registered once, see *The KDE shortcut* in [panel](panel.md).
 Verified on the real machine, 2026-10-18: a deploy, a second deploy, a
 rollback to the first, a redeploy -- the services up after each, `pnpm checkup`
 green ("deployed release — 68e2453"), the shortcut opening the dashboard.
+
+## Supply chain
+
+What runs is only as trustworthy as what it was built from. Four layers, from
+the cheapest:
+
+| Layer | What it catches | Where |
+| :-- | :-- | :-- |
+| Lockfile, `--frozen-lockfile` | a dependency changing under a build | CI, `deploy.sh` |
+| `pnpm audit signatures` | a package not signed by the registry it came from | CI |
+| `pnpm audit --audit-level high` | a known high or critical vulnerability | CI (registry errors do not fail it) |
+| Dependabot alerts and security updates | an advisory published after the last build | GitHub, enabled 2026-10-18 |
+
+The weekly grouped pull request (`.github/dependabot.yml`) keeps versions
+current; the security updates open a pull request of their own as soon as an
+advisory concerns a dependency, without waiting for the week. Both were checked
+through the API (`vulnerability-alerts` → 204, `automated-security-fixes` →
+enabled). Actions are pinned by commit SHA and moved by Dependabot.
+
+A manual check worth keeping for any dependency bump with a notable change:
+`pnpm view <pkg>@<version> --json` shows its SLSA provenance and registry
+signatures; zod 4.6.7 and tsx 4.23.15 were checked that way before being merged.

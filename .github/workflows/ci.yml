@@ -37,6 +37,11 @@ jobs:
           cache: true
 
       - run: pnpm install --frozen-lockfile
+      # Supply chain, before any of the code runs: no known high or critical
+      # vulnerability (a registry outage is not a failure of this repository),
+      # and every installed package signed by the registry it came from.
+      - run: pnpm audit --audit-level high --ignore-registry-errors
+      - run: pnpm audit signatures
       - run: pnpm typecheck
       - run: pnpm test
       # The real daemon against a fake RetroAchievements and a fake RetroArch,
