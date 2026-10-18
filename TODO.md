@@ -544,8 +544,11 @@ the third. What remains:
 - **Float operands (`fF`)** — the last construct the trigger engine refuses.
   Exactly **one achievement in 1089** across the eleven measured sets (GoldenEye's
   "James, You Were Wonderful!"). Recorded, not planned.
-- **`K:` Remember** — the other refused flag, and its frequency has never been
-  measured. `pnpm coverage` will surface it the day a set you play depends on it,
-  and the number decides, exactly as it did for `AddAddress`.
+- **`K:` Remember** — the other refused flag. **Measured 2026-10-18: used by 0 of
+  1,103 achievements** across the twelve cached sets (the eleven above plus
+  Congo's Caper; `pnpm coverage` on every id under `~/.cache/ra-hud/patch`). Same
+  run: 1102/1103 compile, the float operand being the only refusal. Achievements
+  only — leaderboards and rich presence are not counted by `coverage`. Nothing
+  to build until a set you play shows it.
 - **Internationalisation** — the panel is hard-coded French. Only becomes a
   subject if the repository is published.
