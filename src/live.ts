@@ -66,6 +66,7 @@ import {
   type HereReading,
   type HereSet,
   compileHere,
+  placesOf,
   hereAddresses,
   placeName,
   readHere,
@@ -160,6 +161,8 @@ const ORACLE_STRIKES = 3;
  */
 const REACH_RESERVED = 2;
 
+const NO_PLACES: ReadonlyMap<number, string[]> = new Map();
+
 export class LiveLayer {
   private readonly config: Config;
   private readonly reader: MemoryReader;
@@ -216,6 +219,8 @@ export class LiveLayer {
   private near: ProximityReading[] = [];
   /** Which achievements belong to which place in this set. Null when unknowable. */
   private hereSet: HereSet | null = null;
+  /** The same, by name, for the panel's place filter and sort. See `placesOf`. */
+  private places: Map<number, string[]> = new Map();
   private hereReading: HereReading | null = null;
   private available = false;
   private reason: string | null = "no game loaded";
@@ -318,6 +323,7 @@ export class LiveLayer {
     if (this.config.here) {
       this.hereSet = compileHere(patch.Achievements);
       hereAddresses(this.hereSet, addresses);
+      this.places = placesOf(this.hereSet, this.script);
     }
 
     if (this.config.leaderboards) {
@@ -441,6 +447,7 @@ export class LiveLayer {
     this.primed = [];
     this.near = [];
     this.hereSet = null;
+    this.places = new Map();
     this.hereReading = null;
     this.polls = 0;
     this.readMs = 0;
@@ -593,6 +600,14 @@ export class LiveLayer {
     this.readMs = 0;
     this.evalMs = 0;
     this.nextReportAt = now + this.config.liveStatsMs;
+  }
+
+  /**
+   * Place names per achievement, for `gameId`'s set only: an achievement list
+   * for another game must never be labelled with this set's rooms.
+   */
+  placesFor(gameId: number | null): ReadonlyMap<number, string[]> {
+    return gameId !== null && gameId === this.gameId ? this.places : NO_PLACES;
   }
 
   /** Hand the layer RA's view of this game's boards. See `mergeStandings`. */

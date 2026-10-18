@@ -33,6 +33,7 @@ function achievement(
     rarityPct: 50,
     rarityHardcorePct: 25,
     displayOrder: id,
+    places: [],
     ...overrides,
   };
 }
@@ -385,4 +386,18 @@ test("without a config answer, the mode is read off this game's unlocks", () => 
 
   const configured = summaryOfPreviousGame({ hardcore: true, hardcoreSource: "retroarch-config" });
   strictEqual(withGameFromProgress(configured, ALTTP, softcoreOnly, 5).hardcore, true);
+});
+
+/**
+ * Places need the set's logic, which loads after the achievement list. Their
+ * arrival changes no count the fingerprint used to watch, so without its own
+ * term state.json would keep the unlabelled list until the next unlock.
+ */
+test("places arriving on an unchanged list are worth a rewrite of the slow half", () => {
+  const list = [achievement(1), achievement(2)];
+  const before = hudState({ achievements: list });
+  const after = hudState({
+    achievements: list.map((a) => (a.id === 1 ? { ...a, places: ["In Turtle Rock"] } : a)),
+  });
+  strictEqual(slowFingerprint(before) === slowFingerprint(after), false);
 });

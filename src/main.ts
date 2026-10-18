@@ -497,15 +497,23 @@ function buildState(status: RetroArchStatus): HudState {
       )
     : { achievements, recent: state.recent, progress: state.progress };
 
+  // Rooms, from the set's own place selector -- the web API knows nothing about
+  // them. Only for the set the live layer has loaded, which `placesFor` checks.
+  const places = live.placesFor(lastAchievementsGameId);
+  const placed =
+    places.size > 0
+      ? merged.achievements.map((a) => ({ ...a, places: places.get(a.id) ?? [] }))
+      : merged.achievements;
+
   // Everything computed from emulated RAM. Rich presence only replaces the
   // server's copy when the local evaluator actually produced one, so a game with
   // no script, an unreadable core or a distrusted address space all degrade to
   // exactly the behaviour that existed before this layer.
-  const reading = live.reading(merged.achievements, state.hardcore);
+  const reading = live.reading(placed, state.hardcore);
 
   const withList: HudState = {
     ...state,
-    achievements: merged.achievements,
+    achievements: placed,
     recent: merged.recent,
     progress: merged.progress,
     consoles: lastConsoles,
@@ -516,7 +524,7 @@ function buildState(status: RetroArchStatus): HudState {
     // Computed from the merged list, so an unlock RetroArch has announced but RA
     // has not confirmed already counts towards your position on the clock.
     missables: listIsCurrent
-      ? toHudMissables(merged.achievements, lastProgression, state.hardcore)
+      ? toHudMissables(placed, lastProgression, state.hardcore)
       : NO_MISSABLES,
     memory: reading.memory,
     game:

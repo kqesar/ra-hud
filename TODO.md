@@ -98,7 +98,13 @@ decides whether all 109 triggers are compiled rather than the 29 carrying a
 Files: `src/live.ts` (merge inside `hereList`), `shell/GamePanel.qml` (delete the
 block), `src/config.ts`, `docs/radars.md`.
 
-### 2. A — Place data, everywhere  *(medium)*
+### 2. A — Place data, everywhere  *(medium)* — **done 2026-10-18**
+
+All four, as specified: `places` per achievement in `state.json` (schema 12),
+missables say where, the Ici chip, "2/5 ici", the Lieu sort (dungeon order, by
+the set's display order). Multi-place rows show the first plus "+n". Measured on
+ALttP: 31/109 labelled across 13 places. Docs: `docs/radars.md#places-everywhere`.
+
 
 `src/here.ts` already knows, for **every** achievement in a set, which place its
 trigger binds it to, and can name that place in the set author's words. One line

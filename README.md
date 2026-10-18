@@ -29,7 +29,11 @@ signals the daemon already receives — see
 It also answers the question the missable radar cannot: **what can I do here?**
 Walk into a dungeon and the panel lists the achievements that set ties to that
 room — missables first, then the critical path, then the commonest ones — under
-the set author's own name for the place. It works that out from the set itself,
+the set author's own name for the place, with how many of that room's
+achievements you already have. The same labels run through the rest of the
+panel: missables you have probably walked past say where, and the list can be
+filtered to the room you are in or sorted dungeon by dungeon. It works that out
+from the set itself,
 with no per-game configuration, and reads no memory the panel was not already
 reading. When it cannot identify where you are, it says nothing rather than
 guessing — see

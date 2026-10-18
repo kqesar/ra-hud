@@ -59,9 +59,14 @@ pointer input, so clicks and wheel scrolling still work.
 - type chips: progression / missable / win condition, wearing the same colours as
   the row badges so they double as the list's legend. Clicking the active one
   clears the filter, which is why there is no *all* chip;
-- sort chips: RA display order, points, rarity, unlock date. The rarity sort
-  reads the same per-mode figure the row prints, so switching modes reorders the
-  list consistently with its labels.
+- sort chips: RA display order, points, rarity, unlock date, and place — the
+  last only on a set that names its places. The rarity sort reads the same
+  per-mode figure the row prints, so switching modes reorders the list
+  consistently with its labels;
+- an **Ici** chip beside the type chips, while the player stands in a named
+  place: the list narrows to what the set ties to it. Each row ends with its
+  place, which is the part that elides when the line runs short. See *Places,
+  everywhere* in `radars.md`.
 
 The direction toggle used to be a control of its own on a fourth row. Clicking
 the already selected sort key to flip it is the same two states in one control,

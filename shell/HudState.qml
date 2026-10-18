@@ -112,6 +112,29 @@ Singleton {
   readonly property var hereElsewhere: hereAchievements.filter(a => !a.local)
   /** Any row the radar put within reach, which is when its caveat is worth showing. */
   readonly property bool hereImminent: hereAchievements.some(a => a.imminent.length > 0)
+
+  /**
+   * Whether this set names its places at all. Without it the place filter, the
+   * place sort and every place label stay hidden -- a set with no named places
+   * has nothing to offer there, and an empty chip would only be noise.
+   */
+  readonly property bool hasPlaces: achievements.some(a => a.places && a.places.length > 0)
+  /** The place the player stands in, by the name achievements are labelled with. */
+  readonly property string currentPlace: here && here.place ? here.place : ""
+  /** Earned in the mode being played: the rule every daemon-side block follows. */
+  function earnedInMode(a) {
+    return a.unlocked === true && (!root.hardcore || a.hardcore === true);
+  }
+  /**
+   * "2/5 here": the question you actually ask on leaving a room. Null when the
+   * set ties nothing to where you are.
+   */
+  readonly property var placeTally: {
+    if (!currentPlace) return null;
+    const bound = achievements.filter(a => a.places && a.places.indexOf(currentPlace) >= 0);
+    if (bound.length === 0) return null;
+    return { earned: bound.filter(a => root.earnedInMode(a)).length, total: bound.length };
+  }
   /**
    * What this sitting has produced: unlocks, points and wall time, from the
    * daemon's local session log. RA keeps none of this.
@@ -180,7 +203,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 11) return parsed;
+      if (parsed && parsed.schemaVersion === 12) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

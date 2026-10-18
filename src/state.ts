@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export type HudAchievement = {
   id: number | null;
@@ -61,6 +61,14 @@ export type HudGameAchievement = {
   rarityPct: number | null;
   rarityHardcorePct: number | null;
   displayOrder: number;
+  /**
+   * The places the set ties it to, in the set author's words ("In Turtle Rock"),
+   * from the same place selector the within-reach block reads. Usually one;
+   * several for an achievement a set allows in more than one room. Empty when
+   * the set has no named places -- the panel's place filter and sort then do
+   * not appear at all. See `placesOf` in `src/here.ts`.
+   */
+  places: string[];
 };
 
 /**
@@ -772,6 +780,9 @@ export function toHudAchievements(progress: GameProgress): HudGameAchievement[] 
         rarityHardcorePct:
           players > 0 ? Math.round((awardedHardcore / players) * 1000) / 10 : null,
         displayOrder: entry.DisplayOrder ?? 0,
+        // Filled in by the daemon once the set's logic is loaded; the web API
+        // knows nothing about rooms.
+        places: [],
       };
     })
     .sort((a, b) => a.displayOrder - b.displayOrder);
@@ -946,6 +957,9 @@ export function slowFingerprint(state: HudState): string {
     recent: state.recent.map((a) => `${a.id}:${a.unlockedAt}`),
     achievements: state.achievements.length,
     unlocked: state.achievements.filter((a) => a.unlocked).length,
+    // Places arrive after the list -- they need the set's logic, which loads
+    // later -- so their arrival alone has to be worth a rewrite.
+    placed: state.achievements.filter((a) => a.places.length > 0).length,
     consoles: state.consoles.map((c) => `${c.id}:${c.unfinished}/${c.beaten}/${c.mastered}`),
     // Only the flagged ids: the medians behind them are static, so a change here
     // means the set of warnings changed, which is the only thing worth a repaint.

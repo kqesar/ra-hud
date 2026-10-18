@@ -68,6 +68,12 @@ export type HudMissable = {
   /** Players behind that median. Small numbers mean a weak claim. */
   sampleSize: number;
   status: MissableStatus;
+  /**
+   * Where it is won, when the set names its places: a probable loss is only
+   * half an answer without the room it happened in, which is what decides
+   * whether reloading a save is worth it.
+   */
+  places: string[];
 };
 
 export type HudMissables = {
@@ -165,6 +171,7 @@ export function toHudMissables(
       medianSeconds: median.seconds,
       sampleSize: median.sample,
       status,
+      places: achievement.places,
     });
   }
 

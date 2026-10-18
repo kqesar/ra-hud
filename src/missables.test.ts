@@ -30,6 +30,7 @@ function achievement(
     rarityPct: null,
     rarityHardcorePct: null,
     displayOrder: id,
+    places: [],
   };
 }
 
@@ -170,4 +171,19 @@ test("the furthest behind is listed first", () => {
   );
 
   deepStrictEqual(result.behind.map((m) => m.id), [3, 2]);
+});
+
+/** A probable loss is half an answer without the room it happened in. */
+test("a flagged missable says where it is won", () => {
+  const achievements = [
+    achievement(1, "progression", true),
+    achievement(2, "progression", true),
+    { ...achievement(3, "missable", false), places: ["In Thieves' Town"] },
+  ];
+  const result = toHudMissables(
+    achievements,
+    progression({ 1: [600, 40], 2: [7200, 40], 3: [1800, 40] }),
+    true,
+  );
+  deepStrictEqual(result.behind[0]?.places, ["In Thieves' Town"]);
 });

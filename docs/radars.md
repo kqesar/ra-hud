@@ -149,6 +149,37 @@ the trackers and the radar drop it.
   read the set's own place gate, the other is an estimate off a median, and the
   panel must not argue with itself.
 
+### Places, everywhere
+
+The selector and its names are known for **every** achievement of the set, not
+only for the room on screen, so the daemon labels the whole list once per set
+(`placesOf` in `src/here.ts`) and publishes it in the slow half as
+`achievements[].places`. Four consequences, none of which costs a request or a
+memory read:
+
+- **Missables say where.** `SANS RETOUR` reads "It's a Trap! — In Thieves'
+  Town": a probable loss without its room is half an answer, and the room is
+  what decides whether reloading a save is worth it.
+- **An "Ici" chip** filters the list to the current place. It shows only while
+  there is one, and the filter lets go the moment you leave, keeping the choice
+  for the next dungeon.
+- **"2/5 ici"** heads the block: earned in this room out of everything the set
+  ties to it, counted in the mode being played, like the rest of the block.
+- **A "Lieu" sort** groups the list by place, in the order the set first reaches
+  each place. Set authors list achievements roughly in play order, so this is
+  dungeon order; alphabetical "In …" names would not be.
+
+An achievement a set allows in several rooms lists each, and the row shows the
+first plus "+n". Names only: a selector the set never names gives every
+achievement an empty list, and the chip, the sort and the labels all stay
+hidden. Measured on A Link to the Past: 31 of 109 achievements labelled, across
+13 places; the rest are bound to no room, or to one the lookup only covers with
+its catch-all — which is not a place.
+
+The labels arrive a moment after the list, once the set's logic is loaded, so
+their arrival is a term of the slow fingerprint of its own; without it,
+`state.json` kept the unlabelled list until the next unlock.
+
 ## The proximity radar
 
 `compileChallenges` deliberately keeps only the achievements carrying a `Trigger`

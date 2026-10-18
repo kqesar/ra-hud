@@ -12,6 +12,13 @@ Item {
   readonly property string typeFilter: Prefs.typeFilter
   readonly property string sortKey: Prefs.sortKey
   readonly property bool ascending: Prefs.ascending
+  /**
+   * The place filter only bites while there is a place to filter on: leave the
+   * dungeon and the full list comes back, with the choice kept for the next one.
+   */
+  readonly property bool placeFilter: Prefs.hereOnly && HudState.hasPlaces && HudState.currentPlace !== ""
+  /** A place sort chosen on a set that names its places falls back to RA's order elsewhere. */
+  readonly property string effectiveSort: sortKey === "place" && !HudState.hasPlaces ? "order" : sortKey
 
   /** Selecting the active type again clears the filter -- no "all" chip needed. */
   function toggleType(type) {
@@ -41,15 +48,34 @@ Item {
 
     let rows = all.filter(a => {
       if (root.typeFilter !== "" && a.type !== root.typeFilter) return false;
+      if (root.placeFilter && a.places.indexOf(HudState.currentPlace) < 0) return false;
       if (root.filter === "missing") return !a.unlocked;
       if (root.filter === "unlocked") return a.unlocked;
       return true;
     });
 
     const dir = root.ascending ? 1 : -1;
+    // Places in the order the set first reaches them -- set authors list
+    // achievements roughly in play order, so a dungeon's first achievement says
+    // where the dungeon falls in the game. Alphabetical "In …" names would not.
+    const placeRank = {};
+    if (root.effectiveSort === "place") {
+      for (const a of all) {
+        const p = a.places.length > 0 ? a.places[0] : null;
+        if (p !== null && (placeRank[p] === undefined || a.displayOrder < placeRank[p]))
+          placeRank[p] = a.displayOrder;
+      }
+    }
     // Copy before sorting: the source array is shared with HudState.
     rows = rows.slice().sort((a, b) => {
-      switch (root.sortKey) {
+      switch (root.effectiveSort) {
+        case "place": {
+          // Achievements bound to no place always sink below every place.
+          const pa = a.places.length > 0 ? placeRank[a.places[0]] : Infinity;
+          const pb = b.places.length > 0 ? placeRank[b.places[0]] : Infinity;
+          if (pa !== pb) return pa === Infinity ? 1 : pb === Infinity ? -1 : (pa - pb) * dir;
+          return a.displayOrder - b.displayOrder;
+        }
         case "points":
           return (a.points - b.points) * dir;
         case "rarity": {
@@ -374,6 +400,14 @@ Item {
         active: root.typeFilter === "win_condition"
         onClicked: root.toggleType("win_condition")
       }
+      // Only what the set ties to the room you are in. Shown only while there
+      // is such a room, so it never filters on a place you have left.
+      Chip {
+        label: "Ici"
+        visible: HudState.hasPlaces && HudState.currentPlace !== ""
+        active: root.placeFilter
+        onClicked: Prefs.hereOnly = !Prefs.hereOnly
+      }
     }
 
     Row {
@@ -398,6 +432,12 @@ Item {
         label: root.sortLabel("date", "Date")
         active: root.sortKey === "date"
         onClicked: root.chooseSort("date")
+      }
+      Chip {
+        label: root.sortLabel("place", "Lieu")
+        visible: HudState.hasPlaces
+        active: root.sortKey === "place"
+        onClicked: root.chooseSort("place")
       }
     }
   }
@@ -467,6 +507,8 @@ Item {
         return "Liste des succès non chargée.";
       if (root.visibleAchievements.length === 0) {
         if (root.typeFilter !== "") return "Aucun succès de ce type dans ce filtre.";
+        if (root.placeFilter)
+          return root.filter === "missing" ? "Plus rien à faire ici." : "Aucun succès ici dans ce filtre.";
         return root.filter === "missing"
           ? "Aucun succès manquant. Jeu maîtrisé !"
           : "Aucun succès dans ce filtre.";

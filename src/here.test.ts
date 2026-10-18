@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compileHere, hereAddresses, placeName, readHere } from "./here.ts";
+import { compileHere, hereAddresses, placeName, placesOf, readHere } from "./here.ts";
 import { parseRichPresence } from "./richpresence.ts";
 import type { PatchAchievement } from "./trackers.ts";
 import type { Peek } from "./rcheevos.ts";
@@ -175,4 +175,35 @@ test("a lookup over an expression rather than a bare read is not used as a name"
   // Scaling means the lookup is keyed on something derived, not on the byte
   // itself, so reading it as a name for that byte would be a guess.
   assert.deepEqual(placeName(script, 0x000100, 1), { named: false, hasTable: false });
+});
+
+test("each achievement is labelled with the places it belongs to, by name", () => {
+  const places = placesOf(compileHere(SET), NAMED_ROOMS);
+  assert.deepEqual(places.get(1), ["In the Crystal Vault"]);
+  assert.deepEqual(places.get(4), ["In the Sunken Library"]);
+  // Room 3 has no entry in the lookup: it falls to the catch-all, which is not
+  // a place. Better no label than "Wandering" on an achievement bound to a room.
+  assert.equal(places.has(6), false);
+  // Bound to no place at all.
+  assert.equal(places.has(7), false);
+});
+
+test("an achievement allowed in several rooms lists each, in selector order", () => {
+  // Two rooms out of five: not "most of the map", which the selector rule
+  // would refuse to call a place at all.
+  const twoRooms = [
+    ...SET,
+    achievement(8, "Either room", "0xH000100=2_0xH000206=1S0xH000100=1_0xH000206=1"),
+    achievement(9, "Room four", "0xH000100=4_0xH000207=1"),
+    achievement(10, "Room five", "0xH000100=5_0xH000208=1"),
+  ];
+  assert.deepEqual(placesOf(compileHere(twoRooms), NAMED_ROOMS).get(8), [
+    "In the Crystal Vault",
+    "In the Sunken Library",
+  ]);
+});
+
+test("a selector the set never names gives no labels at all", () => {
+  assert.equal(placesOf(compileHere(SET), null).size, 0);
+  assert.equal(placesOf(null, NAMED_ROOMS).size, 0);
 });

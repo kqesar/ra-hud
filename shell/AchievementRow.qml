@@ -126,6 +126,11 @@ Item {
             if (rarity !== null)
               bits.push(rarity + " %" + (HudState.hardcore ? " HC" : ""));
           }
+          // Last, so it is what elides when the line runs out of room. The first
+          // place and a count for the rest: almost always there is only one.
+          const places = row.achievement.places || [];
+          if (places.length > 0)
+            bits.push(places[0] + (places.length > 1 ? " +" + (places.length - 1) : ""));
           return bits.join(" · ");
         }
         color: row.metaColor

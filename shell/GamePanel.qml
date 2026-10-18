@@ -332,15 +332,33 @@ Item {
 
         Item { width: 1; height: 2 }
 
-        Text {
+        Item {
           width: parent.width
-          text: HudState.here && HudState.here.place
-            ? "À PORTÉE · " + HudState.here.place.toUpperCase()
-            : "À PORTÉE"
-          color: Theme.accent
-          font.pixelSize: Theme.fontTiny
-          font.letterSpacing: 1.2
-          elide: Text.ElideRight
+          height: reachTitle.height
+
+          Text {
+            id: reachTitle
+            anchors { left: parent.left; right: reachTally.left; rightMargin: 6 }
+            text: HudState.here && HudState.here.place
+              ? "À PORTÉE · " + HudState.here.place.toUpperCase()
+              : "À PORTÉE"
+            color: Theme.accent
+            font.pixelSize: Theme.fontTiny
+            font.letterSpacing: 1.2
+            elide: Text.ElideRight
+          }
+
+          // "2/5 here" -- earned in this room out of everything the set ties to
+          // it, which is the question you ask on your way out of a dungeon.
+          Text {
+            id: reachTally
+            anchors.right: parent.right
+            text: HudState.placeTally
+              ? HudState.placeTally.earned + "/" + HudState.placeTally.total + " ici"
+              : ""
+            color: Theme.textDim
+            font.pixelSize: Theme.fontTiny
+          }
         }
 
         Repeater {
@@ -468,6 +486,11 @@ Item {
             // row already has a vocabulary for that: `exact: false` prints the
             // "~" itself. Writing one here as well printed "~~10 h 08".
             exact: false
+            // Where it is won: a probable loss without its room is half an
+            // answer, and the room is what decides whether a reload is worth it.
+            note: modelData.places && modelData.places.length > 0
+              ? modelData.places[0] + (modelData.places.length > 1 ? " +" + (modelData.places.length - 1) : "")
+              : ""
             fraction: -1
           }
         }

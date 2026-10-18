@@ -243,3 +243,27 @@ export function placeName(
 
   return { named: false, hasTable };
 }
+
+/**
+ * Every place each achievement is bound to, by name, in the set author's words.
+ *
+ * Fixed for the life of a set, which is why it is published once, in the slow
+ * half of the state, and drives the panel's place filter and place sort. Names
+ * only: a set whose selector has no lookup gives every achievement an empty
+ * list, and the panel then shows neither the filter nor the sort -- a raw
+ * "map 24" is not something a player can use. The lookup's catch-all is not a
+ * name either; see `placeName`.
+ */
+export function placesOf(set: HereSet | null, script: RichPresenceScript | null): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  if (!set) return out;
+  for (const entry of set.entries) {
+    const names: string[] = [];
+    for (const value of [...entry.places].sort((a, b) => a - b)) {
+      const place = placeName(script, set.address, value);
+      if (place.named && !names.includes(place.name)) names.push(place.name);
+    }
+    if (names.length > 0) out.set(entry.id, names);
+  }
+  return out;
+}

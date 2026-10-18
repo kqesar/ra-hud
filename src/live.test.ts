@@ -553,7 +553,7 @@ test("an achievement already earned is not something to be close to", async () =
     {
       id: 7001, title: "Cellar Cleared", description: "", points: 10, trueRatio: 0,
       type: "missable", badgeUrl: null, url: "", unlocked: true, unlockedAt: "…",
-      hardcore: true, rarityPct: null, rarityHardcorePct: null, displayOrder: 0,
+      hardcore: true, rarityPct: null, rarityHardcorePct: null, displayOrder: 0, places: [],
     },
   ];
   assert.equal(live.reading(earned, true).here, null);

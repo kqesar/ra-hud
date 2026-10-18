@@ -23,7 +23,9 @@ Singleton {
   // RA achievement type, "" = no type filter.
   // "" | "progression" | "missable" | "win_condition"
   property alias typeFilter: adapter.typeFilter
-  // "order" | "points" | "rarity" | "date"
+  // Only what the set ties to the place you are standing in.
+  property alias hereOnly: adapter.hereOnly
+  // "order" | "points" | "rarity" | "date" | "place"
   property alias sortKey: adapter.sortKey
   property alias ascending: adapter.ascending
 
@@ -42,6 +44,7 @@ Singleton {
       id: adapter
       property string filter: "missing"
       property string typeFilter: ""
+      property bool hereOnly: false
       property string sortKey: "order"
       property bool ascending: true
     }

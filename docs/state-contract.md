@@ -76,7 +76,11 @@ than a tick of *wrong* ones.
       "points": 3, "trueRatio": 3, "type": "progression",
       "badgeUrl": "…", "url": "https://retroachievements.org/achievement/10035",
       "unlocked": false, "unlockedAt": null, "hardcore": false,
-      "rarityPct": 87.3, "rarityHardcorePct": 44.2, "displayOrder": 0 }
+      "rarityPct": 87.3, "rarityHardcorePct": 44.2, "displayOrder": 0,
+      // Where the set ties it, in the set author's words; [] when the set names
+      // no places. Arrives once the set's logic is loaded, a little after the
+      // list itself -- see *Places, everywhere*.
+      "places": ["In Thieves' Town"] }
   ],
   "consoles": [                // RA's per-console "Progression Status"
     { "id": 3, "name": "SNES", "fullName": "SNES/Super Famicom",
@@ -91,7 +95,8 @@ than a tick of *wrong* ones.
         "badgeUrl": "…", "url": "…",
         "medianSeconds": 19476,   // when players usually unlock it
         "sampleSize": 51,         // players behind that median; small = weak claim
-        "status": "behind" }
+        "status": "behind",
+        "places": ["In Thieves' Town"] }   // where it is won; [] when unnamed
     ],
     "remaining": 22,          // un-earned missables in total, however judged
     "positionSeconds": 19559  // p90 of your earned medians; null = nothing earned
