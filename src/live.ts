@@ -133,15 +133,26 @@ function log(message: string): void {
   console.log(`${new Date().toISOString()} ${message}`);
 }
 
+/** How often RetroArch pings RA, publishing its current rich presence. */
+const RICH_PRESENCE_PING_MS = 120_000;
 /**
- * How long a locally computed rich presence stays in the comparison window.
+ * How long a local string stays a valid answer once it has stopped being current.
  *
- * RetroArch pings the server roughly every two minutes, so a server value can
- * legitimately be that old. Comparing it against only the *current* local string
- * would flag a mismatch every time the player moved rooms; comparing against
- * everything said in the last 2.5 minutes does not.
+ * The server shows whatever the last ping carried, so a string can still be
+ * there up to one ping interval after the player left the room it describes.
+ * Measured from when the string *ended*, not when it began: a string current for
+ * ten minutes is exactly as fresh as one current for ten seconds the moment it is
+ * replaced. When we read the server does not enter into it -- we judge whatever
+ * the last ping left there. The second interval absorbs ping jitter and any
+ * caching on RA's side, which has not been measured.
  */
-const ORACLE_WINDOW_MS = 150_000;
+const ORACLE_WINDOW_MS = 2 * RICH_PRESENCE_PING_MS;
+
+/** Whether a local string can still be the one the server is showing. */
+function mayBeOnServer(entry: { until: number | null }, now: number): boolean {
+  return entry.until === null || now - entry.until <= ORACLE_WINDOW_MS;
+}
+
 /** Consecutive unexplained server values before local evaluation is distrusted. */
 const ORACLE_STRIKES = 3;
 
@@ -211,8 +222,13 @@ export class LiveLayer {
   private evalMs = 0;
   private nextReportAt = 0;
 
-  /** Recently emitted local strings, for the server cross-check below. */
-  private history: { at: number; text: string }[] = [];
+  /**
+   * Recently emitted local strings, for the server cross-check below. `until` is
+   * when the string stopped being current; null while it still is.
+   */
+  private history: { text: string; until: number | null }[] = [];
+  /** The last server value judged, so a lagging one is not counted twice. */
+  private lastJudged: string | null = null;
   private strikes = 0;
   private distrusted = false;
 
@@ -428,6 +444,7 @@ export class LiveLayer {
     this.available = false;
     this.reason = "no game loaded";
     this.history = [];
+    this.lastJudged = null;
     this.strikes = 0;
     this.distrusted = false;
     this.attempts.clear();
@@ -517,11 +534,13 @@ export class LiveLayer {
     if (this.script && !this.distrusted) {
       const text = evaluateRichPresence(this.script, peek);
       if (text !== this.richPresence) {
-        if (text !== null) this.history.push({ at: now, text });
+        const current = this.history.at(-1);
+        if (current && current.until === null) current.until = now;
+        if (text !== null) this.history.push({ text, until: null });
         this.richPresenceAt = text === null ? null : now;
       }
       this.richPresence = text;
-      this.history = this.history.filter((entry) => now - entry.at <= ORACLE_WINDOW_MS);
+      this.history = this.history.filter((entry) => mayBeOnServer(entry, now));
     }
 
     this.readings = this.trackables.length > 0 ? readTrackers(this.trackables, peek) : [];
@@ -572,6 +591,11 @@ export class LiveLayer {
     this.nextReportAt = now + this.config.liveStatsMs;
   }
 
+  /** Hand the layer RA's view of this game's boards. See `mergeStandings`. */
+  setStandings(standings: Map<number, LeaderboardStanding>): void {
+    this.standings = standings;
+  }
+
   /**
    * Cross-check against the server's copy of rich presence.
    *
@@ -580,17 +604,20 @@ export class LiveLayer {
    * window matches it, our address space or our evaluator is wrong for this
    * console -- and the honest response is to stop trusting the local value
    * rather than to keep showing a confident, wrong string.
+   *
+   * A strike is a *new* server value. The summary is polled more often than
+   * RetroArch pings, so the same lagging string is read several times; counting
+   * each read let one disagreement -- a reset that moved the player instantly
+   * while the server still described the previous room -- demote a correct
+   * evaluator on its own.
    */
-  /** Hand the layer RA's view of this game's boards. See `mergeStandings`. */
-  setStandings(standings: Map<number, LeaderboardStanding>): void {
-    this.standings = standings;
-  }
-
   noteServerRichPresence(text: string | null | undefined, now = Date.now()): void {
     if (!this.script || this.distrusted || !text) return;
     if (this.history.length === 0) return;
+    if (text === this.lastJudged) return;
+    this.lastJudged = text;
 
-    const seen = this.history.some((entry) => entry.text === text);
+    const seen = this.history.some((entry) => entry.text === text && mayBeOnServer(entry, now));
     if (seen) {
       this.strikes = 0;
       return;

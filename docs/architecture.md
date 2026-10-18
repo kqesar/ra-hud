@@ -830,11 +830,32 @@ The one failure this design cannot detect on its own is an address space that is
 wrong for a console nobody has tested. So the server checks our work: RA
 publishes the string real rcheevos computed, a couple of minutes late.
 
-The daemon keeps every locally computed string from the last 2.5 minutes. Each
-server value should match one of them — comparing against only the *current*
-string would false-alarm every time the player changes room. Three consecutive
-server values matching nothing demote rich presence back to the server's copy and
-log the fact once.
+The daemon keeps every locally computed string that could still be on the
+server, and each server value should match one of them — comparing against only
+the *current* string would false-alarm every time the player changes room. Three
+consecutive server values matching nothing demote rich presence back to the
+server's copy and log the fact once.
+
+Two details decide whether it judges the evaluator or the lag:
+
+- **A string's age runs from when it was replaced**, not from when it appeared.
+  The server shows whatever RetroArch's last ping carried, every ~2 minutes, so a
+  string stays a valid answer for one ping interval after it stops being current
+  — `ORACLE_WINDOW_MS` allows two, for jitter and RA-side caching. The current
+  string never ages out. Ageing from first appearance had two failures: a string
+  current for longer than the window was gone by the time the player left it, so
+  the server echoing it a moment later struck a correct evaluator; and a
+  never-changing string, which is what a wrong address space often produces,
+  emptied the window and stopped being judged at all.
+- **A strike is a new server value.** The summary is polled faster than
+  RetroArch pings, so one lagging value is read two or three times. Counting each
+  read let a single disagreement — a reset that moves the player instantly while
+  the server still describes the previous room — demote a correct evaluator on
+  its own. Observed three times in one evening, retrying a boss on A Link to the
+  Past.
+
+Making it more tolerant across the board, by raising `ORACLE_STRIKES`, was
+rejected: that trades this silent failure for the one the oracle exists to catch.
 
 ### Leaderboard timers: exact at both ends
 

@@ -10,49 +10,38 @@ Full write-ups, including the options that were rejected:
 
 ---
 
-## Open defect — the rich presence oracle demotes a correct evaluator
+## Fixed 2026-10-18 — the rich presence oracle demoted a correct evaluator
 
-Observed three times on 2026-08-20 (12:26, 15:16, 17:12), on a session that
-reset A Link to the Past to retry a boss without taking damage. Effect is
-bounded — only the rich presence line falls back to RA's copy, up to ~3 minutes
-stale; trackers, the ICI block and the leaderboards are untouched — but it fires
-often enough to be worth fixing, and once it fires it lasts for the rest of the
-session.
+Observed three times on 2026-08-20, resetting A Link to the Past to retry a boss:
+the oracle (`noteServerRichPresence`, `src/live.ts`) distrusted an evaluator that
+was right, and the rich presence line fell back to RA's copy, up to ~3 minutes
+stale, for the rest of the session.
 
-The oracle (`noteServerRichPresence`, `src/live.ts`) compares each server value
-against the strings the local evaluator emitted in the last `ORACLE_WINDOW_MS`,
-and distrusts the evaluator after `ORACLE_STRIKES` misses. Two independent
-defects make it punish an evaluator that was *right*:
+Three causes, the third not in the original diagnosis:
 
-**1. Strikes count polls, not distinct server values.** `src/main.ts:745` feeds
-the oracle `summary.RichPresenceMsg` on **every** summary poll (60 s), while
-RetroArch only pushes a new value to RA every ~2 minutes. So one stale server
-observation is judged two or three times and produces two or three strikes.
-"Three disagreements" can therefore mean *one* disagreement read three times,
-which is exactly what a reset produces: the local string changes instantly, the
-server still describes the previous dungeon, and the same lagging value is
-counted until the evaluator is demoted.
+1. **Strikes counted polls, not server values.** The summary is polled every
+   60 s, RetroArch pings every ~120 s, so one lagging value was judged two or
+   three times. *Fixed as planned:* the last judged value is remembered and
+   skipped.
+2. **The window aged strings from when they appeared.** The diagnosis written
+   here proposed widening it to `120 s + 2 × pollIntervalMs`. That does not fix
+   it: a string can be current for any length of time, so no fixed width covers
+   a string that outlives it and is replaced just before the server echoes it.
+   *Fixed instead* by ageing each string from when it was *replaced*; the
+   current one never ages out. The window is now two ping intervals (240 s),
+   and the poll interval plays no part — we judge whatever the last ping left.
+3. **A never-changing string stopped being judged.** Under the old ageing, a
+   string unchanged for 150 s emptied the window, and an empty window skips the
+   check. A wrong address space often produces exactly that — one constant
+   string — so the oracle went blind on the failure it exists for. Fixed by the
+   same change as 2.
 
-*Fix:* remember the last server string that was judged and skip it if unchanged,
-so a strike means a genuinely new server observation.
+`ORACLE_STRIKES` stays at 3. Three new tests in `src/live.test.ts`, each
+confirmed to fail on the old code. Docs: `docs/architecture.md#the-server-as-an-oracle`.
 
-**2. The window is narrower than the worst-case lag it exists to absorb.**
-`ORACLE_WINDOW_MS` is 150 s, but the round trip is RetroArch's ~120 s push
-interval **plus** up to `RA_POLL_INTERVAL_MS` (60 s) before we read it — up to
-180 s. A local string can legitimately age out of the window before the server
-ever echoes it, and then it can never clear a strike.
-
-*Fix:* size the window off the poll interval rather than as a bare constant, e.g.
-`120 s + 2 × pollIntervalMs`, and say so in the comment — the current 150 s reads
-as if it had been derived from the push interval, and it was not.
-
-**Do not simply raise `ORACLE_STRIKES`.** The oracle exists to catch a genuinely
-wrong address space, which is a real failure mode on a console whose memory map
-we guessed wrong; making it more tolerant across the board trades one silent
-failure for another. Both fixes above make it count the right things instead.
-
-Verification: reset a game mid-session and confirm the evaluator survives, then
-confirm it still demotes when the local string is deliberately corrupted.
+- [ ] **Still to verify in a real session:** reset a game mid-session and
+  confirm the evaluator survives; then confirm it still demotes when the local
+  string is deliberately corrupted.
 
 ---
 

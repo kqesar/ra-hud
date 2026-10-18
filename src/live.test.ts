@@ -31,8 +31,10 @@ const richPresenceScript = readFileSync(
  * gap is deliberate: it exercises the partial-read path, where a span RetroArch
  * will not answer stays out of the snapshot, `peek` throws for it, and only the
  * items that needed it drop out.
+ *
+ * `poke` writes one byte, for tests that need the player to move.
  */
-function fixtureReader(): MemoryReader {
+function fixtureReader(): MemoryReader & { poke(address: number, value: number): void } {
   const buffers = memory.spans.map((span) => ({
     base: span.base,
     bytes: Buffer.from(span.data, "hex"),
@@ -96,6 +98,11 @@ function fixtureReader(): MemoryReader {
     snapshot: () => snapshot,
     unavailableReason: () => reason,
     close: () => {},
+    poke(address: number, value: number): void {
+      const source = buffers.find((b) => address >= b.base && address < b.base + b.bytes.length);
+      if (!source) throw new Error(`0x${address.toString(16)} is outside the fixture`);
+      source.bytes[address - source.base] = value;
+    },
   };
 }
 
@@ -216,7 +223,7 @@ test("the timestamp does move when the string changes", async () => {
   assert.equal(live.reading(noneEarned, true).richPresenceAt, 1_000);
 
   // Demoting by the server oracle is the one other way the value can change.
-  for (let i = 0; i < 3; i += 1) live.noteServerRichPresence("Somewhere else entirely");
+  for (let i = 0; i < 3; i += 1) live.noteServerRichPresence(`Somewhere else ${i}`);
   assert.equal(live.reading(noneEarned, true).richPresenceAt, null);
 });
 
@@ -352,8 +359,8 @@ test("repeated disagreement with the server demotes local rich presence", async 
   await live.poll();
   assert.equal(live.reading(noneEarned, true).richPresence, memory.expectedRichPresence);
 
-  // A value we never produced, three polls running.
-  for (let i = 0; i < 3; i += 1) live.noteServerRichPresence("Somewhere else entirely");
+  // Three server values running, none of which we ever produced.
+  for (let i = 0; i < 3; i += 1) live.noteServerRichPresence(`Somewhere else ${i}`);
   assert.equal(live.reading(noneEarned, true).richPresence, null);
 });
 
@@ -362,12 +369,68 @@ test("a server value we did produce recently clears the strike count", async () 
   await live.setGame(355, null);
   await live.poll();
 
-  live.noteServerRichPresence("Somewhere else entirely");
-  live.noteServerRichPresence("Somewhere else entirely");
+  live.noteServerRichPresence("Somewhere else 1");
+  live.noteServerRichPresence("Somewhere else 2");
   live.noteServerRichPresence(memory.expectedRichPresence);
-  live.noteServerRichPresence("Somewhere else entirely");
+  live.noteServerRichPresence("Somewhere else 3");
 
   assert.equal(live.reading(noneEarned, true).richPresence, memory.expectedRichPresence);
+});
+
+/**
+ * The summary is polled faster than RetroArch pings, so one lagging server value
+ * is read several times. That is one disagreement, not several.
+ */
+test("the same server value read again is not a new strike", async () => {
+  const live = new LiveLayer(await configWithCachedPatch(), fixtureReader());
+  await live.setGame(355, null);
+  await live.poll();
+
+  for (let i = 0; i < 5; i += 1) live.noteServerRichPresence("The room before the reset");
+  assert.equal(live.reading(noneEarned, true).richPresence, memory.expectedRichPresence);
+});
+
+/**
+ * The case observed on 2026-08-20: resetting to retry a boss, three times. Each
+ * time the local string changes at once, after a stretch longer than the old
+ * window, while the server still shows the one it just replaced. A string's age
+ * runs from when it was replaced, so each of those is still a valid answer.
+ */
+test("a long-lived string still vouches for the evaluator once replaced", async () => {
+  const reader = fixtureReader();
+  const live = new LiveLayer(await configWithCachedPatch(), reader);
+  await live.setGame(355, null);
+
+  let now = 0;
+  await live.poll(now);
+  // Sunken library, entrance hall, then the overworld fallback.
+  for (const area of [0x07, 0x00, 0x20]) {
+    const previous = live.reading(noneEarned, true).richPresence;
+    now += 200_000;
+    await live.poll(now);
+    reader.poke(0x0101, area);
+    now += 1_000;
+    await live.poll(now);
+    assert.notEqual(live.reading(noneEarned, true).richPresence, previous);
+
+    live.noteServerRichPresence(previous, now + 10_000);
+  }
+
+  assert.notEqual(live.reading(noneEarned, true).richPresence, null);
+});
+
+/**
+ * The failure the oracle exists for -- a wrong address space -- often looks like
+ * one string that never changes. It must stay judgeable however long it lasts.
+ */
+test("a string that never changes is still checked against the server", async () => {
+  const live = new LiveLayer(await configWithCachedPatch(), fixtureReader());
+  await live.setGame(355, null);
+  await live.poll(0);
+  await live.poll(600_000);
+
+  for (let i = 0; i < 3; i += 1) live.noteServerRichPresence(`Somewhere else ${i}`, 600_000);
+  assert.equal(live.reading(noneEarned, true).richPresence, null);
 });
 
 test("clearing forgets the game entirely", async () => {
