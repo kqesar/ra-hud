@@ -151,6 +151,38 @@ hides them. Loading other content clears it at once, so the next game never
 shows the last one's recap, and a sitting that produced nothing in under a
 minute gets none.
 
+## What to do now
+
+One achievement heads the within-reach block when there is something worth
+doing right now -- and nothing when it cannot be said as fact. The rule
+(`nextStep` in `shell/logic/achievements.mjs`):
+
+- **Only what the proximity radar puts a named condition or two away.** The
+  radar publishes such a row only when every missing condition can be named
+  from the set's own code notes ("Bombs possessed ↑"), and never for an
+  achievement earned in the mode played -- checked a second time against the
+  list. The step states nothing the radar does not already state on its row:
+  « À FAIRE MAINTENANT · TON OBJECTIF — Sigil Collector — à une condition :
+  Sigils held ↑ ».
+- **Picked by urgency:** pinned as the evening's goal, then missable, then the
+  achievement of the week, then tied to the place you are in, then the set's own
+  order. The reason is the header.
+- **Silent when the radar's word is in doubt:** emulated memory unreadable, the
+  local evaluator distrusted by the server (its address space is wrong, so is
+  every reading), RA still describing another game, the sitting over -- or
+  simply nothing within reach.
+- **Stable before it speaks.** A candidate must hold for three seconds before it
+  shows: a room transition, or a byte read mid-change, must not flash a
+  suggestion. It goes the instant it stops holding -- a stale suggestion is the
+  one kind that would be wrong.
+- **Listed once.** While suggested, it is left out of the within-reach rows below.
+
+The known limit is the radar's own: it samples emulated RAM a few times a
+second, so a `ResetIf` true for a single frame can escape it. The three-second
+window and the refusal of any condition it cannot name narrow that further, and
+the wording promises no more than the radar's row does. Every rule above has a
+test, the silences included. `pnpm scenario next --panel` shows it.
+
 ## The last time
 
 As a game loads, the question is "where was I?". For the first quarter of an

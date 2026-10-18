@@ -2,7 +2,7 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   earnedInMode, effectiveSetFilter, groupForDashboard, inSet, placeOrder, placeTally, rarityOf, sortAchievements,
-  awardLabel, awardRank, weeklyEarned, weeklyRow,
+  awardLabel, awardRank, nextStep, stepNote, weeklyEarned, weeklyRow,
 } from "./achievements.mjs";
 
 /** A minimal achievement: only what this module reads. */
@@ -177,4 +177,72 @@ test("the award is named in the mode played, and ranked for spotting a step up",
   strictEqual(awardLabel("beaten", true), "TERMINÉ");
   strictEqual(awardLabel(null, true), "");
   strictEqual(awardRank(null) < awardRank("beaten") && awardRank("beaten") < awardRank("mastered"), true);
+});
+
+/** A radar row: what HudState.here.achievements carries. */
+function hereRow(id, extra = {}) {
+  return { id, title: `#${id}`, description: "", badgeUrl: null, url: "", type: "", points: 5, rarityPct: 10, local: false, imminent: [], ...extra };
+}
+
+function stepInput(rows, extra = {}) {
+  return {
+    here: { place: "In the Cellar", remaining: rows.length, achievements: rows },
+    achievements: rows.map((r, i) => ach(r.id, i + 1)),
+    pinnedIds: [], weeklyId: null, hardcore: true,
+    memoryAvailable: true, distrusted: false, syncing: false, ended: false,
+    ...extra,
+  };
+}
+
+test("the step is only ever a radar row one named condition away", () => {
+  const rows = [hereRow(1, { local: true }), hereRow(2, { imminent: ["Bombes ↑"] })];
+  const step = nextStep(stepInput(rows));
+  strictEqual(step.id, 2, "the local row is not within reach; the imminent one is");
+  deepStrictEqual(step.missing, ["Bombes ↑"]);
+  strictEqual(stepNote(step), "à une condition : Bombes ↑");
+});
+
+test("urgency decides: pinned, then missable, then the week's, then here, then the set's order", () => {
+  const imminent = ["X ↑"];
+  const rows = [
+    hereRow(1, { imminent }),
+    hereRow(2, { imminent, local: true }),
+    hereRow(3, { imminent }),
+    hereRow(4, { imminent, type: "missable" }),
+    hereRow(5, { imminent }),
+  ];
+  strictEqual(nextStep(stepInput(rows, { pinnedIds: [5] })).reason, "ton objectif");
+  strictEqual(nextStep(stepInput(rows, { pinnedIds: [5] })).id, 5);
+  strictEqual(nextStep(stepInput(rows)).id, 4, "missable");
+  strictEqual(nextStep(stepInput(rows.filter(r => r.id !== 4), { weeklyId: 3 })).id, 3, "the week's");
+  strictEqual(nextStep(stepInput(rows.filter(r => r.id !== 4))).id, 2, "here");
+  strictEqual(nextStep(stepInput([hereRow(9, { imminent }), hereRow(7, { imminent })])).id, 9, "the set's order, not the id");
+});
+
+test("never an achievement already earned in the mode played", () => {
+  const rows = [hereRow(1, { imminent: ["X ↑"] })];
+  const input = stepInput(rows);
+  input.achievements = [ach(1, 1, { unlocked: true, hardcore: true })];
+  strictEqual(nextStep(input), null);
+  input.achievements = [ach(1, 1, { unlocked: true, hardcore: false })];
+  strictEqual(nextStep(input).id, 1, "a softcore unlock does not count in a hardcore session");
+});
+
+test("silent whenever the radar's word is in doubt", () => {
+  const rows = [hereRow(1, { imminent: ["X ↑"] })];
+  for (const [what, extra] of [
+    ["memory unreadable", { memoryAvailable: false }],
+    ["local evaluator distrusted", { distrusted: true }],
+    ["RA still on another game", { syncing: true }],
+    ["the sitting over", { ended: true }],
+    ["no radar", { here: null }],
+  ]) {
+    strictEqual(nextStep(stepInput(rows, extra)), null, what);
+  }
+  strictEqual(nextStep(stepInput([hereRow(1, { local: true })])), null, "nothing within reach");
+});
+
+test("two missing conditions are both named", () => {
+  strictEqual(stepNote({ missing: ["A ↑", "B = 3"] }), "à 2 conditions : A ↑ · B = 3");
+  strictEqual(stepNote(null), "");
 });

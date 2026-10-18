@@ -497,6 +497,62 @@ Item {
         }
       }
 
+      // ---- what to do now -----------------------------------------------------
+      // One achievement the radar puts a named condition away, picked by what
+      // makes it urgent (logic/achievements.mjs, `nextStep`). It states nothing
+      // the radar does not already state on its own row, and says nothing when
+      // the radar's word is in doubt. A candidate has to hold for three seconds
+      // before it shows -- a room transition or a value read mid-change must
+      // not flash a suggestion -- and goes the instant it stops holding.
+      Column {
+        id: stepBlock
+        width: parent.width
+        spacing: 6
+
+        readonly property var candidate: HudState.nextStep
+        readonly property string candidateKey: candidate ? candidate.id + ":" + candidate.missing.join("|") : ""
+        property string stableKey: ""
+        readonly property var step: stableKey !== "" && candidateKey === stableKey ? candidate : null
+
+        onCandidateKeyChanged: {
+          stableKey = "";
+          if (candidateKey !== "") settle.restart();
+          else settle.stop();
+        }
+        Timer {
+          id: settle
+          interval: 3000
+          onTriggered: stepBlock.stableKey = stepBlock.candidateKey
+        }
+
+        visible: step !== null
+
+        Item { width: 1; height: 2 }
+
+        Text {
+          width: parent.width
+          text: stepBlock.step && stepBlock.step.reason !== ""
+            ? "À FAIRE MAINTENANT · " + stepBlock.step.reason.toUpperCase()
+            : "À FAIRE MAINTENANT"
+          color: Theme.accent
+          font.pixelSize: Theme.fontTiny
+          font.letterSpacing: 1.2
+          elide: Text.ElideRight
+        }
+
+        TrackerRow {
+          width: stepBlock.width
+          badgeUrl: stepBlock.step ? stepBlock.step.badgeUrl || "" : ""
+          title: stepBlock.step ? stepBlock.step.title : ""
+          subtitle: stepBlock.step ? stepBlock.step.description : ""
+          url: stepBlock.step ? stepBlock.step.url || "" : ""
+          accent: Theme.accent
+          figure: stepBlock.step ? stepBlock.step.points + " pts" : ""
+          note: Fmt.stepNote(stepBlock.step)
+          fraction: -1
+        }
+      }
+
       // ---- the achievement of the week ----------------------------------------
       // The site's weekly event, when it is on the loaded game (or one of its
       // subsets) and still to earn: then it is within reach in the plainest
@@ -545,7 +601,11 @@ Item {
         id: reachBlock
         width: parent.width
         spacing: 6
-        visible: !HudState.syncing && HudState.hereAchievements.length > 0
+        // The row "what to do now" lifted out is not listed a second time.
+        readonly property int lifted: stepBlock.step ? stepBlock.step.id : -1
+        readonly property var localRows: HudState.hereLocal.filter(a => a.id !== lifted)
+        readonly property var elsewhereRows: HudState.hereElsewhere.filter(a => a.id !== lifted)
+        visible: !HudState.syncing && (localRows.length > 0 || elsewhereRows.length > 0)
 
         Item { width: 1; height: 2 }
 
@@ -579,7 +639,7 @@ Item {
         }
 
         Repeater {
-          model: HudState.hereLocal
+          model: reachBlock.localRows
           delegate: reachRow
         }
 
@@ -597,14 +657,14 @@ Item {
         // them a condition away -- "collect 999 rupees" is in reach anywhere.
         Text {
           width: parent.width
-          text: HudState.hereLocal.length > 0 ? "ailleurs, à une condition" : "à une condition"
-          visible: HudState.hereElsewhere.length > 0
+          text: reachBlock.localRows.length > 0 ? "ailleurs, à une condition" : "à une condition"
+          visible: reachBlock.elsewhereRows.length > 0
           color: Theme.textDim
           font.pixelSize: Theme.fontTiny
         }
 
         Repeater {
-          model: HudState.hereElsewhere
+          model: reachBlock.elsewhereRows
           delegate: reachRow
         }
 

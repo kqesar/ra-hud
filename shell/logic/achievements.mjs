@@ -183,3 +183,66 @@ export function awardLabel(award, hardcore) {
 export function awardRank(award) {
   return award === "mastered" ? 2 : award === "beaten" ? 1 : 0;
 }
+
+/** Why a step comes first, in the order it is weighed. */
+const STEP_REASONS = ["ton objectif", "manquable", "succès de la semaine", "ici", ""];
+
+/**
+ * The one thing worth doing now, or null -- and null whenever it cannot be
+ * stated as fact.
+ *
+ * Only an achievement the proximity radar puts **one or two named conditions
+ * away** qualifies: the radar publishes such a row only when every missing
+ * condition can be named from the set's own code notes, and never for an
+ * achievement already earned in the mode played. That is checked again here
+ * against the list. The step says nothing the radar does not already say on
+ * its row; it only picks one, by what makes it urgent: pinned as the evening's
+ * goal, then missable, then the achievement of the week, then tied to the
+ * place you are in, then the set's own order.
+ *
+ * Silent whenever the radar's word is in doubt: emulated memory unreadable,
+ * the local evaluator distrusted by the server (the address space is wrong),
+ * RA still describing another game, or the sitting over.
+ *
+ * `s`: { here, achievements, pinnedIds, weeklyId, hardcore, memoryAvailable,
+ * distrusted, syncing, ended }.
+ */
+export function nextStep(s) {
+  if (!s.here || !s.memoryAvailable || s.distrusted || s.syncing || s.ended) return null;
+  const byId = {};
+  for (const a of s.achievements) byId[a.id] = a;
+  const candidates = s.here.achievements.filter(row => {
+    if (!row.imminent || row.imminent.length === 0) return false;
+    const a = byId[row.id];
+    return !a || !earnedInMode(a, s.hardcore);
+  });
+  if (candidates.length === 0) return null;
+
+  const rank = row => {
+    if (s.pinnedIds.indexOf(row.id) >= 0) return 0;
+    if (row.type === "missable") return 1;
+    if (s.weeklyId === row.id) return 2;
+    if (row.local) return 3;
+    return 4;
+  };
+  const order = row => (byId[row.id] ? byId[row.id].displayOrder : Infinity);
+  const best = candidates.slice().sort((x, y) => rank(x) - rank(y) || order(x) - order(y) || x.id - y.id)[0];
+  return {
+    id: best.id,
+    title: best.title,
+    description: best.description,
+    badgeUrl: best.badgeUrl,
+    url: best.url,
+    type: best.type,
+    points: best.points,
+    reason: STEP_REASONS[rank(best)],
+    missing: best.imminent,
+  };
+}
+
+/** "à une condition : Bombes ↑", "à 2 conditions : A · B". */
+export function stepNote(step) {
+  if (!step) return "";
+  const n = step.missing.length;
+  return (n === 1 ? "à une condition : " : "à " + n + " conditions : ") + step.missing.join(" · ");
+}

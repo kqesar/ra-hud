@@ -81,7 +81,11 @@ Six proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   named events, syslog priority prefix under journald (`journalctl -p warning`
   works). `ra.throttled` emitted on every 429 and counted by `checkup`; `pnpm
   logs` for reading. Events listed in `docs/operations.md`.
-- [ ] **6. "À faire maintenant"** — facts only, silent otherwise, 3 s stability.
+- [x] **6. "À faire maintenant".** `nextStep`: only radar rows a named
+  condition away and not earned; urgency order pinned > missable > weekly >
+  here > set order; silent when memory is unreadable, the evaluator distrusted,
+  RA syncing or the sitting over; shown after 3 s of the same candidate, gone at
+  once; not listed twice. Every rule tested, the silences included.
 
 ---
 

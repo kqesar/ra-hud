@@ -1,6 +1,7 @@
 pragma Singleton
 import Quickshell
 import "logic/format.mjs" as F
+import "logic/achievements.mjs" as A
 
 /**
  * Presentation helpers shared by the panels.
@@ -19,6 +20,7 @@ Singleton {
   function approximate(figure, exact) { return F.approximate(figure, exact); }
   function placeLabel(places) { return F.placeLabel(places); }
   function ago(milliseconds) { return F.ago(milliseconds); }
+  function stepNote(step) { return A.stepNote(step); }
   function periodLine(period) { return F.periodLine(period); }
   function periodGameLine(game) { return F.periodGameLine(game); }
   function requestsLine(snapshot) { return F.requestsLine(snapshot); }
