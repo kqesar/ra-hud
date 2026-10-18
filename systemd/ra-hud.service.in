@@ -7,7 +7,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=@PROJECT@
-# Node 24 strips TypeScript natively, so production needs no tsx/build step.
+# Node strips TypeScript natively, so production needs no tsx/build step.
 ExecStart=@NODE@ @PROJECT@/src/main.ts
 # The API key lives here, outside the repo, mode 600.
 EnvironmentFile=%h/.config/ra-hud/env

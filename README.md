@@ -67,7 +67,11 @@ falls back to a cheap 15-second counter poll — see
 
 - KDE Plasma / Wayland (validated on KWin 6.7.4)
 - `quickshell` (`sudo pacman -S quickshell`)
-- Node 24 LTS
+- Node 26, pinned by `.nvmrc` — adopted on 2026-10-18 while still *Current*,
+  ten days before it became LTS (2026-10-28)
+- pnpm, installed standalone ([get.pnpm.io](https://pnpm.io/installation)):
+  Node no longer ships Corepack from 25.0.0. Any pnpm 11 or later switches
+  itself to the version `packageManager` pins
 - A RetroAchievements account and web API key
 - RetroArch with `network_cmd_enable = "true"` (recommended — see
   [docs/architecture.md](docs/architecture.md#retroarchs-command-interface-is-unauthenticated-and-world-reachable)

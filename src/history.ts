@@ -18,8 +18,8 @@
  * ## Why SQLite, and why the built-in one
  *
  * The read pattern is "median of the values for this leaderboard in this
- * session", which is a query, not a scan. `node:sqlite` ships inside Node 24, so
- * it costs no dependency, no build step and no native module to rebuild after a
+ * session", which is a query, not a scan. `node:sqlite` ships inside Node, so it
+ * costs no dependency, no build step and no native module to rebuild after a
  * Node upgrade -- verified to run under the sandboxed systemd unit with a bare
  * `node src/main.ts` and no extra flag, which was the condition for choosing it
  * over an append-only JSONL journal.

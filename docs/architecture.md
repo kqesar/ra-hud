@@ -37,7 +37,7 @@ flowchart LR
     RA -->|"UDP READ_CORE_RAM, 250 ms"| D
     RA -->|"log: unlocks + leaderboard events"| D
     SRV -->|"dorequest.php?r=patch<br/>once per game"| D
-    SRV -->|"HTTPS poll, 60 s<br/>API_GetUserSummary<br/>API_GetGameInfoAndUserProgress"| D["ra-hud daemon<br/>Node 24 · TypeScript"]
+    SRV -->|"HTTPS poll, 60 s<br/>API_GetUserSummary<br/>API_GetGameInfoAndUserProgress"| D["ra-hud daemon<br/>Node 26 · TypeScript"]
     PROC["/proc scan"] -.->|"fallback: alive?"| D
     D -->|"Zod validation"| D
     D -->|"atomic write, on transition<br/>~58 KB"| J[("~/.local/state/<br/>ra-hud/state.json")]
@@ -1092,13 +1092,13 @@ machines end up with silently different schemas. Add an entry.
 
 The read pattern is "median of the values for this leaderboard in this session",
 which is a query rather than a scan — the case a JSONL journal with in-memory
-aggregates handles worst. `node:sqlite` ships inside Node 24, so it costs no
+aggregates handles worst. `node:sqlite` ships inside Node, so it costs no
 dependency, no build step and no native module to rebuild after a Node upgrade.
 
 The condition for choosing it over the JSONL fallback was that it had to run
 **under the sandboxed systemd unit with a bare `node src/main.ts` and no extra
 flag**. On Node 24.19 it does, with no experimental warning; the fallback was not
-needed.
+needed. Re-verified on Node 26.12, same result.
 
 `DatabaseSync` is synchronous, which is acceptable *here* and would not be
 elsewhere. Every write is one row on a transition the player caused — a game
@@ -2088,6 +2088,6 @@ pnpm probe | less
 pnpm verify:live
 ```
 
-Production runs the daemon on Node 24's native TypeScript stripping, so there is
+Production runs the daemon on Node's native TypeScript stripping, so there is
 no build step and no `tsx` at runtime; `tsx` is a dev dependency for watch mode
 only.
