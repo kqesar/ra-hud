@@ -2,6 +2,8 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "logic/achievements.mjs" as A
+import "logic/status.mjs" as S
 
 /**
  * Reads the state files the daemon writes and exposes them to the panels.
@@ -132,19 +134,9 @@ Singleton {
   /** The place the player stands in, by the name achievements are labelled with. */
   readonly property string currentPlace: here && here.place ? here.place : ""
   /** Earned in the mode being played: the rule every daemon-side block follows. */
-  function earnedInMode(a) {
-    return a.unlocked === true && (!root.hardcore || a.hardcore === true);
-  }
-  /**
-   * "2/5 here": the question you actually ask on leaving a room. Null when the
-   * set ties nothing to where you are.
-   */
-  readonly property var placeTally: {
-    if (!currentPlace) return null;
-    const bound = achievements.filter(a => a.places && a.places.indexOf(currentPlace) >= 0);
-    if (bound.length === 0) return null;
-    return { earned: bound.filter(a => root.earnedInMode(a)).length, total: bound.length };
-  }
+  function earnedInMode(a) { return A.earnedInMode(a, root.hardcore); }
+  /** "2/5 here", or null when the set ties nothing to where you are. */
+  readonly property var placeTally: A.placeTally(achievements, currentPlace, hardcore)
   /**
    * What this sitting has produced: unlocks, points and wall time, from the
    * daemon's local session log. RA keeps none of this.
@@ -171,26 +163,7 @@ Singleton {
    * on hover. Empty is the normal case. Every item here was a silent failure
    * before -- the panel looked the same while showing staler data.
    */
-  readonly property var degraded: {
-    const out = [];
-    if (!active || syncing) return out;
-    const why = {
-      "distrusted": "le calcul local contredisait le serveur, il a été écarté",
-      "no-script": "aucun script de rich presence n'a pu être chargé pour ce jeu",
-      "no-memory": "la mémoire émulée est illisible pour l'instant",
-    };
-    const fallback = live ? live.richPresenceFallback : null;
-    if (richPresenceSource === "server" && fallback && why[fallback] !== undefined)
-      out.push({ label: "rich presence ~2 min",
-                 detail: "Rich presence du serveur, jusqu'à 2 min de retard : " + why[fallback] + "." });
-    if (data.logTap === false)
-      out.push({ label: "journal non lu",
-                 detail: "RetroArch n'écrit pas son journal : les succès s'affichent au prochain sondage, pas à l'instant." });
-    if (data.detection === "rich-presence-freshness")
-      out.push({ label: "détection lente",
-                 detail: "L'interface de commande UDP de RetroArch ne répond pas : menu et jeu sont détectés en minutes." });
-    return out;
-  }
+  readonly property var degraded: active && !syncing ? S.degraded(data, live) : []
 
   /** Achievements pinned for this game and not yet earned in the mode played. */
   readonly property var pinnedAchievements: game
@@ -227,11 +200,7 @@ Singleton {
    * Kept here rather than in the delegates so the list's rarity sort and the row
    * label can never disagree about which of the two figures is on screen.
    */
-  function rarityOf(a) {
-    if (!a) return null;
-    const value = root.hardcore ? a.rarityHardcorePct : a.rarityPct;
-    return value === undefined ? null : value;
-  }
+  function rarityOf(a) { return A.rarityOf(a, root.hardcore); }
 
   readonly property string displayTitle: {
     if (syncing) return session ? session.game : "";

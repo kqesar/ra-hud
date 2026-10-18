@@ -17,7 +17,7 @@
     "start": "tsx src/main.ts",
     "typecheck": "tsc --noEmit",
     "probe": "tsx src/probe.ts",
-    "test": "node --test src/*.test.ts",
+    "test": "node --test src/*.test.ts shell/logic/*.test.mjs",
     "verify:live": "tsx scripts/verify-live.ts",
     "coverage": "tsx scripts/coverage.ts",
     "checkup": "tsx scripts/checkup.ts"

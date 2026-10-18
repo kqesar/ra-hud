@@ -135,9 +135,8 @@ Item {
           }
           // Last, so it is what elides when the line runs out of room. The first
           // place and a count for the rest: almost always there is only one.
-          const places = row.showPlace ? (row.achievement.places || []) : [];
-          if (places.length > 0)
-            bits.push(places[0] + (places.length > 1 ? " +" + (places.length - 1) : ""));
+          const place = row.showPlace ? Fmt.placeLabel(row.achievement.places) : "";
+          if (place !== "") bits.push(place);
           return bits.join(" · ");
         }
         color: row.metaColor

@@ -7,6 +7,8 @@ Part of the [architecture docs](README.md): the two state files the panel reads,
 `schemaVersion` is checked by the panel on **both** files, which ignores a
 payload it does not understand rather than rendering garbage. Bump it on any
 breaking change; `src/schema.test.ts` asserts the daemon and the panel agree.
+`src/contract.test.ts` goes further and checks every field the panel reads
+against what `toSlowState` / `toLiveState` write ([panel](panel.md#logic-outside-qml)).
 
 ### Why two
 

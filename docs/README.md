@@ -165,6 +165,7 @@ sequenceDiagram
 | `src/retroarch-log.ts` | Follows RetroArch's log: unlocks, leaderboard brackets, rcheevos' verdict on the ROM |
 | `src/suppression.ts` | Whether RA has anything for the loaded game, and why not |
 | `src/state.ts` | `HudState` contract, its projection onto the two files, atomic writes, fingerprints |
+| `src/contract.test.ts` | Holds the panel's field reads, singleton members and module calls to what the daemon and the modules define |
 | `src/media-cache.ts` | Disk cache for RA artwork; publishes `file://` URLs |
 | `src/here.ts` | Which achievements the set ties to the place you are standing in |
 | `scripts/coverage.ts` | Diagnostic: how much of a set compiles, and why the rest does not |
@@ -198,7 +199,8 @@ sequenceDiagram
 | `shell/Chip.qml` | Filter/sort toggle |
 | `shell/ConsoleProgress.qml` | One console row of the progression breakdown |
 | `shell/Prefs.qml` | Filter/sort choices persisted across restarts |
-| `shell/Fmt.qml` | Presentation helpers (thousands separators, clocks, coarse playtimes) |
+| `shell/Fmt.qml` | Facade over `shell/logic/format.mjs` for the components |
+| `shell/logic/*.mjs` | The panel's own decisions as plain ES modules, tested by Node: typography, sorts and grouping, degradations ([panel](panel.md#logic-outside-qml)) |
 | `shell/Links.qml` | Singleton: `xdg-open` wrapper |
 | `shell/Theme.qml` | Colours and metrics |
 | `shell/shell.qml` | Entry point; instantiates two bars per selected screen |

@@ -651,13 +651,11 @@ Item {
             figure: Fmt.playtime(modelData.medianSeconds)
             // A figure resting on a few dozen players is an approximation, and the
             // row already has a vocabulary for that: `exact: false` prints the
-            // "~" itself. Writing one here as well printed "~~10 h 08".
+            // "~" (Fmt.approximate, which also refuses to print two).
             exact: false
             // Where it is won: a probable loss without its room is half an
             // answer, and the room is what decides whether a reload is worth it.
-            note: modelData.places && modelData.places.length > 0
-              ? modelData.places[0] + (modelData.places.length > 1 ? " +" + (modelData.places.length - 1) : "")
-              : ""
+            note: Fmt.placeLabel(modelData.places)
             fraction: -1
           }
         }

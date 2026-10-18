@@ -180,10 +180,47 @@ restart `ra-hud-panel.service` once after pulling it in (observed with
 Quickshell 0.3.2). Opening and closing it mid-game moves neither the bars nor
 the game.
 
+## Logic outside QML
+
+QML forgives everything: a misspelt field is `undefined`, a wrong comparator
+returns `NaN`, and the panel draws something plausible either way. Two bugs
+lived there unseen: unknown rarities floated to the top of a descending sort
+(`(Infinity - x) * -1`), and a running clock showed `0:60.00` for the last few
+milliseconds of each minute. So the decisions the panel makes on its own data
+live in plain ES modules under `shell/logic/`, which the QML engine imports and
+`node --test` runs unchanged:
+
+| Module | What it decides |
+| :-- | :-- |
+| `format.mjs` | Number typography, clocks, playtimes, the `~` of an approximation, place labels, attempt notes |
+| `achievements.mjs` | Earned in the mode played, rarity per mode, play-order place ranking, the list sorts, the dashboard's grouping, the "2/5 here" tally |
+| `status.mjs` | What is running below par, and how each degradation is explained |
+
+`Fmt.qml` and `HudState.qml` stay the facades the components call, so a call
+site never changes when a rule moves. The modules take everything as arguments
+-- the hardcore flag included -- and never touch a QML global, which is what
+lets Node run them.
+
+Measured on Quickshell 0.3.2: an `.mjs` imports as `import "logic/format.mjs"
+as F` from a singleton or a component, and V4 gave the same results as Node on
+the test cases. Quickshell's hot reload does not watch these files, so
+`shell.qml` watches them itself and calls `Quickshell.reload(false)`, under the
+same `Quickshell.watchFiles` switch.
+
+`src/contract.test.ts` then holds the panel to the daemon:
+
+- every `data.X` / `live.X` read, in QML or in a module, is a field
+  `toSlowState` / `toLiveState` actually writes;
+- every `Singleton.member` used is declared by that singleton;
+- every `F.fn` called is exported by the module imported as `F`;
+- the reload watch list matches the modules on disk.
+
+A misspelt field now fails a test instead of hiding a block.
+
 ## Typography
 
-Numbers follow French typography, through `shell/Fmt.qml` and nowhere else, so
-the panel cannot mix styles: thousands grouped by a narrow no-break space
+Numbers follow French typography, through `shell/logic/format.mjs` (re-exported
+by `Fmt.qml`) and nowhere else, so the panel cannot mix styles: thousands grouped by a narrow no-break space
 (`118 378`, U+202F, which also never breaks a line), a decimal comma (`15,6`),
 and the same space before a percent sign (`10,2 %`). Clocks are the exception
 and keep a decimal point (`0:41.20`): stopwatch notation, and RA's own records,

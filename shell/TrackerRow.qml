@@ -134,7 +134,7 @@ Item {
       Text {
         id: figureText
         anchors.right: parent.right
-        text: (row.exact ? "" : "~") + row.figure
+        text: Fmt.approximate(row.figure, row.exact)
         color: row.figureColor.a > 0 ? row.figureColor : row.accent
         font.pixelSize: Theme.fontSmall
         font.bold: true

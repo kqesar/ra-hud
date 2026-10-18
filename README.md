@@ -128,16 +128,20 @@ qs -p shell/shell.qml   # panel, hot-reloads QML on save
 pnpm probe              # dump the raw API payload
 pnpm checkup            # is this machine set up right? one line per check, with the fix
 pnpm typecheck
-pnpm test               # unit tests: parsers, triggers, aggregates, state contract
+pnpm test               # unit tests: parsers, triggers, aggregates, state contract, panel logic
 ```
 
 CI (`.github/workflows/ci.yml`) runs the typecheck and the unit tests on every
 push, on the Node version `.nvmrc` pins and the pnpm version `package.json` pins.
 
-The panel reads a single JSON file, so it can be developed with no network and
-no credentials by hand-editing `~/.local/state/ra-hud/state.json`. Worth driving
-the edge cases that way: no missable flagged, a sparkline with a single point, an
-empty `here`.
+The panel reads two JSON files, so it can be developed with no network and
+no credentials by hand-editing `~/.local/state/ra-hud/state.json` and
+`live.json` (daemon stopped, or it rewrites them). Worth driving the edge cases
+that way: no missable flagged, a sparkline with a single point, an empty `here`.
+
+The panel's own rules -- typography, sorts, grouping -- live in
+`shell/logic/*.mjs` and are faster to work on through their tests:
+`node --test --watch 'shell/logic/*.test.mjs'`.
 
 The session log is a plain SQLite file, so `sqlite3
 ~/.local/state/ra-hud/history.db` answers questions the panel does not ask.

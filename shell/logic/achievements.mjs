@@ -1,0 +1,115 @@
+/**
+ * How the panel reads, orders and groups the achievement list.
+ *
+ * Plain ES module, imported by HudState.qml, AchievementPanel.qml and
+ * Dashboard.qml, and tested by `achievements.test.mjs`. The bar and the
+ * dashboard both sort by place; keeping the rule here is what stops them
+ * disagreeing about which dungeon comes first.
+ */
+
+/** Earned in the mode being played: the rule every daemon-side block follows. */
+export function earnedInMode(a, hardcore) {
+  return a.unlocked === true && (!hardcore || a.hardcore === true);
+}
+
+/** The unlock rate of `a` for the mode being played, or null when unknown. */
+export function rarityOf(a, hardcore) {
+  if (!a) return null;
+  const value = hardcore ? a.rarityHardcorePct : a.rarityPct;
+  return value === undefined ? null : value;
+}
+
+/** The place an achievement is filed under: its first one, "" for none. */
+export function firstPlace(a) {
+  return a.places && a.places.length > 0 ? a.places[0] : "";
+}
+
+/**
+ * Each place's rank in play order: the display order of the first achievement
+ * the set ties to it. Set authors list achievements roughly in play order, so
+ * a dungeon's first achievement says where the dungeon falls in the game.
+ * Alphabetical "In …" names would not.
+ */
+export function placeOrder(achievements) {
+  const rank = {};
+  for (const a of achievements) {
+    const p = firstPlace(a);
+    if (p !== "" && (rank[p] === undefined || a.displayOrder < rank[p])) rank[p] = a.displayOrder;
+  }
+  return rank;
+}
+
+/**
+ * "2/5 here": the question you actually ask on leaving a room. Null when the
+ * set ties nothing to where you are.
+ */
+export function placeTally(achievements, place, hardcore) {
+  if (!place) return null;
+  const bound = achievements.filter(a => a.places && a.places.indexOf(place) >= 0);
+  if (bound.length === 0) return null;
+  return { earned: bound.filter(a => earnedInMode(a, hardcore)).length, total: bound.length };
+}
+
+/**
+ * `rows` sorted by `key` ("order", "place", "points", "rarity", "date").
+ * `all` is the whole set, which ranks the places even when a filter hides the
+ * achievement that opens one. Returns a copy: the source arrays are shared
+ * with HudState.
+ */
+export function sortAchievements(rows, all, key, ascending, hardcore) {
+  const dir = ascending ? 1 : -1;
+  const rank = key === "place" ? placeOrder(all) : {};
+  return rows.slice().sort((a, b) => {
+    switch (key) {
+      case "place": {
+        // Achievements bound to no place always sink below every place.
+        const pa = firstPlace(a) !== "" ? rank[firstPlace(a)] : Infinity;
+        const pb = firstPlace(b) !== "" ? rank[firstPlace(b)] : Infinity;
+        if (pa !== pb) return pa === Infinity ? 1 : pb === Infinity ? -1 : (pa - pb) * dir;
+        return a.displayOrder - b.displayOrder;
+      }
+      case "points":
+        return (a.points - b.points) * dir;
+      case "rarity": {
+        // Sort on the same figure the row prints, so hardcore mode reorders
+        // the list to match its own unlock rates. Unknown rates always sink.
+        const va = rarityOf(a, hardcore);
+        const vb = rarityOf(b, hardcore);
+        const ra = va === null ? Infinity : va;
+        const rb = vb === null ? Infinity : vb;
+        if (ra === rb) return 0;
+        return ra === Infinity ? 1 : rb === Infinity ? -1 : (ra - rb) * dir;
+      }
+      case "date": {
+        const da = a.unlockedAt || "";
+        const db = b.unlockedAt || "";
+        return da === db ? 0 : (da < db ? -1 : 1) * dir;
+      }
+      default:
+        return (a.displayOrder - b.displayOrder) * dir;
+    }
+  });
+}
+
+/**
+ * The achievements still to earn, grouped by their first place, places in
+ * play order and the unplaced last: the dashboard's list. Each group says how
+ * many the place holds in all, earned or not.
+ */
+export function groupByPlace(achievements, hardcore) {
+  const rank = placeOrder(achievements);
+  const missing = {};
+  const total = {};
+  for (const a of achievements) {
+    const p = firstPlace(a);
+    total[p] = (total[p] || 0) + 1;
+    if (!earnedInMode(a, hardcore)) (missing[p] = missing[p] || []).push(a);
+  }
+  return Object.keys(missing)
+    .sort((x, y) => (x === "" ? 1 : y === "" ? -1 : rank[x] - rank[y]))
+    .map(p => ({
+      place: p,
+      rows: missing[p].sort((a, b) => a.displayOrder - b.displayOrder),
+      total: total[p],
+    }));
+}

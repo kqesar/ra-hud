@@ -1,4 +1,5 @@
 import QtQuick
+import "logic/achievements.mjs" as A
 
 /**
  * Right bar: progress, the latest unlock, and the full achievement list with
@@ -46,7 +47,7 @@ Item {
     const all = HudState.syncing ? [] : HudState.achievements;
     if (!all || all.length === 0) return [];
 
-    let rows = all.filter(a => {
+    const rows = all.filter(a => {
       if (root.typeFilter !== "" && a.type !== root.typeFilter) return false;
       if (root.placeFilter && a.places.indexOf(HudState.currentPlace) < 0) return false;
       if (root.filter === "missing") return !a.unlocked;
@@ -54,51 +55,9 @@ Item {
       return true;
     });
 
-    const dir = root.ascending ? 1 : -1;
-    // Places in the order the set first reaches them -- set authors list
-    // achievements roughly in play order, so a dungeon's first achievement says
-    // where the dungeon falls in the game. Alphabetical "In …" names would not.
-    const placeRank = {};
-    if (root.effectiveSort === "place") {
-      for (const a of all) {
-        const p = a.places.length > 0 ? a.places[0] : null;
-        if (p !== null && (placeRank[p] === undefined || a.displayOrder < placeRank[p]))
-          placeRank[p] = a.displayOrder;
-      }
-    }
-    // Copy before sorting: the source array is shared with HudState.
-    rows = rows.slice().sort((a, b) => {
-      switch (root.effectiveSort) {
-        case "place": {
-          // Achievements bound to no place always sink below every place.
-          const pa = a.places.length > 0 ? placeRank[a.places[0]] : Infinity;
-          const pb = b.places.length > 0 ? placeRank[b.places[0]] : Infinity;
-          if (pa !== pb) return pa === Infinity ? 1 : pb === Infinity ? -1 : (pa - pb) * dir;
-          return a.displayOrder - b.displayOrder;
-        }
-        case "points":
-          return (a.points - b.points) * dir;
-        case "rarity": {
-          // Sort on the same figure the row prints, so hardcore mode reorders
-          // the list to match its own unlock rates.
-          const va = HudState.rarityOf(a);
-          const vb = HudState.rarityOf(b);
-          // Null rarity (unknown player counts) always sinks to the bottom.
-          const ra = va === null ? Infinity : va;
-          const rb = vb === null ? Infinity : vb;
-          return (ra - rb) * dir;
-        }
-        case "date": {
-          const da = a.unlockedAt || "";
-          const db = b.unlockedAt || "";
-          return da === db ? 0 : (da < db ? -1 : 1) * dir;
-        }
-        default:
-          return (a.displayOrder - b.displayOrder) * dir;
-      }
-    });
-
-    return rows;
+    // Places rank against the whole set, so a filter hiding a dungeon's first
+    // achievement does not move the dungeon.
+    return A.sortAchievements(rows, all, root.effectiveSort, root.ascending, HudState.hardcore);
   }
 
   /**

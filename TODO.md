@@ -55,6 +55,28 @@ confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-o
 
 ---
 
+## Fourth batch — agreed 2026-10-18 (evening)
+
+Ten proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
+Order: foundations first, so every later contract change is checked.
+
+- [x] **1. Contract test and tested panel logic** (#7, #6). `src/contract.test.ts`
+  checks every `data.X` / `live.X` the panel reads against what the daemon
+  writes, every singleton member and every module call. The panel's own rules
+  moved to `shell/logic/*.mjs`, run by Node and by Quickshell alike. It found two
+  bugs on the way: unknown rarities floated to the top of a descending sort, and
+  a running clock printed `0:60.00`. Quickshell 0.3.2 does not hot-reload an
+  `.mjs`; `shell.qml` now watches them. See `docs/panel.md#logic-outside-qml`.
+- [ ] **2. Deferred fetches factored** (#8) — `runOwed` for standings and placement.
+- [ ] **3. Set revision detection** (#2).
+- [ ] **4. Subsets** (#1) — `r=achievementsets`, bonus sets on the panel.
+- [ ] **5. Hardcore followed live from the log** (#3).
+- [ ] **6. Achievement of the week** (#4).
+- [ ] **7. French console legend** (#5) — "Beaten / Mastered" and the rest.
+- [ ] **8. Scenario harness** (#9) — `scripts/scenario.ts`, synthetic fixtures.
+- [ ] **9. KDE shortcut for the dashboard** (#10). `qs ipc -p <shell.qml> call
+  dashboard toggle` verified on 2026-10-18.
+
 ## Open — 2026-10-18
 
 - [x] **Test sittings in `history.db`** — removed by the user on 2026-10-18 (with a

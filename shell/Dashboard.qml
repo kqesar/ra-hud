@@ -1,5 +1,6 @@
 import Quickshell
 import QtQuick
+import "logic/achievements.mjs" as A
 
 /**
  * The on-demand dashboard: what the bars cannot carry in 291 pixels.
@@ -35,28 +36,7 @@ FloatingWindow {
    * Missing achievements grouped by their first place, places in the order the
    * set first reaches them -- the same rule as the bar's "Lieu" sort.
    */
-  readonly property var groups: {
-    const all = HudState.achievements;
-    const rank = {};
-    for (const a of all) {
-      const p = a.places && a.places.length > 0 ? a.places[0] : "";
-      if (rank[p] === undefined || a.displayOrder < rank[p]) rank[p] = a.displayOrder;
-    }
-    const byPlace = {};
-    for (const a of all) {
-      if (window.earned(a)) continue;
-      const p = a.places && a.places.length > 0 ? a.places[0] : "";
-      (byPlace[p] = byPlace[p] || []).push(a);
-    }
-    return Object.keys(byPlace)
-      // Bound to no place sinks below every place.
-      .sort((x, y) => (x === "" ? 1 : y === "" ? -1 : rank[x] - rank[y]))
-      .map(p => ({
-        place: p,
-        rows: byPlace[p].sort((a, b) => a.displayOrder - b.displayOrder),
-        total: all.filter(a => (a.places && a.places.length > 0 ? a.places[0] : "") === p).length,
-      }));
-  }
+  readonly property var groups: A.groupByPlace(HudState.achievements, HudState.hardcore)
 
   /** Everything the set ties to the room you are in, unearned, uncapped. */
   readonly property var hereAll: HudState.currentPlace === "" ? []

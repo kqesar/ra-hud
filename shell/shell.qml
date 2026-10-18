@@ -24,6 +24,23 @@ ShellRoot {
     function toggle(): void { Ui.toggleDashboard(); }
   }
 
+  // Quickshell reloads on a .qml save but does not watch the ES modules under
+  // logic/ (observed on 0.3.2): an edit there waited for an unrelated save.
+  // Watched here, under the switch that governs its own reload.
+  // src/contract.test.ts keeps this list in step with the directory.
+  Variants {
+    model: ["format", "achievements", "status"]
+
+    delegate: Component {
+      FileView {
+        required property string modelData
+        path: Quickshell.shellDir + "/logic/" + modelData + ".mjs"
+        watchChanges: Quickshell.watchFiles
+        onFileChanged: Quickshell.reload(false)
+      }
+    }
+  }
+
   Variants {
     model: {
       const wanted = HudState.screenName;
