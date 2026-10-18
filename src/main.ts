@@ -23,6 +23,7 @@ import {
 } from "./build-state.ts";
 import { ApiTasks, PLACEMENT_DELAY_MS, STANDINGS_DELAY_MS } from "./api-tasks.ts";
 import { BACKUP_CHECK_MS, backupIfDue } from "./backup.ts";
+import { familyOf, keepSitting, UNKNOWN_SITTING_MIN_MS } from "./family.ts";
 import { budgetLine, requestBudget, type BudgetSnapshot } from "./request-budget.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
@@ -555,11 +556,14 @@ async function suppressIfPointless(
         "showing the panel rather than hiding it on a guess",
     );
   }
-  // RA does not know this ROM: the sitting has no game, and no figure in the
-  // session log could use it. Dropped the moment rcheevos says so.
+  // RA does not know this ROM: a randomizer seed, a hack. No game id, so no
+  // per-game figure uses it, but it is an evening of play: filed under its
+  // family for the overview, and dropped at closing if it was only a test.
   if (reason === "unrecognized" && current.suppression !== "unrecognized" && history) {
-    history.discardSession();
-    log(`session not recorded: RetroAchievements does not know ${status.game}`);
+    const verdict = logTail.verdict();
+    const family = familyOf(verdict.kind === "unrecognized" ? verdict.content : null, status.game);
+    history.noteSessionFamily(family);
+    log(`unknown to RetroAchievements: ${status.game}, kept under "${family}" if it lasts`);
   }
   current.suppression = reason;
 
@@ -617,11 +621,25 @@ function lastPresence(ended: Session): string | null {
   return shown.richPresence || null;
 }
 
+/**
+ * Close the session's row in the log: kept with where it ended, or, for content
+ * RA does not know, dropped when it was too short to be anything but a test.
+ */
+function closeHistorySession(ended: Session, now: number): void {
+  if (!history) return;
+  if (!keepSitting(ended.suppression === "unrecognized", now - ended.startedAt.getTime())) {
+    history.discardSession();
+    log(`session not recorded: ${ended.key} lasted under ${UNKNOWN_SITTING_MIN_MS / 60_000} min, unknown to RetroAchievements`);
+    return;
+  }
+  history.endSession(now, lastPresence(ended));
+}
+
 function endSession(): void {
   if (!session) return;
   // Before the log closes the session: it is what the recap reads.
   recap = recapOf(session, Date.now());
-  history?.endSession(Date.now(), lastPresence(session));
+  closeHistorySession(session, Date.now());
   if (session.liveGameId !== null) live.clear();
   game.endSession(Date.now());
   session = null;
@@ -847,7 +865,8 @@ async function main(): Promise<void> {
   }
 
   live.close();
-  history?.close(Date.now(), session ? lastPresence(session) : null);
+  if (session) closeHistorySession(session, Date.now());
+  history?.close();
   releaseLock();
   log("stopped");
 }

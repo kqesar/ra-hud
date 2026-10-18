@@ -235,7 +235,7 @@ test("a revision-1 database upgrades in place and keeps its unlocks", async () =
     { achievement_id: 2192, screenshot: null },
     { achievement_id: 2282, screenshot: "/shots/Zelda-cheevo-2282.png" },
   ]);
-  assert.equal(version.v, 3);
+  assert.equal(version.v, 4);
 });
 
 test("the session's unlocks and attempted boards are there for the recap", () => {
@@ -410,5 +410,39 @@ test("the overview sums finished sittings over 7 and 30 days, per game, with RA'
   });
   assert.equal(overview.month.ms, 6_000_000);
   assert.deepEqual(overview.month.games.map((g) => g.title), ["Other Quest (USA)", "Vault Quest"], "longest first; no title, the file name");
+  history.close();
+});
+
+test("unknown content is grouped by family in the overview, and old rows get theirs on upgrade", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const path = join(await mkdtemp(join(tmpdir(), "ra-hud-history-")), "history.db");
+  const now = Date.parse("2026-10-18T20:00:00Z");
+
+  // Revision 3, with two seed sittings recorded before families existed: one
+  // under the name GET_STATUS cut at a comma.
+  const history3 = History.open(path);
+  history3.startSession({ gameId: null, system: "super_nes", game: "alttpr - Daily Challenge_ Oct 16", hardcore: true }, now - 3_600_000);
+  history3.endSession(now - 1_800_000);
+  history3.close();
+  const v3 = new DatabaseSync(path);
+  v3.exec("ALTER TABLE session DROP COLUMN family; DELETE FROM schema_version WHERE version = 4;");
+  v3.close();
+
+  const history = History.open(path); // upgrades to 4 and backfills
+  history.startSession({ gameId: null, system: "super_nes", game: "alttpr - NoGlitches-open", hardcore: true }, now - 1_000_000);
+  history.noteSessionFamily("alttpr");
+  history.endSession(now - 400_000);
+  history.startSession(SESSION, now - 300_000);
+  history.noteSessionTitle("Vault Quest");
+  history.endSession(now - 100_000);
+
+  const games = history.overview(now).week.games;
+  assert.deepEqual(games.map((g) => [g.title, g.ms]), [
+    ["alttpr · hors RA", 2_400_000],
+    ["Vault Quest", 200_000],
+  ], "both seeds under one family, whatever their file names");
   history.close();
 });

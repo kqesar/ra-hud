@@ -36,7 +36,8 @@ report a no-op instead of doubling the evening's point total.
 
 ```sql
 session(id, started_at, ended_at, game_id, system, game, hardcore,
-        last_presence, game_title)                          -- revision 3
+        last_presence, game_title,                          -- revision 3
+        family)                                             -- revision 4
 unlock (session_id, achievement_id, at, points, hardcore,  -- PK on the pair
         screenshot)                                         -- revision 2
 attempt(id, session_id, leaderboard_id, started_at, ended_at,
@@ -119,10 +120,9 @@ one subtraction.
 every game: time, distinct evenings, unlocks, points, and each game's share. It
 is memoised like the per-game figures and recomputed when a sitting opens or
 closes, when an unlock lands, or after ten minutes, since the window slides.
-Titles come from `game_title` (revision 3); older rows, and content RA never
-named, show their file name. Content RA does not know is no longer recorded at
-all (see *What it does not record*), so a randomizer's evenings do not appear
-from 2026-10-18 on; rows recorded before stay.
+Titles come from `game_title` (revision 3); older rows of known games show
+their file name. Content RA does not know is grouped by family, "alttpr · hors
+RA" (see *Content RetroAchievements does not know*).
 
 ### Across evenings
 
@@ -158,21 +158,30 @@ Cancelled attempts count as attempts. Most attempts at a boss end in a reset, an
 "your fourth try tonight" has to include them or the number describes a different
 evening than the one you had.
 
-### What it does not record
+### Content RetroAchievements does not know
 
-A ROM RetroAchievements does not know -- a randomizer seed, a hack, a bad dump
--- is not a sitting worth keeping. It has no game id, so no figure here can use
-it, and on 2026-10-18 another tool testing ALttPR seeds left three such rows in
-one afternoon. The session opens when the content loads, like any other, and
-`discardSession` deletes it the moment rcheevos' verdict says the hash is unknown
-(about a second later; see *Does RA know this ROM?* in
-[detection](detection.md)). The deletion runs in one transaction, attempts and
-unlocks first, so the foreign keys never trip; nothing can have been earned on
-such content anyway. No recap is shown when it closes either: the panel hid it
-throughout. Verified on a real seed: the daemon logged `session not recorded`
-and the table did not move.
+A randomizer seed, a hack or a prototype hashes to nothing RA knows. Such a
+sitting has no game id, so no per-game figure here uses it -- but it is an
+evening of play, and the overview counts it. When rcheevos' verdict says the
+hash is unknown (about a second after the load; see *Does RA know this ROM?* in
+[detection](detection.md)), the open session is filed under a **family**
+(`session.family`, revision 4; `src/family.ts`): the folder the ROM sits in,
+from the full path in the log (`/roms/alttpr/<seed>.sfc` → `alttpr`), else the
+name before " - ", else the whole name. Every seed is a different file; the
+family is what puts them on one line, "alttpr · hors RA", in the overview. Rows
+recorded before revision 4 got theirs by the name rule on upgrade: on the real
+log, eleven seed sittings under three different names (one cut at a comma by
+`GET_STATUS`) all became `alttpr`.
 
-A known game with an empty set is still recorded: RA knows which game it is.
+A sitting of unknown content shorter than **two minutes** is a test, not an
+evening: on 2026-10-18 another tool loading ALttPR seeds left rows of 0.8 to 1.9
+minutes. It is dropped when it closes -- `discardSession`, in one transaction,
+attempts and unlocks first -- whether the content closed or the daemon stopped.
+For a while that day every unknown sitting was dropped at the verdict; that lost
+real randomizer evenings, which is why the family came in.
+
+No recap is shown for such content: the panel hid it throughout. A known game
+with an empty set is recorded like any other game: RA knows which game it is.
 
 ### Backups
 

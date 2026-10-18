@@ -186,6 +186,15 @@ const MIGRATIONS: string[] = [
   ALTER TABLE session ADD COLUMN last_presence TEXT;
   ALTER TABLE session ADD COLUMN game_title TEXT;
   `,
+  // 4: the family of content RA does not know (a randomizer's seeds), which
+  // groups its sittings in the overview; see src/family.ts. Rows recorded
+  // before take the name before " - ", the only rule their stored name allows.
+  `
+  ALTER TABLE session ADD COLUMN family TEXT;
+  UPDATE session
+     SET family = CASE WHEN instr(game, ' - ') > 1 THEN substr(game, 1, instr(game, ' - ') - 1) ELSE game END
+   WHERE game_id IS NULL;
+  `,
 ];
 
 type SessionInfo = {
@@ -209,6 +218,7 @@ export class History {
     endSession: StatementSync;
     setLastPresence: StatementSync;
     setSessionTitle: StatementSync;
+    setSessionFamily: StatementSync;
     lastTime: StatementSync;
     finishedSince: StatementSync;
     deleteSession: StatementSync;
@@ -265,9 +275,10 @@ export class History {
       endSession: db.prepare(`UPDATE session SET ended_at = ? WHERE id = ?`),
       setLastPresence: db.prepare(`UPDATE session SET last_presence = ? WHERE id = ?`),
       setSessionTitle: db.prepare(`UPDATE session SET game_title = ? WHERE id = ? AND game_title IS NULL`),
+      setSessionFamily: db.prepare(`UPDATE session SET family = ? WHERE id = ?`),
       // Finished sittings since a moment, each with what it earned.
       finishedSince: db.prepare(
-        `SELECT s.game_id AS gameId, s.game AS game, s.game_title AS title,
+        `SELECT s.game_id AS gameId, s.game AS game, s.game_title AS title, s.family AS family,
                 s.started_at AS startedAt, s.ended_at - s.started_at AS ms,
                 (SELECT COUNT(*) FROM unlock u WHERE u.session_id = s.id) AS unlocks,
                 (SELECT COALESCE(SUM(points), 0) FROM unlock u WHERE u.session_id = s.id) AS points
@@ -445,6 +456,16 @@ export class History {
     if (this.sessionId === null || this.sessionTitled || title === "") return;
     this.statements.setSessionTitle.run(title, this.sessionId);
     this.sessionTitled = true;
+  }
+
+  /**
+   * File the open session under a family: content RA does not know, kept for
+   * the overview. See src/family.ts.
+   */
+  noteSessionFamily(family: string): void {
+    if (this.sessionId === null) return;
+    this.statements.setSessionFamily.run(family, this.sessionId);
+    this.overviewCache = null;
   }
 
   /**
@@ -675,17 +696,20 @@ export class History {
     if (this.overviewCache && now - this.overviewCache.at < 10 * 60_000) return this.overviewCache.value;
     const DAY = 24 * 60 * 60_000;
     const rows = (this.statements.finishedSince.all(now - 30 * DAY) as {
-      gameId: number | null; game: string; title: string | null; startedAt: number; ms: number; unlocks: number; points: number;
+      gameId: number | null; game: string; title: string | null; family: string | null; startedAt: number; ms: number; unlocks: number; points: number;
     }[]).map((r) => ({ ...r, startedAt: Number(r.startedAt), ms: Number(r.ms), unlocks: Number(r.unlocks), points: Number(r.points) }));
     const period = (since: number): OverviewPeriod => {
       const within = rows.filter((r) => r.startedAt >= since);
       const days = new Set(within.map((r) => new Date(r.startedAt).toDateString()));
       const byGame = new Map<string, OverviewGame>();
       for (const r of within) {
-        const key = r.gameId !== null ? `id:${r.gameId}` : `rom:${r.game}`;
-        const entry = byGame.get(key) ?? { title: r.game, ms: 0, unlocks: 0, points: 0 };
+        // Content RA does not know goes under its family ("alttpr · hors RA"):
+        // every seed is a different file, and one line per seed would bury the rest.
+        const key = r.gameId !== null ? `id:${r.gameId}` : `family:${r.family ?? r.game}`;
+        const fallback = r.gameId !== null ? r.game : `${r.family ?? r.game} · hors RA`;
+        const entry = byGame.get(key) ?? { title: fallback, ms: 0, unlocks: 0, points: 0 };
         // RA's title when a sitting of the game recorded one; the file name otherwise.
-        if (r.title) entry.title = r.title;
+        if (r.title && r.gameId !== null) entry.title = r.title;
         entry.ms += r.ms;
         entry.unlocks += r.unlocks;
         entry.points += r.points;

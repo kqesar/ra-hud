@@ -191,7 +191,7 @@ test("a ROM RetroAchievements does not know is hidden and not recorded", async (
       line("Hardcore disabled"),
   );
   await until("suppressed", (s) => s.suppressed === "unrecognized");
-  await untilLogged(`session not recorded: RetroAchievements does not know ${SEED}`);
+  await untilLogged(`unknown to RetroAchievements: ${SEED}, kept under "alttpr" if it lasts`);
 
   daemon.kill("SIGTERM");
   await new Promise((resolve) => daemon.once("exit", resolve));

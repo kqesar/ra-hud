@@ -55,6 +55,22 @@ confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-o
 
 ---
 
+## Sixth batch — agreed 2026-10-18 (evening)
+
+Six proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
+
+- [x] **1. Randomizer sittings, by family.** Unknown content is kept again,
+  filed under its folder (`alttpr`), shown as "alttpr · hors RA" in the
+  overview; under 2 min it is a test and dropped. History revision 4,
+  backfilled: 11 real seed sittings, three names, one family.
+- [ ] **2. Dev / prod separation** — `scripts/deploy.sh`, atomic `current`, rollback.
+- [ ] **3. Security alerts** — Dependabot alerts, `pnpm audit` in CI.
+- [ ] **4. e2e failure paths** — RA down, 429, RetroArch relaunched.
+- [ ] **5. Structured JSON logs** — `src/log.ts`, `pnpm logs`.
+- [ ] **6. "À faire maintenant"** — facts only, silent otherwise, 3 s stability.
+
+---
+
 ## Fifth batch — agreed 2026-10-18 (afternoon)
 
 Eight proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
