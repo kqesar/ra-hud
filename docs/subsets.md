@@ -90,6 +90,9 @@ addresses the core set already reads.
   played; clicking opens the subset's page;
 - a `LOW%` tag on each of its rows, in the neutral grey of context rather than
   state (the type's colour keeps its meaning);
+- set chips above the sort row, **Tous · Principal · LOW%**: both sets are live
+  at once, so the list holds both by default, and a rarity sort interleaves
+  them. Added after the first real session, when the mix read as a bug;
 - in the dashboard, each subset as a group of its own after the core set's
   places.
 

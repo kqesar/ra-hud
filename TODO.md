@@ -80,7 +80,9 @@ Order: foundations first, so every later contract change is checked.
   core, the sentinel asks for every set in one request, and each subset's web
   list is fetched on its own schedule. Tested for real on A Link to the Past:
   Low% 0/14 beside 74/109, 123 triggers in the same 4 spans, standings and
-  placement unaffected. Schema 19. See `docs/subsets.md`.
+  placement unaffected. Schema 19. See `docs/subsets.md`. Follow-up asked by
+  the user the same day: the core and Low% rows interleaved in a rarity sort and
+  read as a bug, so a set filter (Tous · Principal · LOW%) now narrows the list.
 - [x] **5. Hardcore followed live from the log** (#3). Lines observed on a real
   softcore launch, a switch on in Settings, a pause and a resume from the Quick
   Menu; the log outranks retroarch.cfg while its verdict describes the content.

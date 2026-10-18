@@ -18,6 +18,11 @@ Item {
    * dungeon and the full list comes back, with the choice kept for the next one.
    */
   readonly property bool placeFilter: Prefs.hereOnly && HudState.hasPlaces && HudState.currentPlace !== ""
+  /**
+   * The core set, one subset, or everything -- only on a game that has
+   * subsets, and only for a subset this game has. See `effectiveSetFilter`.
+   */
+  readonly property string setFilter: A.effectiveSetFilter(Prefs.setFilter, HudState.subsets)
   /** A place sort chosen on a set that names its places falls back to RA's order elsewhere. */
   readonly property string effectiveSort: sortKey === "place" && !HudState.hasPlaces ? "order" : sortKey
 
@@ -48,6 +53,7 @@ Item {
     if (!all || all.length === 0) return [];
 
     const rows = all.filter(a => {
+      if (!A.inSet(a, root.setFilter)) return false;
       if (root.typeFilter !== "" && a.type !== root.typeFilter) return false;
       if (root.placeFilter && a.places.indexOf(HudState.currentPlace) < 0) return false;
       if (root.filter === "missing") return !a.unlocked;
@@ -452,6 +458,34 @@ Item {
       }
     }
 
+    // Which set: the core one, or a subset, or both as RetroArch runs them.
+    // Only on a game that has subsets.
+    Row {
+      spacing: 5
+      visible: HudState.subsets.length > 0 && !HudState.syncing
+
+      Chip {
+        label: "Tous"
+        active: root.setFilter === ""
+        onClicked: Prefs.setFilter = ""
+      }
+      Chip {
+        label: "Principal"
+        active: root.setFilter === "core"
+        onClicked: Prefs.setFilter = "core"
+      }
+      Repeater {
+        model: HudState.subsets
+
+        Chip {
+          required property var modelData
+          label: modelData.title.toUpperCase()
+          active: root.setFilter === modelData.title
+          onClicked: Prefs.setFilter = modelData.title
+        }
+      }
+    }
+
     Row {
       spacing: 5
 
@@ -549,6 +583,8 @@ Item {
         return "Liste des succès non chargée.";
       if (root.visibleAchievements.length === 0) {
         if (root.typeFilter !== "") return "Aucun succès de ce type dans ce filtre.";
+        if (root.setFilter !== "")
+          return root.filter === "missing" ? "Plus rien à faire dans ce set." : "Aucun succès de ce set dans ce filtre.";
         if (root.placeFilter)
           return root.filter === "missing" ? "Plus rien à faire ici." : "Aucun succès ici dans ce filtre.";
         return root.filter === "missing"

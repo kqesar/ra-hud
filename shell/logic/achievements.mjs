@@ -19,6 +19,28 @@ export function rarityOf(a, hardcore) {
   return value === undefined ? null : value;
 }
 
+/**
+ * Whether `a` passes the set filter: "" lets everything through, "core" only
+ * the core set's rows, any other value the rows of the subset with that title.
+ */
+export function inSet(a, setFilter) {
+  if (setFilter === "") return true;
+  if (setFilter === "core") return !a.set;
+  return a.set === setFilter;
+}
+
+/**
+ * The set filter that applies to this game: the saved one while this game has
+ * the subset it names, else none. The choice is kept for the next game that
+ * has subsets, like the place filter is kept for the next dungeon; and on a
+ * game without any, "core" would only hide that a filter is on.
+ */
+export function effectiveSetFilter(setFilter, subsets) {
+  if (setFilter === "" || subsets.length === 0) return "";
+  if (setFilter === "core") return "core";
+  return subsets.some(s => s.title === setFilter) ? setFilter : "";
+}
+
 /** The place an achievement is filed under: its first one, "" for none. */
 export function firstPlace(a) {
   return a.places && a.places.length > 0 ? a.places[0] : "";

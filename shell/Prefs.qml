@@ -25,6 +25,8 @@ Singleton {
   property alias typeFilter: adapter.typeFilter
   // Only what the set ties to the place you are standing in.
   property alias hereOnly: adapter.hereOnly
+  // "" = every set, "core" = the core set, else a subset's title ("Low%").
+  property alias setFilter: adapter.setFilter
   // "order" | "points" | "rarity" | "date" | "place"
   property alias sortKey: adapter.sortKey
   // Achievements pinned as the evening's goal, as "gameId:achievementId".
@@ -60,6 +62,7 @@ Singleton {
       property string filter: "missing"
       property string typeFilter: ""
       property bool hereOnly: false
+      property string setFilter: ""
       property string sortKey: "order"
       property list<string> pinned: []
       property bool ascending: true

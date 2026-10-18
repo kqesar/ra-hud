@@ -1,6 +1,8 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { earnedInMode, groupForDashboard, placeOrder, placeTally, rarityOf, sortAchievements } from "./achievements.mjs";
+import {
+  earnedInMode, effectiveSetFilter, groupForDashboard, inSet, placeOrder, placeTally, rarityOf, sortAchievements,
+} from "./achievements.mjs";
 
 /** A minimal achievement: only what this module reads. */
 function ach(id, displayOrder, extra = {}) {
@@ -134,4 +136,21 @@ test("each subset follows the core's places as a group of its own", () => {
     [null, "", [2], 1],
     ["Low%", "", [611485, 611487], 3],
   ], "a subset's place does not pull it into the core's groups; a finished subset drops out");
+});
+
+test("the set filter keeps everything, the core set, or one subset", () => {
+  const core = ach(1, 1);
+  const low = ach(611485, 100_000, { set: "Low%" });
+  deepStrictEqual([core, low].filter(a => inSet(a, "")).map(a => a.id), [1, 611485]);
+  deepStrictEqual([core, low].filter(a => inSet(a, "core")).map(a => a.id), [1]);
+  deepStrictEqual([core, low].filter(a => inSet(a, "Low%")).map(a => a.id), [611485]);
+});
+
+test("a saved set filter applies only to a game that has that subset", () => {
+  const subsets = [{ gameId: 38565, title: "Low%" }];
+  strictEqual(effectiveSetFilter("Low%", subsets), "Low%");
+  strictEqual(effectiveSetFilter("core", subsets), "core");
+  strictEqual(effectiveSetFilter("Low%", [{ gameId: 1, title: "Bonus" }]), "", "another game's subset");
+  strictEqual(effectiveSetFilter("core", []), "", "no subset: nothing to separate");
+  strictEqual(effectiveSetFilter("", subsets), "");
 });

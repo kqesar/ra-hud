@@ -66,12 +66,19 @@ pointer input, so clicks and wheel scrolling still work.
 - an **Ici** chip beside the type chips, while the player stands in a named
   place: the list narrows to what the set ties to it. Each row ends with its
   place, which is the part that elides when the line runs short. See *Places,
-  everywhere* in `radars.md`.
+  everywhere* in `radars.md`;
+- set chips, **Tous · Principal · LOW%**, only on a game with subsets. RetroArch
+  runs a game's core set and its subsets at once, so the list holds both, and in
+  a rarity or points sort they interleave; one click narrows it to one set. The
+  choice is kept for the next game that has that subset and ignored on the
+  others (`effectiveSetFilter` in `shell/logic/achievements.mjs`). See
+  [subsets](subsets.md).
 
 The direction toggle used to be a control of its own on a fourth row. Clicking
 the already selected sort key to flip it is the same two states in one control,
 and the row it frees pays for the type filter: the block is three rows now, as it
-was before the filter existed.
+was before the filter existed -- four on a game with subsets, the only case where
+the set row has anything to choose.
 
 **Right-clicking** a row of the list pins it as the evening's goal: an
 **OBJECTIF** block heads the left bar with the pinned achievements not yet
