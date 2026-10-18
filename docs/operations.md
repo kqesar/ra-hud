@@ -1,0 +1,266 @@
+# Operations
+
+Part of the [architecture docs](README.md): configuration, security, failure handling, known limits, day-to-day commands.
+
+## Single instance
+
+Two daemons writing the same state file interleave their writes; the panel then
+flickers between two views or reads a half-updated shape. `src/lock.ts` binds an
+abstract-namespace UNIX socket: no filesystem presence, so it cannot be left
+stale by `kill -9`, and the kernel releases it the instant the process dies. A
+second instance exits immediately with a clear message.
+
+## A failing tick is logged, not fatal
+
+An exception escaping one 250 ms tick is caught in the main loop, logged with
+its stack, and the next tick runs as usual. Letting it through would have
+systemd restart the daemon ten seconds later — a blank panel meanwhile, and the
+session log cut in two. Retrying is safe because every job re-derives what it
+needs on its own cadence. The same error repeating is logged once a minute, so a
+persistent fault cannot fill the journal at four lines a second.
+
+## Configuration
+
+| Variable | Default | Notes |
+|---|---|---|
+| `RA_USERNAME` | — | required |
+| `RA_API_KEY` | — | required; secret, see below |
+| `RA_POLL_INTERVAL_MS` | `60000` | summary cadence and game-set backstop; minimum 30000 |
+| `RA_SENTINEL_INTERVAL_MS` | `15000` | cheap counter poll while playing; minimum 5000 |
+| `RA_LOG_TAIL` | `true` | follow RetroArch's log for instant unlocks |
+| `RA_RETROARCH_LOG` | unset | explicit log file; otherwise derived from `retroarch.cfg` |
+| `RA_RECENT_COUNT` | `5` | unlocks shown in the right bar |
+| `RA_STATE_PATH` | `$XDG_STATE_HOME/ra-hud/state.json` | the slow half |
+| `RA_LIVE_PATH` | `live.json` beside `RA_STATE_PATH` | the fast half |
+| `RA_COMMAND_PORT` | `55355` | RetroArch's `network_cmd_port` |
+| `RA_RP_FRESHNESS_MS` | `300000` | fallback detection window |
+| `RA_MEMORY_INTERVAL_MS` | `250` | emulated-RAM read cadence; minimum 100 |
+| `RA_LOCAL_RICH_PRESENCE` | `true` | compute rich presence locally instead of reading RA's stale copy |
+| `RA_TRACKERS` | `true` | measured-achievement progress trackers |
+| `RA_TRACKER_MAX` | `6` | how many trackers, and how many challenge indicators, the bar has room for |
+| `RA_CHALLENGES` | `true` | challenge indicators (best-effort; see above) |
+| `RA_LEADERBOARDS` | `true` | leaderboard attempt timers |
+| `RA_MEDIA_CACHE` | `true` | cache RA artwork on disk, serve `file://` |
+| `RA_MEDIA_CACHE_DIR` | `$XDG_CACHE_HOME/ra-hud/media` | safe to delete |
+| `RA_PATCH_CACHE_DIR` | `$XDG_CACHE_HOME/ra-hud/patch` | achievement logic cache, one file per game |
+| `RA_PROXIMITY` | `false` | proximity radar; off until you have read your own span figures |
+| `RA_PROXIMITY_MAX_UNMET` | `1` | the noise dial; 1 means "one condition away" and nothing else |
+| `RA_HERE` | `true` | list what is playable in the current place |
+| `RA_HERE_MAX` | `5` | rows of it the bar has room for |
+| `RA_PROXIMITY_MAX` | `3` | how many radar rows the bar has room for |
+| `RA_MEMORY_BUDGET_BYTES` | `16384` | ceiling on bytes read from emulated RAM per poll |
+| `RA_MEMORY_CONCURRENCY` | `8` | memory requests in flight at once; 1 restores the old sequential read |
+| `RA_LIVE_STATS_MS` | `60000` | how often the live layer logs what it costs; `0` disables |
+| `RA_HISTORY` | `true` | local session log (attempts per boss, unlocks and points tonight) |
+| `RA_HISTORY_PATH` | `$XDG_STATE_HOME/ra-hud/history.db` | holds no secret |
+| `RA_HUD_SCREEN` | unset | panel-side; e.g. `DP-2`. Unset = every screen |
+| `RA_HUD_ASPECT` | `1.3333` | panel-side; content aspect ratio |
+
+The panel also persists its own filter/sort choices to
+`~/.local/state/ra-hud/panel-prefs.json`; delete the file to reset them.
+
+Daemon variables live in `~/.config/ra-hud/env` (mode 600, holds the key).
+Panel variables live in `~/.config/ra-hud/panel.env` — a separate file on
+purpose: the Quickshell process must never receive the API key.
+
+## Security
+
+The RA web API key travels as a **query parameter** (`y=…`). That makes any log
+line containing a request URL a credential leak into `journalctl`.
+
+- `redactUrl()` in `src/ra-api.ts` is mandatory on every URL that reaches a log.
+  It strips `t` and `p` alongside `y`, so a hand-built Connect URL cannot leak
+  either.
+- Config errors print failing key *names*, never values.
+- The key lives in `~/.config/ra-hud/env`, mode 600, injected by systemd's
+  `EnvironmentFile`. It is never in the repo; `.env.example` carries fake values
+  and `.gitignore` covers `.env` and `env`.
+- The unit runs with `ProtectSystem=strict`, `ProtectHome=read-only` and two
+  `ReadWritePaths` entries: the daemon can write its state file and its patch
+  cache, and nothing else.
+
+`retroarch.cfg` holds a **second** credential, `cheevos_token`, which the live
+layer needs for the Connect API. It is read into memory, sent only in a POST
+body, and never logged, never written to a state file, never written to the patch
+cache. Verify the same way:
+
+```bash
+journalctl --user -u ra-hud.service | grep -c "$(grep cheevos_token retroarch.cfg | cut -d\" -f2)"
+```
+
+Verify with:
+
+```bash
+journalctl --user -u ra-hud.service | grep -c "$RA_API_KEY"   # must print 0
+```
+
+### RetroArch's command interface is unauthenticated and world-reachable
+
+`network_cmd_enable = "true"` is required for exact menu/game detection, but
+RetroArch binds it to **all interfaces**, not loopback:
+
+```
+$ ss -lunp | grep 55355
+UNCONN 0 0 0.0.0.0:55355 0.0.0.0:*   users:(("AppRun",pid=…))
+```
+
+There is no authentication. Anyone who can reach the machine on UDP 55355 can
+send `QUIT`, `LOAD_STATE`, `RESET` and the rest. On a trusted home LAN the
+practical risk is low; it is still an open remote-control surface that did not
+exist before, and it should be firewalled to loopback:
+
+```bash
+sudo firewall-cmd --permanent --add-rich-rule=\
+  'rule family=ipv4 source address=127.0.0.1 port port=55355 protocol=udp accept'
+sudo firewall-cmd --permanent --add-rich-rule=\
+  'rule family=ipv4 port port=55355 protocol=udp drop'
+sudo firewall-cmd --reload
+```
+
+On the machine this was built on, none of that is needed: `ufw` is active with
+a default **deny (incoming)** policy and allows only KDE Connect, which already
+keeps 55355 off the network (`sudo ufw status verbose`, checked 2026-10-18). The
+`firewall-cmd` recipe above is for systems running firewalld instead.
+
+If you would rather not open the port at all, leave `network_cmd_enable` off and
+accept the slower rich-presence fallback: menu/game detection then reacts in
+minutes instead of two seconds. `RA_RP_FRESHNESS_MS` tunes that trade-off.
+
+## Known limits
+
+- **Rich presence falls back to a ~3-minute lag** whenever the local evaluator
+  cannot run: no Connect token, no network on first load of a game, a core that
+  will not answer a memory read, a script using a refused construct, or the
+  server oracle having demoted us. `richPresenceSource` in `live.json` says
+  which of the two is on screen.
+- **The panel needs network.** Offline, it shows the last known state marked
+  `stale`.
+- **Hardcore lags a mid-session toggle.** The mode comes from `retroarch.cfg`,
+  which RetroArch only rewrites on exit; see *Hardcore vs softcore*. Without a
+  readable config the daemon falls back to inferring it from unlock counts, which
+  calls a freshly started hardcore run softcore until its first unlock.
+- **Library breakdown is capped at 500 games.** `API_GetUserCompletionProgress`
+  is paginated and only the first page is fetched; beyond that the per-console
+  counts would under-report. Deliberate: this is a HUD, not a library browser.
+- **An unknown ROM needs the log tap.** Without `log_to_file`, nothing says RA
+  does not know the ROM: the panel sits on its syncing placeholder for the whole
+  sitting, polling the summary every 3 s, as it always did. See *Content
+  RetroAchievements has nothing for*.
+- **An empty set is only known through RA.** `no-achievements` lands once RA's
+  set for the session's game has arrived: right after rcheevos' identification
+  with the log tap, otherwise once `syncing` clears, ~5 s after load — and then
+  it relies on RA registering a session for a game with no achievement. A set
+  made only of leaderboards is hidden too.
+- **`cheevos_enable` is read from the file**, which RetroArch rewrites on exit
+  only: switching achievements off in the menu takes effect at the next launch.
+  Switching them on is seen at once, through rcheevos' own verdict.
+- **Roman numerals defeat the sequel guard.** Title matching compares digits, so
+  "Final Fantasy IV" and "Final Fantasy II" are not told apart. Harmless in
+  practice — the mismatch only delays clearing the `syncing` placeholder until
+  RA's own data catches up — and moot with the log tap, where rcheevos' id
+  replaces the title match.
+- **The payload path has no server rich presence.** Between rcheevos'
+  identification and the summary catching up, the rich-presence line shows only
+  what the local evaluator computes; with `RA_LOCAL_RICH_PRESENCE=false`, or a
+  game without a script, it stays hidden until the next summary poll (≤60 s).
+- **Measured progress is limited to stateless achievements.** Anything rcheevos
+  counts frame by frame ("collect 100 rupees") is refused rather than shown
+  wrong; on ALttP that is 1 of 16, but on Donkey Kong Country it is 11 of 14 --
+  coverage is a property of how a set was authored. See the table under
+  *Reading emulated RAM*.
+- **Challenge indicators are best-effort**, unlike everything else here. They can
+  appear late, and one whose failure condition is true for a single frame can
+  linger. `RA_MEMORY_INTERVAL_MS` trades CPU for fidelity on both counts.
+- **The proximity radar is limited by how well a set was mapped.** Conditions are
+  named from RA's code notes, written by hand per address; coverage was 86 % on A
+  Link to the Past and will be lower on a less-loved set. A row whose conditions
+  cannot all be named is not shown, so a poorly mapped game yields a quiet radar
+  rather than an unreadable one. It is also off by default, and its two noise
+  filters are heuristics that want tuning — see *The proximity radar*.
+- **The session log starts when the daemon does.** History is keyed to sessions
+  the daemon observed; a game played while it was stopped is not in it, and
+  nothing can reconstruct that afterwards. Restarting the daemon mid-game starts
+  a new session rather than resuming the old one.
+- **Pointer chains are followed to a bounded depth.** `readIndirect` stops after
+  `MAX_INDIRECT_ROUNDS` (3) extra read rounds. A condition behind a deeper chain
+  stays unread, and its item drops out for that poll rather than reading an
+  address it could not resolve. See *`AddAddress`: reading through a pointer*.
+- **A running leaderboard timer is an anchored wall clock**, not a frame count.
+  It is exact at both ends — start, cancel and the submitted value all come from
+  RetroArch's log — but drifts in between if the emulator runs off-speed. Such a
+  figure is drawn with a leading `~`.
+- **The address space is verified on SNES only.** `READ_CORE_RAM` routes through
+  rcheevos' translation, so it should hold generally, but only snes9x has been
+  confirmed. The rich-presence oracle is the guard: persistent disagreement with
+  the server disables local evaluation instead of showing a wrong string.
+- **No per-achievement "primed" state.** RetroArch's challenge indicators know
+  which achievement is about to trigger; that is an `rc_client` event, exposed
+  neither by the web API nor by the log, and unlike measured progress it is not
+  recoverable from RAM without tracking hit counts. Worth leaving enabled in
+  RetroArch. Its position is set by `cheevos_appearance_anchor` (`0`–`5`, in the
+  order top-left, top-centre, top-right, bottom-left, bottom-centre,
+  bottom-right) plus `cheevos_appearance_padding_*` once
+  `cheevos_appearance_padding_auto` is off. Note that a single anchor drives both
+  the notifications and the leaderboard trackers, which RetroArch places mirrored
+  from it — so moving one moves the other.
+- **Multi-monitor**: with `RA_HUD_SCREEN` unset the bars are drawn on every
+  screen. Set it to the output RetroArch uses — `video_monitor_index = "2"` in
+  retroarch.cfg corresponds to `DP-2` on this setup; confirm with
+  `kscreen-doctor -o` and a screenshot rather than assuming the indices line up.
+- **Locked badge art**: RA serves the unlocked badge through this endpoint, so
+  locked achievements reuse it at reduced opacity rather than showing the true
+  greyed-out artwork.
+- **Memory**: measured, not estimated — the daemon sits at ~129 MB with a game's
+  definitions compiled (~63 MB idle) and the Quickshell panel at ~119-134 MB
+  (Qt6 plus decoded badge images), so roughly 250 MB together. That is fine on a desktop; it would not be on the 2 GB VPS
+  envelope used elsewhere in these projects.
+- **CPU**: **0.20 % of one core measured over 40 s idle** with RetroArch closed,
+  unchanged by the live layer — every RAM read is gated on a game being loaded
+  and unpaused, so an idle daemon does none. With RetroArch closed the presence
+  check falls through to scanning `/proc` every 15 s, which is what that figure
+  mostly is; see "The cost of asking, every two seconds". The 250 ms dispatch
+  loop itself is a few `Date.now()` comparisons plus one `stat` and does not
+  register. The in-game figure is dominated by the memory job rather than by the
+  loop. **Measured at 0.57 % of one core with a game loaded**, against 0.07 %
+  before the live layer existed: four UDP round trips every 250 ms, carrying
+  ~3.4 KB. The span planner is what keeps that at four rather than seventeen --
+  see `MERGE_GAP` in `src/core-memory.ts`.
+
+## Operations
+
+Both units start with the **graphical session**, not at machine boot: user units
+need a login unless lingering is enabled, and a panel has nothing to draw on
+before then. After logging in there is nothing to launch by hand — start a game
+and the HUD appears.
+
+```bash
+# prerequisites
+sudo pacman -S --needed quickshell
+# RetroArch: set network_cmd_enable = "true" (see the security note above)
+
+# install / re-install the systemd --user units (re-run after a Node upgrade:
+# the node path comes from nvm and carries the version number; the version is
+# the one .nvmrc pins, whatever node the calling shell has active)
+./scripts/install-service.sh
+systemctl --user enable --now ra-hud.service ra-hud-panel.service
+
+# development, with hot reload on both halves
+pnpm dev                      # tsx watch on the daemon
+qs -p shell/shell.qml         # Quickshell reloads QML on save
+
+# inspect
+systemctl --user status ra-hud.service
+journalctl --user -u ra-hud.service -f
+cat ~/.local/state/ra-hud/state.json     # slow half: identity, set, library
+cat ~/.local/state/ra-hud/live.json      # fast half: RAM-derived rows
+
+# confirm the live payload shape after an RA API change
+pnpm probe | less
+
+# check the local evaluator against rcheevos, on the game you are playing
+pnpm verify:live
+```
+
+Production runs the daemon on Node's native TypeScript stripping, so there is
+no build step and no `tsx` at runtime; `tsx` is a dev dependency for watch mode
+only.

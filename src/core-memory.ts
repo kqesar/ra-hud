@@ -1,7 +1,7 @@
 /**
  * Reading emulated RAM through RetroArch's UDP command interface.
  *
- * `docs/architecture.md` used to state this was impossible. It is not, but the
+ * An earlier revision of the docs stated this was impossible. It is not, but the
  * detail matters: RetroArch offers two commands and they are not interchangeable.
  *
  *   READ_CORE_MEMORY <hexaddr> <n>   the modern one, needs the core to publish a

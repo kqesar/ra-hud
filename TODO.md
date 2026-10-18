@@ -37,7 +37,7 @@ Three causes, the third not in the original diagnosis:
    same change as 2.
 
 `ORACLE_STRIKES` stays at 3. Three new tests in `src/live.test.ts`, each
-confirmed to fail on the old code. Docs: `docs/architecture.md#the-server-as-an-oracle`.
+confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-oracle`.
 
 - [x] **Reset mid-session: the evaluator survives.** Verified 2026-10-18 on A
   Link to the Past (game 355): two core resets in RetroArch's log over a
@@ -88,7 +88,7 @@ decides whether all 109 triggers are compiled rather than the 29 carrying a
 `Trigger` condition.
 
 Files: `src/live.ts` (merge inside `hereList`), `shell/GamePanel.qml` (delete the
-block), `src/config.ts`, `docs/architecture.md`.
+block), `src/config.ts`, `docs/radars.md`.
 
 ### 2. A — Place data, everywhere  *(medium)*
 
@@ -273,7 +273,7 @@ Plan: `~/.claude/plans/noble-mapping-journal.md`.
 - [x] **I — Missable radar.** `src/missables.ts` + `src/missables.test.ts`,
   `fetchGameProgression` in `src/ra-api.ts`, wiring in `src/main.ts`, the
   `SANS RETOUR` block in `shell/GamePanel.qml`, docs in
-  `docs/architecture.md#the-missable-radar`. Schema bumped 6 → 7.
+  `docs/radars.md#the-missable-radar`. Schema bumped 6 → 7.
 
 - [x] **G — Local session memory.** `src/history.ts` + `src/history.test.ts`.
   `node:sqlite` was verified to run under a bare `node src/main.ts` on Node
@@ -288,7 +288,7 @@ Plan: `~/.claude/plans/noble-mapping-journal.md`.
   `shell/TrackerRow.qml` (a `Row` of thin `Rectangle`s) and a session line in
   `shell/GamePanel.qml`, whose clock ticks locally off `startedAt` for the same
   reason the leaderboard timers do. Docs:
-  `docs/architecture.md#local-session-memory`.
+  `docs/history.md#local-session-memory`.
 
 - [x] **H — Proximity radar.** `src/proximity.ts` + `src/proximity.test.ts`.
   - Step 1: instrumentation is in place (`RA_LIVE_STATS_MS`) — the daemon logs
@@ -309,7 +309,7 @@ Plan: `~/.claude/plans/noble-mapping-journal.md`.
     row leads with "1 condition" and carries RA's raw expressions on hover,
     which is the most that exists (RA publishes no naming for RAM addresses).
   - **Off by default** (`RA_PROXIMITY=false`) — see "Still to verify" below.
-  - Docs: `docs/architecture.md#the-proximity-radar`.
+  - Docs: `docs/radars.md#the-proximity-radar`.
 
 - [x] **`writeCachedPatch` no longer swallows its errors** (`src/ra-connect.ts`).
   It throws and `src/live.ts` logs the reason, matching `writeCachedProgression`.

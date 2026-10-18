@@ -1,0 +1,98 @@
+# The panel
+
+Part of the [architecture docs](README.md): rendering, interaction, bar geometry.
+
+## Rendering: why the overlay layer
+
+The requirement was a **centred** game with **both** black bars used. That rules
+out the naive approach of running RetroArch in a borderless window offset to one
+side with a normal window in the gap.
+
+`wlr-layer-shell` defines stacking layers independent of the normal window
+stack. A surface on the `overlay` layer draws above everything, including a
+fullscreen window, so RetroArch keeps exclusive fullscreen — no compromise on
+VRR or latency — and the panel paints on top of the bars.
+
+**This was verified, not assumed.** On KWin 6.7.4 (Plasma 6.7.4, Wayland), a
+probe panel on the `overlay` layer stayed visible above RetroArch in both
+`video_windowed_fullscreen = true` and `false`.
+
+Two properties matter as much as the layer:
+
+- `exclusionMode: ExclusionMode.Ignore` — without it the panel reserves screen
+  space, which shrinks the usable area and can push RetroArch's surface
+  off-centre, moving the very bars we are drawing into.
+- `WlrKeyboardFocus.None` — the panel must never take keyboard or controller
+  input away from the game.
+
+### Fallback, if a future KWin stops honouring this
+
+Set `video_windowed_fullscreen = "true"` and run RetroArch as a centred
+borderless window, then replace `PanelWindow` with plain windows pinned by KWin
+window rules (position + keep-above + no focus). The QML content components are
+unchanged; only the window type differs.
+
+## Interaction
+
+The panel is clickable, and deliberately **pointer-only**:
+`WlrKeyboardFocus.None` means keyboard and controller input always reach the
+game, never the HUD. Layer-shell keyboard interactivity is independent of
+pointer input, so clicks and wheel scrolling still work.
+
+- each row is badged with its RA type — *Progression*, *Manquable*, *Victoire*
+  (RA's `win_condition`, shortened to fit the bar). RA renders these markers
+  monochrome and leans on icon shapes; at 10 px in peripheral vision only colour
+  survives, so each type carries a hue instead: blue for the critical path, red
+  for losable, green for the win condition;
+- an **EN COURS** block under the rich presence card carries what RetroArch would
+  be drawing in the corner the right bar now covers: running leaderboard timers
+  first, then measured progress closest-to-done first. It hides itself when there
+  is nothing in progress, and a `~` marks a figure that is an anchored clock
+  rather than a reading;
+- a tracker row opens its achievement's RA page; a timer row is not a link,
+  because a leaderboard page mid-attempt is not what anyone wants;
+- clicking the box art or the game title opens the game's RA page;
+- clicking any achievement row opens that achievement's RA page;
+- hovering a row reveals its description;
+- filter chips: missing / unlocked / all — missing is the default, since that is
+  the list you actually act on while playing;
+- type chips: progression / missable / win condition, wearing the same colours as
+  the row badges so they double as the list's legend. Clicking the active one
+  clears the filter, which is why there is no *all* chip;
+- sort chips: RA display order, points, rarity, unlock date. The rarity sort
+  reads the same per-mode figure the row prints, so switching modes reorders the
+  list consistently with its labels.
+
+The direction toggle used to be a control of its own on a fourth row. Clicking
+the already selected sort key to flip it is the same two states in one control,
+and the row it frees pays for the type filter: the block is three rows now, as it
+was before the filter existed.
+
+Links open through `xdg-open`, launched with `Quickshell.execDetached`.
+
+Filter and sort choices persist across restarts via `shell/Prefs.qml`, a
+`FileView` + `JsonAdapter` bound to `~/.local/state/ra-hud/panel-prefs.json`.
+They live in the state directory rather than the config directory on purpose:
+they are clicked, not hand-edited, and losing the file must be harmless — it is
+recreated with defaults on first run.
+
+Filtering and sorting are chip-driven rather than typed, on purpose: a text
+field would require taking keyboard focus, which is exactly what the panel must
+never do mid-game.
+
+The achievement list is a `ListView`, so delegates are recycled and only the
+badges of visible rows are ever downloaded — the list is routinely 100+ entries.
+
+## Bar geometry
+
+The bar width is derived, never hardcoded:
+
+```
+barWidth = (screen.width - screen.height * contentAspect) / 2
+```
+
+This matters more than it looks on a scaled display. The target monitors are
+3840×2160 physical but **2328×1310 logical** at ~165 % scale, and Quickshell
+works in logical pixels. The formula yields 291 logical px — exactly the 480
+physical px of the pillarbox — and keeps working if the scale, the resolution or
+the core's aspect ratio changes.

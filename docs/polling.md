@@ -1,0 +1,106 @@
+# Polling policy
+
+Part of the [architecture docs](README.md): how the RA request budget is spent, and validation at the boundaries.
+
+## Polling policy: spend the budget where things change
+
+RA publishes no rate limit and sends no `Retry-After`, so the ceiling is unknown
+and the posture is deliberately conservative. The guiding rule is not "poll
+slowly" but **spend requests where information actually changes**, and make the
+expensive ones rare.
+
+Different data has different ceilings:
+
+- **Rich presence** is uploaded by RetroArch roughly every two minutes. Polling
+  it faster returns the same string over and over, so the summary stays at 60 s.
+- **Unlock counters** change the instant the player earns something. That is
+  worth asking about often — but only through the smallest call available
+  (`API_GetUserProgress`, a few hundred bytes for one game).
+- **The achievement set** is large and only changes when the counters do, so it
+  is fetched on demand instead of on a clock.
+
+Five reductions keep this honest:
+
+- **Gating.** No poll at all while RetroArch is absent or in the menus, and the
+  sentinel is silent while the game is paused — nothing can move, so asking is
+  pure noise. The memory read is gated identically.
+- **On-demand escalation.** The expensive call fires on a real signal (local
+  unlock, counters moved, game changed), with a 60 s backstop.
+- **Bursting.** Unlocks arrive in clusters, so any unlock tightens the sentinel
+  to 5 s for one minute, then it relaxes on its own.
+- **Fingerprinting.** Each state file is rewritten only when a field the panel
+  actually shows *in that file* has changed, so an unchanged tick costs zero disk
+  writes and zero QML repaints — and a change confined to one half never drags
+  the other along. See *The state contract: two files*.
+- **Backoff.** Failures double the delay on *all three* API schedules together —
+  a failure means RA is unreachable, not that one endpoint is unhappy, and
+  letting each retry independently would multiply traffic against a server that
+  is already struggling. Capped at 10 minutes; the panel keeps showing the last
+  good values flagged `stale` rather than blanking.
+
+### 429 is a signal, not a blip
+
+RA publishes no rate limit and sends no `Retry-After`, but it *does* throttle
+readily: a handful of daemon restarts inside a few minutes was enough to earn
+HTTP 429 on `API_GetGameProgression` during development. Retrying that on the
+ordinary backoff curve — which starts at one poll interval — is how a brief
+throttle becomes a sustained one, so `RaApiError` carries the status code and a
+429 gets a five-minute floor regardless of how few failures preceded it.
+
+Bursts count too. A game load fires up to seven requests within half a second —
+the summary (with the console icons and the library breakdown when those are
+due), the counters, the set, the medians when uncached, and the two standings
+calls. The standings, last in that burst, drew a 429 three times in one week,
+each at a session start; they now wait 10 s (see *Standings*), which spreads the
+load over two moments without delaying anything the panel shows first.
+
+The practical consequence for anything added from here: **caching is mandatory,
+not an optimisation.** Both on-disk caches (the Connect patch, the progression
+medians) exist for that reason, and the failure to write either one is logged
+rather than swallowed — a silent `catch` on the patch cache hid an unwritable
+directory for several commits, during which the daemon refetched the logic from
+RA on every restart.
+
+The floor on `RA_SENTINEL_INTERVAL_MS` (5 s, enforced by the schema) exists so
+that no configuration can turn this into something aggressive by accident.
+
+The memory read is not RA traffic at all — it is local UDP to RetroArch — but it
+has its own budget, and it is the stricter one: every request is serviced on
+RetroArch's main loop, so the cost lands on the player's frame timing rather than
+on somebody else's server. Hence the address planner, the 16 KB per-poll cap, the
+bound on how many requests may be in flight at once, and the 100 ms floor on
+`RA_MEMORY_INTERVAL_MS`. `RA_LIVE_STATS_MS` reports what that actually costs on
+your set — read time, evaluation time, spans and bytes per poll — so the budget
+can be adjusted from measurements rather than from guesses.
+
+The Connect API is spent once per game and cached on disk, which is strictly
+lighter than RetroArch's own behaviour: it makes the identical request at every
+game load, uncached.
+
+## Validation at the boundaries
+
+Two untrusted inputs cross into the process, and both are parsed with Zod:
+
+1. **The environment.** Parsed at boot with `parse`; invalid config exits
+   immediately. A daemon that starts on a broken config and fails silently two
+   hours into a session is worse than one that refuses to start.
+2. **The API response.** Parsed with `safeParse` on every poll.
+
+This is not ceremony. Two real shape mismatches were caught the first time the
+schema met a live payload:
+
+- the docs describe `HardcoreMode` on a recent achievement; the API actually
+  sends `HardcoreAchieved`, and `BadgeURL` does not exist at all — only
+  `BadgeName`, from which the CDN path is derived;
+- `Type` is documented as a string but is `null` for most achievements;
+- `Awarded` and `RecentAchievements` are objects keyed by id when populated and
+  an empty **array** when not. RA's backend is PHP, and `json_encode` serialises
+  an empty associative array as `[]`. `phpMap()` in `src/ra-api.ts` normalises
+  both forms; without it the daemon broke the first time a game had no unlocks.
+
+A `response as UserSummary` cast would have compiled cleanly and produced a
+panel showing `undefined` and `NaN`. TypeScript is erased at build time; it
+cannot check anything that arrives at runtime.
+
+The schemas are deliberately `.loose()` and null-tolerant: fields RA *adds* must
+never break us, while a field that disappears or changes type still fails loudly.

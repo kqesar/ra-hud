@@ -1,6 +1,6 @@
 [Unit]
 Description=ra-hud - RetroAchievements pillarbox HUD daemon
-Documentation=file://@PROJECT@/docs/architecture.md
+Documentation=file://@PROJECT@/docs/README.md
 After=network-online.target
 Wants=network-online.target
 

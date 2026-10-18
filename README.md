@@ -16,7 +16,7 @@ publishes how long the median player takes to unlock each achievement, which is
 enough to place you on that clock and flag the missables most players already had
 by the point you have reached. It is a pace estimate, not proof the run has lost
 them, and the panel says so — see
-[docs/architecture.md](docs/architecture.md#the-missable-radar).
+[docs/radars.md](docs/radars.md#the-missable-radar).
 
 It keeps a local memory of the sitting, which neither `state.json` nor
 RetroAchievements does: how many times you have attempted a leaderboard tonight,
@@ -24,7 +24,7 @@ your best and median of the evening as a sparkline next to the running clock, an
 what the session has earned so far. It lives in a SQLite file at
 `~/.local/state/ra-hud/history.db`, holds no secret, and is written entirely from
 signals the daemon already receives — see
-[docs/architecture.md](docs/architecture.md#local-session-memory).
+[docs/history.md](docs/history.md#local-session-memory).
 
 It also answers the question the missable radar cannot: **what can I do here?**
 Walk into a dungeon and the panel lists the achievements that set ties to that
@@ -33,7 +33,7 @@ the set author's own name for the place. It works that out from the set itself,
 with no per-game configuration, and reads no memory the panel was not already
 reading. When it cannot identify where you are, it says nothing rather than
 guessing — see
-[docs/architecture.md](docs/architecture.md#what-is-playable-here).
+[docs/radars.md](docs/radars.md#what-is-playable-here).
 
 An optional proximity radar lists the achievements you are one condition away
 from, by compiling every trigger in the set rather than only the ones RetroArch
@@ -42,7 +42,7 @@ in the set author's own words ("Bombs possessed ↑"), by resolving the addresse
 against RetroAchievements' code notes. A condition it cannot name is not shown at
 all. It is off by default (`RA_PROXIMITY`) while its noise filters are tuned
 against real sessions — see
-[docs/architecture.md](docs/architecture.md#the-proximity-radar).
+[docs/radars.md](docs/radars.md#the-proximity-radar).
 
 The trigger engine reads pointer chains (`AddAddress`), which decides whether a
 set is visible at all rather than merely well covered: measured across eleven
@@ -55,13 +55,13 @@ menus — and RetroArch keeps exclusive fullscreen throughout. It also stays hid
 at no API cost, when RetroAchievements has nothing for the game: a randomizer
 seed, a hack or any ROM RA does not know, a set with no achievement, or
 achievements switched off in RetroArch — see
-[docs/architecture.md](docs/architecture.md#content-retroachievements-has-nothing-for).
+[docs/detection.md](docs/detection.md#content-retroachievements-has-nothing-for).
 
 Unlocks show up as they happen rather than on the next poll: an unlock is
 computed locally by RetroArch, so `ra-hud` follows RetroArch's own log and paints
 it immediately, then reconciles against the RA servers. Turn that off and it
 falls back to a cheap 15-second counter poll — see
-[docs/architecture.md](docs/architecture.md#instant-unlocks-reading-retroarchs-log).
+[docs/log-tap.md](docs/log-tap.md#instant-unlocks-reading-retroarchs-log).
 
 ## Requirements
 
@@ -75,7 +75,7 @@ falls back to a cheap 15-second counter poll — see
   records that version's checksum
 - A RetroAchievements account and web API key
 - RetroArch with `network_cmd_enable = "true"` (recommended — see
-  [docs/architecture.md](docs/architecture.md#retroarchs-command-interface-is-unauthenticated-and-world-reachable)
+  [docs/operations.md](docs/operations.md#retroarchs-command-interface-is-unauthenticated-and-world-reachable)
   for the security trade-off)
 - For instant unlocks, a game shown seconds sooner after load, and the panel
   hidden on ROMs RA does not know (optional): `log_to_file = "true"` and
@@ -132,5 +132,7 @@ The session log is a plain SQLite file, so `sqlite3
 
 ## Documentation
 
-[docs/architecture.md](docs/architecture.md) — data flow, the state contract,
-detection mechanisms, polling policy, security, and the layer-shell rationale.
+[docs/README.md](docs/README.md) — the overview: why this exists, data flow,
+cadences and components, with an index to one file per subject (detection,
+the log tap, emulated RAM, the radars, the session log, the state contract,
+polling, the panel, operations).

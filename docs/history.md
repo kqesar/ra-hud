@@ -1,0 +1,112 @@
+# Local session memory
+
+Part of the [architecture docs](README.md): the SQLite session log.
+
+## Local session memory
+
+The state files are a snapshot: they say what is true now and forget it a moment
+later. RetroAchievements keeps lifetime totals and a personal best. Neither can
+answer the questions a player actually asks in the middle of an evening — how
+many times have I fought this boss, am I getting faster, how much have I earned
+since I sat down.
+
+`src/history.ts` keeps that, in a SQLite database at
+`~/.local/state/ra-hud/history.db`. It is already inside the systemd unit's
+`ReadWritePaths`, and it holds no secret: ids, timestamps, points and times.
+
+### No new data source
+
+Every write is driven from a signal the daemon already receives. Nothing here
+adds a request, a poll or a file to watch.
+
+| Written | From |
+|---|---|
+| session boundaries | the `contentLoaded` transitions `src/main.ts` already detects |
+| unlocks | `UnlockEvent` off RetroArch's log, with the server payload as a backstop |
+| attempts | `LeaderboardEvent`, which brackets an attempt exactly and carries the submitted figure |
+
+The unlock backstop matters more than it looks. The log tap is optional
+(`RA_LOG_TAIL=false`, or RetroArch simply not logging to a file), and without a
+second source the session line would sit at zero for anyone in that
+configuration — a broken feature rather than a degraded one. Both paths write the
+same row, and the primary key on `(session_id, achievement_id)` makes the second
+report a no-op instead of doubling the evening's point total.
+
+### Schema
+
+```sql
+session(id, started_at, ended_at, game_id, system, game, hardcore)
+unlock (session_id, achievement_id, at, points, hardcore)   -- PK on the pair
+attempt(id, session_id, leaderboard_id, started_at, ended_at,
+        outcome, value, value_ms, formatted)
+```
+
+Times are epoch milliseconds, not ISO strings: they sort as integers, subtract
+without parsing, and the only consumer is that file.
+
+`game_id` starts null. A session begins the instant RetroArch loads content,
+which is up to a couple of minutes before RA agrees on *which* game that is —
+that lag is the whole reason `syncing` exists. Recording the id held at that
+moment would label the session with the previous game, so the column is filled in
+exactly once, later: from rcheevos' identification when the log has one, else
+once the summary has caught up. A ROM RA does not know keeps it null.
+
+`attempt` carries the value twice. `value` is RA's own figure in whatever unit
+the board uses; `value_ms` is the same figure in milliseconds, and only exists
+for a time-formatted board. A best and a median need one unit to be comparable;
+a score board contributes attempt counts and a sparkline, but no "record".
+
+### Migration discipline
+
+Forward-only, in code, one entry per revision in `MIGRATIONS`, each applied in
+its own transaction with its own version bump — an interrupted upgrade leaves the
+database on the last complete revision rather than half-way through one.
+
+**Never edit an existing entry.** A database in the field has already run it, so
+an edit changes what new installs get and nothing else, which is exactly how two
+machines end up with silently different schemas. Add an entry.
+
+### Why SQLite, and why the built-in one
+
+The read pattern is "median of the values for this leaderboard in this session",
+which is a query rather than a scan — the case a JSONL journal with in-memory
+aggregates handles worst. `node:sqlite` ships inside Node, so it costs no
+dependency, no build step and no native module to rebuild after a Node upgrade.
+
+The condition for choosing it over the JSONL fallback was that it had to run
+**under the sandboxed systemd unit with a bare `node src/main.ts` and no extra
+flag**. On Node 24.19 it does, with no experimental warning; the fallback was not
+needed. Re-verified on Node 26.12, same result.
+
+`DatabaseSync` is synchronous, which is acceptable *here* and would not be
+elsewhere. Every write is one row on a transition the player caused — a game
+loaded, an unlock, an attempt ending — and never anything on the 250 ms poll
+loop. `journal_mode = WAL` and `synchronous = NORMAL` trade an fsync per commit
+for one per checkpoint; the worst case is losing the last few seconds of a
+session log to a power cut, which is the right trade for a file whose entire
+content is a convenience.
+
+### Aggregates are read on the hot path, so they are memoised
+
+`statsFor` runs on every publish, four times a second. Its answer can only change
+when an attempt opens or closes, and both of those invalidate the entry rather
+than letting the loop pay for a query it cannot change. The session totals are
+memoised the same way; only the elapsed figure is computed each time, and it is
+one subtraction.
+
+### What it refuses to claim
+
+A single result is a reading, not a distribution. `medianMs` stays null until
+there are two, because publishing the first attempt of the evening as a "median"
+would put an authoritative-looking figure next to the run that produced it and
+say nothing the figure itself did not already say.
+
+Cancelled attempts count as attempts. Most attempts at a boss end in a reset, and
+"your fourth try tonight" has to include them or the number describes a different
+evening than the one you had.
+
+### Failure is not fatal
+
+A state directory that cannot be written, or a corrupt file, disables history and
+logs why. The panel then behaves exactly as it did before this existed: attempt
+counters vanish, everything else stays.

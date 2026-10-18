@@ -202,7 +202,7 @@ Item {
       // ---- what is in progress right now -----------------------------------
       // RetroArch draws its own progress indicator and leaderboard trackers in a
       // screen corner the right bar now covers, so the HUD has to carry them. The
-      // daemon recomputes both from emulated RAM; see docs/architecture.md.
+      // daemon recomputes both from emulated RAM; see docs/live-memory.md.
       Column {
         id: liveBlock
         width: parent.width
