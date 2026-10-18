@@ -57,7 +57,10 @@ confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-o
 
 ## Open — 2026-10-18
 
-- [ ] **Test sittings in `history.db`.** Driving a real RetroArch to test the
+- [x] **Test sittings in `history.db`** — removed by the user on 2026-10-18 (with a
+  backup, `history.db.bak-before-test-cleanup`); verified: 33 sessions, none in
+  34–48. Visual checks since use fixture state files rather than RetroArch, so
+  no further test sitting is recorded. Original note: driving a real RetroArch to test the
   2026-10-18 work recorded sessions **34–48** (ALttP and Congo's Caper, no unlock,
   no attempt). They inflate "SUR CE JEU" (evenings, total time) and the
   dashboard's evening table. Removing them was refused by the permission layer,
@@ -65,9 +68,9 @@ confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-o
 - [ ] **Not exercised end to end**, tested through fixtures instead: a real right
   click to pin (no input tool under Wayland), a real personal best, a recap with
   real unlocks. Worth a glance in the next real session.
-- [ ] **Number formatting** follows the panel's existing English style ("4,358",
-  "10.2 %") in a French UI. Consistent today; a French format would be a
-  panel-wide change, not a local one.
+- [x] **Number formatting** — French typography panel-wide since 2026-10-18
+  (`118 378`, `15,6 %`), clocks excepted; see `docs/panel.md#typography`. The
+  English profile line ("Site Rank: … of …") went French with it.
 - Correction: commit `cead390` says declaring pnpm in `devEngines.packageManager`
   is what records its checksums in the lockfile. Measured afterwards, it is
   **pnpm 12** that records them, from `packageManager` alone as well; pnpm 11

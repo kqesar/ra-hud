@@ -223,7 +223,7 @@ Item {
             if (!s) return "";
             let line = "Session · " + Fmt.playtime(sessionLine.elapsedMs / 1000);
             // "succès" is invariable; only the points figure needs the count.
-            if (s.unlocks > 0) line += " · " + s.unlocks + " succès · " + s.points + " pts";
+            if (s.unlocks > 0) line += " · " + s.unlocks + " succès · " + Fmt.thousands(s.points) + " pts";
             return line;
           }
           color: Theme.textDim
@@ -261,7 +261,7 @@ Item {
           readonly property int count: HudState.recap ? HudState.recap.unlocks.length : 0
           text: count === 0
             ? "Aucun succès cette fois."
-            : count + " succès · " + HudState.recap.points + " pts"
+            : count + " succès · " + Fmt.thousands(HudState.recap.points) + " pts"
           color: Theme.text
           font.pixelSize: Theme.fontSmall
         }
@@ -593,7 +593,7 @@ Item {
             note: close
               ? modelData.imminent.join("   ")
               : modelData.rarityPct !== null
-                ? modelData.rarityPct + " %" + (HudState.hardcore ? " HC" : "")
+                ? Fmt.percent(modelData.rarityPct) + (HudState.hardcore ? " HC" : "")
                 : ""
             fraction: -1
           }
@@ -733,7 +733,7 @@ Item {
           out.push("rang " + Fmt.thousands(g.rank)
                    + (g.players !== null ? " sur " + Fmt.thousands(g.players) : ""));
         if (g.share !== null)
-          out.push(g.share.pct + " % des joueurs ont " + g.share.atLeast + " succès ou plus");
+          out.push(Fmt.percent(g.share.pct) + " des joueurs ont " + g.share.atLeast + " succès ou plus");
         if (g.remainingSeconds !== null)
           out.push("~" + Fmt.playtime(g.remainingSeconds) + " restantes au rythme médian");
         return out;
@@ -896,9 +896,9 @@ Item {
         text: {
           const p = HudState.profile;
           if (!p || !p.rank) return "";
-          let line = "Site Rank: #" + Fmt.thousands(p.rank);
-          if (p.rankTotal) line += " of " + Fmt.thousands(p.rankTotal);
-          if (p.topPct !== null) line += " (Top " + p.topPct.toFixed(2) + "%)";
+          let line = "Rang sur le site : " + Fmt.thousands(p.rank);
+          if (p.rankTotal) line += " sur " + Fmt.thousands(p.rankTotal);
+          if (p.topPct !== null) line += " (top " + Fmt.percent(Number(p.topPct.toFixed(2))) + ")";
           return line;
         }
         visible: text !== ""

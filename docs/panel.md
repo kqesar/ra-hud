@@ -180,6 +180,15 @@ restart `ra-hud-panel.service` once after pulling it in (observed with
 Quickshell 0.3.2). Opening and closing it mid-game moves neither the bars nor
 the game.
 
+## Typography
+
+Numbers follow French typography, through `shell/Fmt.qml` and nowhere else, so
+the panel cannot mix styles: thousands grouped by a narrow no-break space
+(`118 378`, U+202F, which also never breaks a line), a decimal comma (`15,6`),
+and the same space before a percent sign (`10,2 %`). Clocks are the exception
+and keep a decimal point (`0:41.20`): stopwatch notation, and RA's own records,
+written the same way, sit beside them on the same row.
+
 ## Bar geometry
 
 The bar width is derived, never hardcoded:

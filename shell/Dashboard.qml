@@ -261,7 +261,7 @@ FloatingWindow {
                 const date = d.toLocaleDateString(Qt.locale("fr_FR"), "d MMM yyyy");
                 let line = date + " · " + Fmt.playtime(modelData.ms / 1000);
                 if (modelData.sessions > 1) line += " · " + modelData.sessions + " parties";
-                if (modelData.unlocks > 0) line += " · " + modelData.unlocks + " succès · " + modelData.points + " pts";
+                if (modelData.unlocks > 0) line += " · " + modelData.unlocks + " succès · " + Fmt.thousands(modelData.points) + " pts";
                 return line;
               }
               color: Theme.textDim

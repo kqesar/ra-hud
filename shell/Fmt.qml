@@ -3,10 +3,33 @@ import Quickshell
 
 /** Presentation helpers shared by the panels. */
 Singleton {
-  /** 153970 -> "153,970", matching how RA writes ranks. */
+  /**
+   * French number typography, in one place so the panel cannot mix styles.
+   *
+   * Thousands are grouped with a narrow no-break space (U+202F), the French
+   * typographic norm, which also keeps "118 378" from breaking across a line.
+   * Decimals take a comma, and a percent sign is set off by the same space.
+   * Clocks are the one exception -- see `clock`.
+   */
+  readonly property string thin: "\u202f"
+
+  /** 153970 -> "153 970". */
   function thousands(value) {
     if (value === null || value === undefined) return "";
-    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, thin);
+  }
+
+  /** 15.6 -> "15,6"; as many decimals as the daemon published, no more. */
+  function decimal(value) {
+    if (value === null || value === undefined) return "";
+    const [whole, fraction] = String(value).split(".");
+    return thousands(whole) + (fraction !== undefined ? "," + fraction : "");
+  }
+
+  /** 15.6 -> "15,6 %". */
+  function percent(value) {
+    if (value === null || value === undefined) return "";
+    return decimal(value) + thin + "%";
   }
 
   /**
@@ -65,6 +88,10 @@ Singleton {
    * Mirrors `formatValue` in src/leaderboards.ts, which is what renders the
    * exact figure once RetroArch logs the submitted value. The two must agree, or
    * a timer would visibly jump at the moment an attempt ends.
+   *
+   * The one place a decimal point survives the panel's French typography: it
+   * is stopwatch notation, and RA's own records ("0:16.10") sit beside it on the
+   * same row. "0:41,20" next to "0:41.20" would read as two different formats.
    */
   function clock(milliseconds) {
     const total = Math.max(0, milliseconds) / 1000;

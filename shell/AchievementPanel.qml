@@ -248,7 +248,7 @@ Item {
         text: {
           const p = HudState.progress;
           if (!p) return "";
-          return Math.round(pointsLine.shown) + " / " + p.possiblePoints + " pts";
+          return Fmt.thousands(Math.round(pointsLine.shown)) + " / " + Fmt.thousands(p.possiblePoints) + " pts";
         }
         color: Theme.textDim
         font.pixelSize: Theme.fontSmall
@@ -283,7 +283,7 @@ Item {
     Rectangle { width: parent.width; height: 1; color: Theme.border }
 
     Text {
-      text: root.latestIsRare ? "DERNIER SUCCÈS · RARE, " + root.latestRarity + " %" : "DERNIER SUCCÈS"
+      text: root.latestIsRare ? "DERNIER SUCCÈS · RARE, " + Fmt.percent(root.latestRarity) : "DERNIER SUCCÈS"
       color: root.latestIsRare ? Theme.raMastered : Theme.textDim
       font.pixelSize: Theme.fontTiny
       font.letterSpacing: 1.5

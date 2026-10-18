@@ -131,7 +131,7 @@ Item {
             // "HC" spells out that this is the hardcore population, not the
             // softcore figure the RA game page shows by default.
             if (rarity !== null)
-              bits.push(rarity + " %" + (HudState.hardcore ? " HC" : ""));
+              bits.push(Fmt.percent(rarity) + (HudState.hardcore ? " HC" : ""));
           }
           // Last, so it is what elides when the line runs out of room. The first
           // place and a count for the rest: almost always there is only one.
