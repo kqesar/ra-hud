@@ -27,6 +27,15 @@ export type Session = {
    * describes the *previous* one.
    */
   readonly gameIdBefore: number | null;
+  /**
+   * RA's id for this content, as rcheevos announced it in the log. Latched: when
+   * RetroArch shuts down, rcheevos logs "Unloading game" a moment before the
+   * command interface stops reporting the content, and the log's verdict goes
+   * back to unknown. The identification still holds for this session's content;
+   * dropping it there sent the daemon back to the summary, which on a game RA
+   * had not registered yet described the previous one, flashing "syncing".
+   */
+  identifiedId: number | null;
   /** The RA game the live layer was set up for, once known. */
   liveGameId: number | null;
   /**
@@ -57,6 +66,7 @@ export function newSession(key: string, startedAt: Date, gameIdBefore: number | 
     key,
     startedAt,
     gameIdBefore,
+    identifiedId: null,
     liveGameId: null,
     setIsEmpty: false,
     suppression: null,

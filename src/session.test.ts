@@ -55,6 +55,7 @@ test("a fresh session starts with nothing inherited", () => {
     key: `super_nes/${ALTTP_ROM}`,
     startedAt: STARTED_AT,
     gameIdBefore: 1,
+    identifiedId: null,
     liveGameId: null,
     setIsEmpty: false,
     suppression: null,

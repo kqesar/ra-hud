@@ -707,12 +707,17 @@ function reconcilePending(): void {
  * session, ~4.6 s after load. Same server, same answer, earlier -- so wherever
  * this is known it outranks the summary and every heuristic built on it. Null
  * without the log tap, or while the log's verdict concerns other content.
+ *
+ * Latched on the session (see `Session.identifiedId`), so the "Unloading game"
+ * line RetroArch logs on its way out does not take the answer back.
  */
 function identifiedGameId(status: RetroArchStatus): number | null {
-  if (status.kind !== "playing") return null;
+  if (status.kind !== "playing" || !session) return null;
   const verdict = logTail.verdict();
-  if (verdict.kind !== "identified") return null;
-  return verdictMatchesContent(verdict, status.game) ? verdict.gameId : null;
+  if (verdict.kind === "identified" && verdictMatchesContent(verdict, status.game)) {
+    session.identifiedId = verdict.gameId;
+  }
+  return session.identifiedId;
 }
 
 /**

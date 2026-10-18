@@ -212,7 +212,19 @@ export async function getStatus(port: number): Promise<RetroArchStatus> {
     return statusDuringSilence(lastAnswer, Date.now());
   }
 
-  // Unbound: whatever RetroArch last said belonged to a run that has ended.
+  // Unbound. RetroArch closes its command socket before its process exits, so an
+  // answer moments ago means it is most likely on its way out: keep that answer
+  // while the process lingers, checking the process every poll rather than every
+  // 15 s so the exit itself still lands within one presence poll. Without this the
+  // scan's "still running" read as `unknown`, with the same placeholder flash.
+  const now = Date.now();
+  if (lastAnswer && now - lastAnswer.at <= SILENCE_GRACE_MS) {
+    lastProcCheck = now;
+    if (await isRetroArchRunning()) return lastAnswer.status;
+    lastAnswer = null;
+    return { kind: "absent" };
+  }
+
   lastAnswer = null;
   if (Date.now() - lastProcCheck < PROC_RECHECK_MS) return { kind: "absent" };
 

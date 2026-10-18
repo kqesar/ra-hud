@@ -173,6 +173,11 @@ three probes is chosen accordingly, cheapest first:
    shutdown's two silent seconds as `unknown` used to drop the daemon onto the
    rich presence heuristic and flash the "syncing" placeholder just as the game
    closed; reading a busy load as `absent` would end the session mid-game.
+   RetroArch also releases the port *before* its process exits, so an unbound
+   port moments after an answer gets the same hold while the process lingers —
+   checked every poll in that window, not every 15 s, so the exit itself still
+   lands within one presence poll. Verified on 1.22.2: quitting now goes from the
+   game straight to hidden, with no `unknown` and no placeholder in between.
 3. **A full `/proc` scan**, at most every 15 s. The only case this catches is
    RetroArch running with the command interface *off*, so it does not need to be
    frequent — and it is by far the most expensive of the three.
@@ -369,7 +374,9 @@ visibly running outranks the file.
 ### One session, one object
 
 Everything that describes the loaded content and nothing else — when it
-started, which game RA was reporting before it, the RA id the live layer runs,
+started, which game RA was reporting before it, the RA id rcheevos announced
+for it (latched, so the "Unloading game" line RetroArch logs while shutting
+down cannot take it back), the RA id the live layer runs,
 the suppression verdict, the empty-set latch, the standings owed — lives on a
 `Session` record (`src/session.ts`). A new content key builds a fresh one;
 leaving for the menu or loading other content goes through a single
