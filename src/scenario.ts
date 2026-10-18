@@ -27,6 +27,7 @@ export const DEFAULT_PREFS = {
   sortKey: "order",
   pinned: [] as string[],
   ascending: true,
+  dashboardTab: "game",
 };
 
 export type Prefs = typeof DEFAULT_PREFS;

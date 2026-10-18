@@ -4,7 +4,8 @@ import QtQuick
 
 /**
  * Capture mode, for the visual tests (scripts/visual.ts): both bars rendered
- * at the band sizes of the three common screens, written as PNGs, then quit.
+ * at the band sizes of the three common screens, and the dashboard's three
+ * tabs at its default size, written as PNGs, then quit.
  *
  * The bands are items of a fixed size, not layer-shell surfaces sized by the
  * screen at hand: a 1440p desktop must be able to render the 4K band. They sit
@@ -28,7 +29,13 @@ PanelWindow {
   readonly property var shots: {
     const list = [];
     for (const band of bands) {
-      for (const side of ["left", "right"]) list.push({ side: side, width: band.width, height: band.height });
+      for (const side of ["left", "right"]) {
+        list.push({ name: `${side}-${band.width}x${band.height}`, side: side, tab: "", width: band.width, height: band.height });
+      }
+    }
+    // The dashboard window's default size, a little taller to show more of each tab.
+    for (const tab of ["game", "evenings", "tech"]) {
+      list.push({ name: `dashboard-${tab}`, side: "", tab: tab, width: 1040, height: 900 });
     }
     return list;
   }
@@ -48,13 +55,22 @@ PanelWindow {
     id: bars
     model: capture.shots
 
-    delegate: BarContent {
+    // Off the one-pixel window: drawn only into the grabs.
+    delegate: Loader {
       required property var modelData
-      side: modelData.side
+      x: 2
       width: modelData.width
       height: modelData.height
-      // Off the one-pixel window: drawn only into the grabs.
-      x: 2
+      sourceComponent: modelData.tab === "" ? bar : dashboard
+
+      Component {
+        id: bar
+        BarContent { side: modelData.side }
+      }
+      Component {
+        id: dashboard
+        DashboardContent { forcedTab: modelData.tab }
+      }
     }
   }
 
@@ -74,7 +90,7 @@ PanelWindow {
     }
     const shot = shots[index];
     bars.itemAt(index).grabToImage(result => {
-      const path = `${dir}/${shot.side}-${shot.width}x${shot.height}.png`;
+      const path = `${dir}/${shot.name}.png`;
       if (!result.saveToFile(path)) console.warn(`ra-hud capture: could not write ${path}`);
       capture.grab(index + 1);
     }, Qt.size(shot.width, shot.height));

@@ -29,7 +29,7 @@ ShellRoot {
   // Watched here, under the switch that governs its own reload.
   // src/contract.test.ts keeps this list in step with the directory.
   Variants {
-    model: ["format", "achievements", "status"]
+    model: ["format", "achievements", "status", "dashboard"]
 
     delegate: Component {
       FileView {

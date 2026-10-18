@@ -73,8 +73,10 @@ found while planning; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   frozen clock (`shell/Clock.qml`), compared with `magick compare -fuzz 2%`.
   Approved captures stay local (`.visual/`, machine-specific). A one-pixel
   padding change was caught.
-- [ ] **4. Dashboard tabs.** Jeu / Soirées & bilan / Technique; "SUCCÈS
-  MANQUANTS" no longer shown without a game.
+- [x] **4. Dashboard tabs.** Jeu / Soirées & bilan / Technique
+  (`DashboardContent.qml`, `logic/dashboard.mjs`); opens on the last tab, Jeu
+  giving way without a game; "SUCCÈS MANQUANTS" no longer shown over nothing.
+  Scenario `nogame`; the three tabs captured by `pnpm visual`.
 - [ ] **2. Measure "À faire maintenant".** Decided in the daemon, published in
   `live.json`, each suggestion and its outcome in history revision 5, hit rate
   on the dashboard.

@@ -208,6 +208,7 @@ sequenceDiagram
 | `shell/HudState.qml` | Singleton: watches both state files, exposes parsed fields |
 | `shell/SideBar.qml` | One pillarbox bar; computes its own width from screen geometry |
 | `shell/BarContent.qml` | What a bar draws, without its window: shared by `SideBar.qml` and the capture mode |
+| `shell/DashboardContent.qml` | The dashboard's three tabs, without the window: shared by `Dashboard.qml` and the capture mode |
 | `shell/Capture.qml` | Capture mode for `pnpm visual`: both bars at three band sizes, written to PNG ([operations](operations.md#visual-tests)) |
 | `shell/Clock.qml` | Singleton: the panel's "now", frozen under `RA_HUD_NOW` for the visual tests |
 | `shell/GamePanel.qml` | Left bar content |

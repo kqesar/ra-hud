@@ -96,7 +96,7 @@ pushed under the next line, a block that no longer fits the 4K band.
 flowchart LR
   F["src/fixtures/scenarios/*.json"] -->|writeScenario, dated at a fixed instant| S["state.json, live.json,<br/>panel-prefs.json"]
   S --> Q["qs -p shell/shell.qml<br/>RA_HUD_CAPTURE, RA_HUD_NOW"]
-  Q -->|Capture.qml: grabToImage| P["left/right ×<br/>240×1080, 320×1440, 480×2160"]
+  Q -->|Capture.qml: grabToImage| P["left/right ×<br/>240×1080, 320×1440, 480×2160<br/>+ the dashboard's 3 tabs"]
   P -->|magick compare -fuzz 2%| V{"0 px differ?"}
   B[".visual/baselines/"] --> V
 ```
@@ -106,8 +106,9 @@ flowchart LR
   the same component `SideBar.qml` puts on the black band) as items of the
   three band sizes, in a one-pixel transparent overlay that takes no input.
   `grabToImage` renders each item at its own size, whatever the window's, so a
-  1440p desktop renders the 4K band. Four seconds after the state loads (every
-  animation done), it writes the PNGs and quits.
+  1440p desktop renders the 4K band. The dashboard's three tabs are captured
+  the same way (`DashboardContent.qml`, 1040×900). Four seconds after the state
+  loads (every animation done), it writes the PNGs and quits.
 - **A frozen clock.** Scenarios are dated relative to "now", and the panel
   prints ages and durations. `RA_HUD_NOW` freezes the panel's clock
   (`shell/Clock.qml`) at the instant the scenario was written for;
@@ -120,7 +121,7 @@ flowchart LR
 - **Local, and not committed.** The approved captures live in
   `.visual/baselines/` (ignored by git): they depend on this machine's fonts,
   its Qt and its display scale -- captures come out at the screen's pixel ratio,
-  1.65 here, so a 320-px band is a 528-px picture. Committed, 78 pictures of up
+  1.65 here, so a 320-px band is a 528-px picture. Committed, 126 pictures of up
   to 150 KB would weigh on every clone for a check no other machine can run.
   After a font, Qt or scale change, check out a known-good commit, run
   `pnpm visual --update`, and return. CI keeps the logic tests and the e2e.

@@ -1,0 +1,16 @@
+{
+  "description": "No game loaded, the dashboard open: the game tab gives way to the evenings, and no list heading stands over nothing.",
+  "state": {
+    "contentLoaded": false,
+    "game": null,
+    "achievements": [],
+    "progress": null,
+    "session": null,
+    "onThisGame": null,
+    "here": null,
+    "trackers": [],
+    "leaderboards": [],
+    "challenges": [],
+    "boards": []
+  }
+}

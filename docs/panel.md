@@ -232,7 +232,24 @@ where nothing has to: an ordinary window (`FloatingWindow`), not a third
 layer-shell surface — the second screen is in use while playing, so it is
 opened when wanted and moved, resized, parked on another desktop or closed like
 any window. It reads the same `HudState` and reuses the bars' rows; it computes
-nothing the daemon did not publish:
+nothing the daemon did not publish.
+
+Three tabs, because one page had become a scroll: the game, the evenings, and
+the machinery (`shell/DashboardContent.qml`, `shell/logic/dashboard.mjs`):
+
+| Tab | Holds |
+|---|---|
+| **Jeu** | the missing list by place, the achievement of the week, within reach, the leaderboards |
+| **Soirées & bilan** | where the last sitting ended, this game evening by evening, every game over 7 and 30 days |
+| **Technique** | how the daemon sees the game (detection, where unlocks and the mode are read from, emulated memory), the panel's degradation notes in full, the requests sent to RA in the last hour, the release the panel runs from |
+
+It opens on the tab last chosen (`dashboardTab` in `panel-prefs.json`), except
+**Jeu** with no game loaded -- an empty page -- which gives way to **Soirées &
+bilan**; a game loaded while it is open brings **Jeu** back. A heading only
+shows over something: "SUCCÈS MANQUANTS" over no game read as a list that had
+failed to load (fixed in the same change). Each tab is captured by `pnpm visual`.
+
+What the tabs show:
 
 - every missing achievement, **grouped by place** in play order, descriptions
   always visible;
@@ -321,6 +338,7 @@ live in plain ES modules under `shell/logic/`, which the QML engine imports and
 | `format.mjs` | Number typography, clocks, playtimes, the `~` of an approximation, place labels, attempt notes |
 | `achievements.mjs` | Earned in the mode played, rarity per mode, play-order place ranking, the list sorts, the dashboard's grouping, the "2/5 here" tally |
 | `status.mjs` | What is running below par, and how each degradation is explained |
+| `dashboard.mjs` | The dashboard's tabs and the one it opens on, the technical lines, the release label |
 
 `Fmt.qml` and `HudState.qml` stay the facades the components call, so a call
 site never changes when a rule moves. The modules take everything as arguments

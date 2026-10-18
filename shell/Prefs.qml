@@ -45,6 +45,8 @@ Singleton {
     adapter.pinned = list;
   }
   property alias ascending: adapter.ascending
+  // The dashboard tab last chosen: "game" | "evenings" | "tech". See logic/dashboard.mjs.
+  property alias dashboardTab: adapter.dashboardTab
 
   FileView {
     id: file
@@ -66,6 +68,7 @@ Singleton {
       property string sortKey: "order"
       property list<string> pinned: []
       property bool ascending: true
+      property string dashboardTab: "game"
     }
   }
 }
