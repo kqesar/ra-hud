@@ -407,3 +407,25 @@ This matters more than it looks on a scaled display. The target monitors are
 works in logical pixels. The formula yields 291 logical px — exactly the 480
 physical px of the pillarbox — and keeps working if the scale, the resolution or
 the core's aspect ratio changes.
+
+## Web content in the bars: not inside Quickshell
+
+Checked on 2026-10-18, for showing alltp-tracker's stream view in a bar during
+a seed. A `WebEngineView` inside Quickshell 0.3.2 **aborts the whole process**
+the moment it is created: QtWebEngine dies with `FATAL: Argument list is empty,
+the program name is not passed to QCoreApplication. base::CommandLine cannot be
+properly initialized` (read back with `qs log` from the instance's
+`log.qslog`). Quickshell creates its application without an argument list,
+which Chromium's command-line parser refuses; Quickshell has no pragma to change
+that. Embedding web content in this panel would take all of it down.
+
+What does work, checked the same day: a **separate process** -- Qt's own `qml`
+runtime (`/usr/lib/qt6/bin/qml`, which passes its arguments and shares OpenGL
+contexts as WebEngine needs) with KDE's `layer-shell-qt`
+(`org.kde.layershell`, `QT_WAYLAND_SHELL_INTEGRATION=layer-shell`) -- rendered
+the tracker's `?view=obs` grid in an overlay surface of 320×280 logical pixels at
+the top-left, scaled by `zoomFactor = 320 / 512`. The surface *is* the area
+drawn on, so nothing can reach past it: the same guarantee the bars have. Its
+cost while running: about **450 MB** (PSS: 266 MB for the `qml` process, the
+rest for Chromium's helpers). Nothing in this repo uses it yet: the stream view
+also needs to track on its own, which is alltp-tracker's decision to make.

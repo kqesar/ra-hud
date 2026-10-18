@@ -24,6 +24,7 @@
     "coverage": "tsx scripts/coverage.ts",
     "checkup": "tsx scripts/checkup.ts",
     "logs": "tsx scripts/logs.ts",
+    "session-report": "node scripts/session-report.ts",
     "scenario": "tsx scripts/scenario.ts",
     "visual": "node scripts/visual.ts",
     "deploy": "./scripts/deploy.sh"

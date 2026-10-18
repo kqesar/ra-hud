@@ -83,11 +83,18 @@ found while planning; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   within 5 min in history revision 5; pins read from `panel-prefs.json` with
   Zod; the 30-day share in the Technique tab; `next.shown/hidden/hit` in the
   journal. Bars identical to the pixel after the move.
-- [ ] **7. alltp-tracker's stream view in the bars during a seed.** Must stay
-  inside the black bands at 1080p, 1440p and 4K. Needs QtWebEngine to load in
-  Quickshell, and an obs view that autotracks on its own — the latter is the
-  tracker's call, put to the user by that session.
-- [ ] **1. Verification evening.** `pnpm session-report` and a checklist.
+- [ ] **7. alltp-tracker's stream view in the bars during a seed.** *Stopped,
+  as the plan said it would on this.* A `WebEngineView` inside Quickshell 0.3.2
+  aborts the whole panel (`FATAL: Argument list is empty…`, Chromium's
+  command line). A separate process works (Qt's `qml` runtime + KDE
+  `layer-shell-qt`): the obs grid rendered in a 320×280 overlay surface, scaled
+  0.625, for ~450 MB while running. Still needs an obs view that tracks on its
+  own via SNI -- the tracker's rule today is "only the tracker autotracks", and
+  the alltp-tracker session puts that to the user. Options for the user: see
+  `docs/panel.md`, *Web content in the bars*.
+- [x] **1. Verification evening.** `pnpm session-report` (one sitting: unlocks,
+  suggestions followed, journal trouble) and the checklist in
+  `docs/operations.md`, *A verification evening*.
 
 ---
 

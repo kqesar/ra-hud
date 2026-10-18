@@ -197,6 +197,7 @@ sequenceDiagram
 | `src/request-budget.ts` | Requests to RA in the last hour, by endpoint, and the 429s: the journal line, the dashboard, `checkup` |
 | `src/owed.ts` | Per-game fetches deferred off the game-load burst, and their shared retry policy |
 | `src/api-schedule.ts` | When each RA call may next go out: due times, the shared backoff, the 429 floor, the post-unlock burst |
+| `src/session-report.ts` | The verdicts behind `pnpm session-report` (`scripts/session-report.ts`): one sitting in a few lines |
 | `src/checkup.ts` | The verdicts behind `pnpm checkup` (`scripts/checkup.ts`) |
 | `src/main.ts` | The loop: presence gating, session lifecycle, the log tap, publishing, signal handling |
 | `src/game-data.ts` | What the daemon holds about the game being played, with one method per reset |

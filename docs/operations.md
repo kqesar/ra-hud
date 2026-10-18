@@ -283,6 +283,26 @@ If you would rather not open the port at all, leave `network_cmd_enable` off and
 accept the slower rich-presence fallback: menu/game detection then reacts in
 minutes instead of two seconds. `RA_RP_FRESHNESS_MS` tunes that trade-off.
 
+## A verification evening
+
+The batches of 2026-10-18 were tested on scenarios, fakes and captures; some of
+it only shows in a real evening. During the next one, with `pnpm logs -f` in a
+terminal on the other screen:
+
+| Watch | Expected |
+|---|---|
+| Loading a game | the panel shows within seconds, no "syncing" past the first ~5 s; `session.start` without `testLaunch` |
+| "À faire maintenant" | appears only for a row the radar already marks one condition away, after ~3 s, gone at once when you leave; `next.shown` / `next.hidden` follow it |
+| An unlock it suggested | `next.hit` in the journal; the Technique tab's share moves |
+| A seed (ALttPR) | panel hidden, `content.unknown` with its family; no recap; the sitting kept if over 2 min |
+| Quitting RetroArch | the recap, then the panel hides; `session.start` of the next content, or nothing |
+| The dashboard (Meta+Shift+R) | opens on the last tab; Jeu with a game, Soirées & bilan without |
+
+The morning after: `pnpm session-report` (that sitting: unlocks, suggestions
+and how many were followed, every warning of the journal over it) and
+`pnpm checkup` (the setup). A line in either that the table does not explain is
+a bug to write down.
+
 ## Known limits
 
 - **Rich presence falls back to a ~3-minute lag** whenever the local evaluator
@@ -453,6 +473,9 @@ pnpm scenario recap           # with that panel running: switch it in place
 # the approved captures (~70 s; local only) -- see "Visual tests" above
 pnpm visual
 pnpm visual --update          # approve this run once the captures are right
+
+# the latest sitting in a few lines: unlocks, "à faire maintenant", journal trouble
+pnpm session-report           # or: pnpm session-report <session id>
 
 # inspect: the daemon logs one JSON object per line (src/log.ts)
 systemctl --user status ra-hud.service
