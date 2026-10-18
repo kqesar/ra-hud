@@ -19,12 +19,7 @@ import {
   type GameProgress,
   type UserSummary,
 } from "./ra-api.ts";
-import {
-  NO_MISSABLES,
-  readCachedProgression,
-  toHudMissables,
-  writeCachedProgression,
-} from "./missables.ts";
+import { readCachedProgression, writeCachedProgression } from "./missables.ts";
 import { acquireSingleInstanceLock } from "./lock.ts";
 import {
   getStatus,
@@ -35,15 +30,15 @@ import {
 import { createLogTail, resolveLogPath, verdictMatchesContent } from "./retroarch-log.ts";
 import { LiveLayer } from "./live.ts";
 import { mergeStandings } from "./leaderboards.ts";
-import { History, NO_SESSION_STATS } from "./history.ts";
-import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
+import { History } from "./history.ts";
+import { caughtUpGameId, newSession, type Session } from "./session.ts";
 import { runOwed, type OwedContext, type OwedJob } from "./owed.ts";
 import { GameData, PENDING_TTL_MS, type Placement } from "./game-data.ts";
+import { buildState, hiddenState, suppressedState, type StateInputs } from "./build-state.ts";
 import { BACKUP_CHECK_MS, backupIfDue } from "./backup.ts";
 import { readCachedWeekly, toHudWeekly, weeklyDueAt, writeCachedWeekly } from "./weekly.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
-import { remainingToMaster, shareAtLeast } from "./placement.ts";
 import {
   ApiSchedule,
   CONSOLE_ICONS_POLL_MS,
@@ -53,21 +48,15 @@ import {
 import { IDENTIFY_GRACE_MS, suppressionFor, type Suppression } from "./suppression.ts";
 import { openMediaCache, type MediaCache } from "./media-cache.ts";
 import {
-  applyPendingUnlocks,
   liveFingerprint,
   mediaUrlsOf,
   pendingUnlockFrom,
-  SCHEMA_VERSION,
   slowFingerprint,
   toHudAchievements,
   toHudConsoles,
-  toHudState,
-  withGameFromProgress,
   writeLiveState,
   writeSlowState,
   type HudConsole,
-  type HudGameAchievement,
-  type HudOnThisGame,
   type HudRecap,
   type HudState,
   type HudWeekly,
@@ -252,19 +241,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Fallback when RetroArch's command interface is off: treat a recent rich
- * presence as proof of play. RetroArch pushes it every ~2 min while a game runs
- * and stops in the menus, so a stale timestamp is a reliable "not playing" --
- * just far slower to react than the UDP answer.
- */
-function richPresenceLooksLive(summary: UserSummary | null): boolean {
-  if (!summary) return false;
-  const at = parseRaDate(summary.RichPresenceMsgDate);
-  if (!at) return false;
-  return Date.now() - at.getTime() <= config.richPresenceFreshnessMs;
-}
-
-/**
  * The session's mode, and where it was read: RetroArch's log while its verdict
  * describes the content on screen -- it follows a mid-session switch within a
  * poll -- else retroarch.cfg, which RetroArch rewrites only on exit. The verdict
@@ -285,76 +261,30 @@ function sessionMode(): { hardcore: boolean | null; source: "log" | "retroarch-c
   return { hardcore: hardcoreMode, source: "retroarch-config" };
 }
 
-function emptyState(retroarchRunning: boolean): HudState {
-  const mode = sessionMode();
+/**
+ * Everything the state assembly reads, gathered at the moment of publishing;
+ * see `src/build-state.ts`. Identifying the content latches its id on the
+ * session, which is why it happens here and not in the assembly.
+ */
+function stateInputs(status: RetroArchStatus): StateInputs {
   return {
-    schemaVersion: SCHEMA_VERSION,
-    updatedAt: new Date().toISOString(),
-    retroarchRunning,
-    contentLoaded: false,
-    detection: "none",
-    session: null,
-    syncing: false,
-    suppressed: null,
-    stale: false,
-    hardcore: mode.hardcore ?? false,
-    hardcoreSource: mode.hardcore === null ? "unlock-heuristic" : mode.source,
-    profile: {
-      user: config.username,
-      totalPoints: 0,
-      rank: null,
-      rankTotal: null,
-      topPct: null,
-      avatarUrl: null,
-      url: `https://retroachievements.org/user/${config.username}`,
-    },
-    game: null,
-    progress: null,
-    recent: [],
-    achievements: [],
+    config,
+    now: Date.now(),
+    status,
+    summary: lastSummary,
+    session,
+    identifiedId: identifiedGameId(status),
+    mode: sessionMode(),
+    game,
+    history,
+    live,
     consoles: lastConsoles,
-    trackers: [],
-    leaderboards: [],
-    challenges: [],
-    here: null,
-    missables: NO_MISSABLES,
-    memory: { available: false, reason: null },
-    paused: false,
-    richPresenceFallback: null,
-    logTap: logTapActive(),
-    latestCapture: null,
-    recap: null,
-    onThisGame: null,
-    boards: [],
-    subsets: [],
     weekly: weekly?.weekly ?? null,
-  };
-}
-
-/** This game across sittings and players; see `HudOnThisGame`. */
-function onThisGame(
-  gameId: number,
-  achievements: HudGameAchievement[],
-  missables: HudState["missables"],
-  hardcore: boolean,
-): HudOnThisGame {
-  const totals = history?.gameTotals() ?? null;
-  const here = game.placement && game.placement.gameId === gameId ? game.placement : null;
-  // The core set's figures: RA's distribution and median clock know nothing of game.subsets.
-  const core = achievements.filter((a) => a.set === null);
-  const earned = core.filter((a) => a.unlocked && (!hardcore || a.hardcore)).length;
-  return {
-    evenings: totals?.evenings ?? null,
-    pastMs: totals?.pastMs ?? null,
-    rank: here?.rank?.rank ?? null,
-    players: game.progress?.ID === gameId ? (game.progress.NumDistinctPlayers ?? null) : null,
-    share: here ? shareAtLeast(here.distribution, earned) : null,
-    remainingSeconds: remainingToMaster(
-      game.progression?.MedianTimeToMaster ?? null,
-      missables.positionSeconds,
-      core.length - earned,
-    ),
-    byEvening: history?.gameEvenings() ?? [],
+    capture: capture?.url != null ? { achievementId: capture.achievementId, url: capture.url } : null,
+    logTap: logTapActive(),
+    apiFailing: api.apiFailing,
+    previous: lastPublished,
+    recap: heldRecap(),
   };
 }
 
@@ -394,70 +324,6 @@ async function refreshCapture(latestId: number | null, now: number): Promise<voi
   capture.url = pathToFileURL(path).href;
   // Kept for the end-of-session recap; a no-op when the unlock is not this session's.
   history?.noteScreenshot(latestId, path);
-}
-
-function hiddenState(retroarchRunning: boolean): HudState {
-  if (lastPublished) {
-    return {
-      ...lastPublished,
-      updatedAt: new Date().toISOString(),
-      retroarchRunning,
-      contentLoaded: false,
-      session: null,
-      syncing: false,
-      suppressed: null,
-      // Everything below is read from emulated RAM that no longer exists.
-      // Carrying it over would leave the state file asserting a chest counter
-      // and a running boss timer for a game that has been closed.
-      trackers: [],
-      leaderboards: [],
-      challenges: [],
-        // The radar describes a run in progress. With no game loaded there is no
-      // run, and a warning about a door you may already have walked past is
-      // exactly the kind of stale claim the rest of this block exists to avoid.
-      missables: NO_MISSABLES,
-      // What is within reach describes emulated RAM that is no longer being
-      // emulated -- and with the recap holding the panel up, it would show.
-      here: null,
-      memory: { available: false, reason: "no game loaded" },
-      paused: false,
-      richPresenceFallback: null,
-      logTap: logTapActive(),
-      recap: heldRecap(),
-    };
-  }
-  return emptyState(retroarchRunning);
-}
-
-/**
- * A loaded game RetroAchievements has nothing for: hidden, as in the menus.
- *
- * Built on the hidden state so the profile and library breakdown survive, with
- * every game field cleared: whatever RA's summary says still describes the
- * previous game, and the state file must not claim otherwise.
- */
-function suppressedState(
-  status: Extract<RetroArchStatus, { kind: "playing" }>,
-  reason: Suppression,
-): HudState {
-  return {
-    ...hiddenState(true),
-    contentLoaded: true,
-    detection: "command-interface",
-    session: session
-      ? {
-          system: status.system,
-          game: status.game,
-          startedAt: session.startedAt.toISOString(),
-          stats: history?.sessionStats() ?? NO_SESSION_STATS,
-        }
-      : null,
-    suppressed: reason,
-    game: null,
-    progress: null,
-    recent: [],
-    achievements: [],
-  };
 }
 
 /**
@@ -515,133 +381,6 @@ async function publish(state: HudState): Promise<void> {
   }
 
   lastPublished = state;
-}
-
-function buildState(status: RetroArchStatus): HudState {
-  const playing = status.kind === "playing";
-  const contentLoaded = playing || richPresenceLooksLive(lastSummary);
-  const detection: HudState["detection"] = playing
-    ? "command-interface"
-    : "rich-presence-freshness";
-
-  if (!lastSummary) return emptyState(true);
-
-  // RA lags a game change; see `syncVerdict` for how its catching up is judged.
-  const { payload, syncing } = syncVerdict({
-    summary: lastSummary,
-    session,
-    status,
-    identifiedId: identifiedGameId(status),
-    gameProgress: game.progress,
-    contentLoaded,
-  });
-
-  const mode = sessionMode();
-  const fromSummary = toHudState(lastSummary, config, {
-    retroarchRunning: true,
-    contentLoaded,
-    detection,
-    session:
-      playing && session
-        ? {
-            system: status.system,
-            game: status.game,
-            startedAt: session.startedAt.toISOString(),
-            // Memoised in `src/history.ts`; only the elapsed figure is computed
-            // here, and it is one subtraction.
-            stats: history?.sessionStats() ?? NO_SESSION_STATS,
-          }
-        : null,
-    syncing,
-    hardcore: mode.hardcore,
-    hardcoreSource: mode.source,
-  });
-  const state = payload
-    ? withGameFromProgress(fromSummary, payload, game.achievements, config.recentCount)
-    : fromSummary;
-
-  // Only attach the achievement list when it belongs to the game on screen,
-  // otherwise a game change would briefly show the previous game's list.
-  const listIsCurrent = state.game !== null && state.game.id === game.achievementsGameId;
-  const achievements = listIsCurrent ? game.all() : [];
-
-  // Overlay the unlocks RetroArch has announced but RA has not confirmed. The
-  // pending entries describe the game whose list we are holding, so they only
-  // apply when that list is the current one.
-  const merged = listIsCurrent
-    ? applyPendingUnlocks(
-        achievements,
-        state.recent,
-        state.progress,
-        game.pending,
-        config.recentCount,
-      )
-    : { achievements, recent: state.recent, progress: state.progress };
-
-  // Rooms, from the set's own place selector -- the web API knows nothing about
-  // them. Only for the set the live layer has loaded, which `placesFor` checks.
-  const places = live.placesFor(game.achievementsGameId);
-  const placed =
-    places.size > 0
-      ? merged.achievements.map((a) => ({ ...a, places: places.get(a.id) ?? [] }))
-      : merged.achievements;
-
-  // Everything computed from emulated RAM. Rich presence only replaces the
-  // server's copy when the local evaluator actually produced one, so a game with
-  // no script, an unreadable core or a distrusted address space all degrade to
-  // exactly the behaviour that existed before this layer.
-  const reading = live.reading(placed, state.hardcore);
-
-  // The core set's medians: a subset's rows have none and would only count as
-  // missables the radar can never place.
-  const missables = listIsCurrent
-    ? toHudMissables(placed.filter((a) => a.set === null), game.progression, state.hardcore)
-    : NO_MISSABLES;
-
-  const withList: HudState = {
-    ...state,
-    achievements: placed,
-    recent: merged.recent,
-    progress: merged.progress,
-    consoles: lastConsoles,
-    trackers: reading.trackers,
-    leaderboards: reading.leaderboards,
-    challenges: reading.challenges,
-    here: reading.here,
-    // Computed from the merged list, so an unlock RetroArch has announced but RA
-    // has not confirmed already counts towards your position on the clock.
-    missables,
-    onThisGame:
-      listIsCurrent && state.game?.id != null
-        ? onThisGame(state.game.id, placed, missables, state.hardcore)
-        : null,
-    // The live layer's boards, only when it describes the game on screen.
-    boards: session?.liveGameId != null && session.liveGameId === state.game?.id ? live.boardsTable() : [],
-    subsets: listIsCurrent ? game.subsets.summary(placed, state.hardcore) : [],
-    weekly: weekly?.weekly ?? null,
-    memory: reading.memory,
-    paused: status.kind === "playing" && status.paused,
-    richPresenceFallback: reading.richPresenceFallback,
-    logTap: logTapActive(),
-    latestCapture:
-      capture?.url != null ? { achievementId: capture.achievementId, url: capture.url } : null,
-    // A game is loaded: the last one's recap has nothing more to say.
-    recap: null,
-    game:
-      state.game && reading.richPresence !== null
-        ? {
-            ...state.game,
-            richPresence: reading.richPresence,
-            // When the string changed, not when it was last recomputed. The
-            // live fingerprint keys off the text alone, so this is no longer
-            // load-bearing -- but a timestamp that claims a freshness it does
-            // not have is still a lie the panel would repeat.
-            richPresenceAt: new Date(reading.richPresenceAt ?? Date.now()).toISOString(),
-            richPresenceSource: "local",
-          }
-        : state.game,
-  };
-  return api.apiFailing ? { ...withList, stale: true } : withList;
 }
 
 /** Push every polled RA call out by the shared backoff; see `ApiSchedule.failed`. */
@@ -1178,7 +917,7 @@ async function suppressIfPointless(
     live.clear();
     current.liveGameId = null;
   }
-  await publish(suppressedState(status, reason));
+  await publish(suppressedState(stateInputs(status), status, reason));
   return true;
 }
 
@@ -1299,7 +1038,7 @@ async function tick(signal: AbortSignal): Promise<void> {
   // Not running, or sitting in the menus: hide immediately and never call RA.
   if (status.kind === "absent" || status.kind === "menu") {
     endSession();
-    await publish(hiddenState(status.kind !== "absent"));
+    await publish(hiddenState(stateInputs(status), status.kind !== "absent"));
     return;
   }
 
@@ -1334,7 +1073,7 @@ async function tick(signal: AbortSignal): Promise<void> {
   // Off the last publish: the latest unlock it showed is at most one tick old.
   await refreshCapture(lastPublished?.recent[0]?.id ?? null, now);
 
-  const state = buildState(status);
+  const state = buildState(stateInputs(status));
 
   if (status.kind === "playing" && session && !session.setIsEmpty && setKnownEmpty(state)) {
     session.setIsEmpty = true;
