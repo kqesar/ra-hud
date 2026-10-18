@@ -129,6 +129,7 @@ pnpm probe              # dump the raw API payload
 pnpm checkup            # is this machine set up right? one line per check, with the fix
 pnpm typecheck
 pnpm test               # unit tests: parsers, triggers, aggregates, state contract, panel logic
+pnpm test:e2e           # the real daemon against a fake RA and a fake RetroArch (~10 s)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the typecheck and the unit tests on every

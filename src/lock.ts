@@ -19,7 +19,7 @@ export function acquireSingleInstanceLock(name: string): Promise<() => void> {
     });
     server.on("error", (error: NodeJS.ErrnoException) => {
       if (error.code === "EADDRINUSE") {
-        reject(new Error(`another ${name} instance is already running`));
+        reject(new Error(`another ${name} instance is already running on the same state file`));
       } else {
         reject(error);
       }

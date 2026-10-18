@@ -37,8 +37,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Condition, MemSize, Operand } from "./rcheevos.ts";
 import { ConnectError, type ConnectCredentials } from "./ra-connect.ts";
+import { RA_SERVER } from "./ra-server.ts";
 
-const ENDPOINT = "https://retroachievements.org/dorequest.php";
+const ENDPOINT = `${RA_SERVER}/dorequest.php`;
 const USER_AGENT = "ra-hud/0.1.0";
 
 /**

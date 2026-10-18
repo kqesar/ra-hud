@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.ts";
@@ -1423,7 +1424,12 @@ async function tick(signal: AbortSignal): Promise<void> {
 async function main(): Promise<void> {
   let releaseLock: () => void;
   try {
-    releaseLock = await acquireSingleInstanceLock("ra-hud");
+    // One daemon per state file, which is what the lock protects: two writing
+    // the same files would interleave, two writing different ones (the
+    // integration tests beside the running service) never meet. Hashed, since
+    // an abstract socket name stops at 107 bytes and a path need not.
+    const key = createHash("sha256").update(config.statePath).digest("hex").slice(0, 16);
+    releaseLock = await acquireSingleInstanceLock(`ra-hud:${key}`);
   } catch (error) {
     console.error(String(error instanceof Error ? error.message : error));
     process.exit(1);

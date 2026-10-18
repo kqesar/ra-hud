@@ -10,6 +10,28 @@ abstract-namespace UNIX socket: no filesystem presence, so it cannot be left
 stale by `kill -9`, and the kernel releases it the instant the process dies. A
 second instance exits immediately with a clear message.
 
+The socket's name is derived from the state path (`ra-hud:<sha256 of it>`):
+what the lock protects is the state file, not the program. Two daemons on the
+same files still refuse each other; the integration tests' daemon, on files of
+its own, runs beside the service.
+
+## Integration tests
+
+`pnpm test:e2e` runs the real `src/main.ts` as a child process against a fake
+RetroAchievements (`src/e2e/fake-ra.ts`, an HTTP server on 127.0.0.1 serving a
+made-up game and a subset) and a fake RetroArch (`src/e2e/fake-retroarch.ts`,
+UDP), with a `retroarch.cfg` and a log the test writes, in a temporary
+directory. One evening, in order: the game identified from the log's backlog,
+its set and subset published; a core unlock, then a subset unlock (which must
+refetch the subset's list and not the core's); hardcore paused; the game
+closed; an unknown ROM hidden and not recorded in the session log.
+
+Black box on purpose: it imports nothing of the daemon's, so it holds while the
+daemon is restructured. `RA_SERVER` points the daemon at the fake server; it
+accepts plain http only to the loopback interface, since Connect requests carry
+the account's token. It runs in CI as its own step, and a deliberate mutation
+(a subset unlock refetching the core set) was checked to make it fail.
+
 ## A failing tick is logged, not fatal
 
 An exception escaping one 250 ms tick is caught in the main loop, logged with
@@ -52,6 +74,7 @@ persistent fault cannot fill the journal at four lines a second.
 | `RA_LIVE_STATS_MS` | `60000` | how often the live layer logs what it costs; `0` disables |
 | `RA_HISTORY` | `true` | local session log (attempts per boss, unlocks and points tonight) |
 | `RA_HISTORY_PATH` | `$XDG_STATE_HOME/ra-hud/history.db` | holds no secret |
+| `RA_SERVER` | `https://retroachievements.org` | for the integration tests' fake server only; https, or http to 127.0.0.1/localhost |
 | `RA_HUD_SCREEN` | unset | panel-side; e.g. `DP-2`. Unset = every screen |
 | `RA_HUD_ASPECT` | `1.3333` | panel-side; content aspect ratio |
 
@@ -282,6 +305,9 @@ systemctl --user enable --now ra-hud.service ra-hud-panel.service
 # development, with hot reload on both halves
 pnpm dev                      # tsx watch on the daemon
 qs -p shell/shell.qml         # Quickshell reloads QML on save
+
+# the real daemon against a fake RetroAchievements and a fake RetroArch (~10 s)
+pnpm test:e2e
 
 # the panel in a given situation, on a made-up game, beside the running daemon
 pnpm scenario                 # list: reach, places, degraded, pinned, rare, recap, ...

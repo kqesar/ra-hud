@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { retroarchConfigCandidates } from "./retroarch.ts";
+import { parseRaServer } from "./ra-server.ts";
 
 /**
  * Boundary #1: the process environment.
@@ -157,6 +158,18 @@ const envSchema = z.object({
     .transform((value) => value === "true"),
   /** Where that history lives. Holds no secret. */
   RA_HISTORY_PATH: z.string().min(1).optional(),
+  /**
+   * The RetroAchievements server, for the integration tests' local stand-in;
+   * unset in production. https only, or http to the loopback interface, so the
+   * Connect token cannot leave in clear text. See `src/ra-server.ts`.
+   */
+  RA_SERVER: z
+    .string()
+    .optional()
+    .superRefine((value, ctx) => {
+      const parsed = parseRaServer(value);
+      if (parsed instanceof Error) ctx.addIssue({ code: "custom", message: parsed.message });
+    }),
 });
 
 function defaultStatePath(): string {

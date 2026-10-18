@@ -18,6 +18,7 @@
     "typecheck": "tsc --noEmit",
     "probe": "tsx src/probe.ts",
     "test": "node --test src/*.test.ts shell/logic/*.test.mjs",
+    "test:e2e": "node --test src/e2e/*.e2e.ts",
     "verify:live": "tsx scripts/verify-live.ts",
     "coverage": "tsx scripts/coverage.ts",
     "checkup": "tsx scripts/checkup.ts",

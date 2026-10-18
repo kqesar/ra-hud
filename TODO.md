@@ -68,7 +68,10 @@ Order: data safety, then the test net, then the refactor, then features.
   the tracker; `@types/node` majors ignored (they follow the runtime). Front
   (QML) has no package dependencies and there is no Dockerfile; the Node
   runtime stays a manual LTS decision.
-- [ ] **3. Daemon integration tests** (#4).
+- [x] **3. Daemon integration tests** (#4). `pnpm test:e2e`, in CI: the real
+  daemon against a fake RA and a fake RetroArch, one evening in six steps, ~10 s.
+  Needed `RA_SERVER` (https or loopback http only) and a lock keyed on the
+  state path. A mutation of the subset-refetch rule made it fail, as it should.
 - [ ] **4. Split main.ts** (#5).
 - [ ] **5. Beaten / mastered** (#2).
 - [ ] **6. "Last time"** (#1).

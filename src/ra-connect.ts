@@ -24,8 +24,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { RA_SERVER } from "./ra-server.ts";
 
-const ENDPOINT = "https://retroachievements.org/dorequest.php";
+const ENDPOINT = `${RA_SERVER}/dorequest.php`;
 
 /**
  * RA rejects Connect requests that do not identify their client, with a bare

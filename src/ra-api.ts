@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { RA_SERVER } from "./ra-server.ts";
 import type { Config } from "./config.ts";
 
-const API_BASE = "https://retroachievements.org/API";
+const API_BASE = `${RA_SERVER}/API`;
 export const MEDIA_BASE = "https://media.retroachievements.org";
 
 /**
