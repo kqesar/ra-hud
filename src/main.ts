@@ -26,6 +26,7 @@ import { ApiTasks, PLACEMENT_DELAY_MS, STANDINGS_DELAY_MS } from "./api-tasks.ts
 import { BACKUP_CHECK_MS, backupIfDue } from "./backup.ts";
 import { familyOf, keepSitting, UNKNOWN_SITTING_MIN_MS } from "./family.ts";
 import { retroarchIsTestLaunch } from "./retroarch-process.ts";
+import { createNotifier, WATCHDOG_PING_MS } from "./notify.ts";
 import { budgetLine, requestBudget, type BudgetSnapshot } from "./request-budget.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
@@ -882,6 +883,12 @@ async function main(): Promise<void> {
   // repeating four times a second is logged once a minute, not each time.
   let lastTickError = "";
   let lastTickErrorAt = 0;
+  // systemd's watchdog: pinged on a timer, so a blocked event loop goes
+  // silent; and only while ticks keep finishing, so a hung one does too. The
+  // monotonic clock, since a suspended laptop's wall clock jumps. See src/notify.ts.
+  const notifier = createNotifier(process.env, undefined, (message) => log.warn("notify.failed", message));
+  let lastTickEndedAt = performance.now();
+  const watchdog = setInterval(() => notifier.alive(performance.now() - lastTickEndedAt), WATCHDOG_PING_MS);
   while (running) {
     try {
       await tick(controller.signal);
@@ -894,10 +901,14 @@ async function main(): Promise<void> {
         lastTickErrorAt = now;
       }
     }
+    lastTickEndedAt = performance.now();
+    // Up once a whole tick has run, failed or not: a failing tick is retried, not fatal.
+    notifier.ready();
     if (!running) break;
     await sleep(LOOP_MS, controller.signal);
   }
 
+  clearInterval(watchdog);
   live.close();
   if (session) closeHistorySession(session, Date.now());
   history?.close();

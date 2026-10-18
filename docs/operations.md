@@ -94,6 +94,37 @@ session log cut in two. Retrying is safe because every job re-derives what it
 needs on its own cadence. The same error repeating is logged once a minute, so a
 persistent fault cannot fill the journal at four lines a second.
 
+## Readiness and the watchdog
+
+`Restart=on-failure` only sees a process that **exits**. A daemon alive but
+stuck -- an event loop spinning, a tick awaiting a promise that never settles
+-- keeps its process, so systemd saw nothing wrong while the panel stayed
+frozen. The daemon's unit now uses systemd's notification protocol
+(`sd_notify`) for two things:
+
+| Message | When | What systemd does with it |
+|---|---|---|
+| `READY=1` | once, after the first full tick (configuration, lock, session log, one pass over every job) | `Type=notify`: the start counts as done only now, so `systemctl restart` -- and `deploy.sh` -- waits for it; `TimeoutStartSec=60` fails a start that never gets there |
+| `WATCHDOG=1` | every 20 s, from a timer, and only while ticks keep finishing | `WatchdogSec=60`: three missed pings and the daemon is killed (SIGABRT) and restarted by `Restart=on-failure` |
+
+Pinging from a **timer** catches a blocked event loop: the timer cannot fire.
+Pinging only while **ticks finish** (the last one within five minutes) catches a
+hung tick: the loop is free, but the daemon has stopped doing its work. Five
+minutes, because Node's HTTP client gives up on a silent server after 300 s on
+its own; a tick still unfinished past that is stuck, not slow. The clock is the
+monotonic one, so a laptop waking from suspend is not mistaken for a stall.
+
+Node cannot write to the notify socket -- it is a unix *datagram* socket, and
+`dgram` only speaks UDP -- so the messages go through `systemd-notify`, a
+child process (`src/notify.ts`). That is why the unit says `NotifyAccess=all`:
+the default only accepts messages from the main process. `systemd-notify`
+waits until systemd has processed each message, which closes the known race
+where a sender exits before systemd can tell which unit it belonged to. Outside
+systemd (`pnpm dev`, the tests) `NOTIFY_SOCKET` is unset and nothing is sent.
+
+`pnpm checkup` counts systemd's `Watchdog timeout` lines over the last day; any
+is worth reading the journal lines just before it.
+
 ## Configuration
 
 | Variable | Default | Notes |
@@ -327,7 +358,7 @@ and prints one line per answer, with the exact fix for anything wrong:
 | Area | Checked against |
 |---|---|
 | Node | `.nvmrc`, resolved in nvm's install tree as `install-service.sh` does |
-| Units | each installed unit equals its template rendered today; the daemon's `ExecStart` node exists and matches `.nvmrc`; both services active |
+| Units | each installed unit equals its template rendered today; the daemon's `ExecStart` node exists and matches `.nvmrc`; both services active; the deployed release against `origin/main`; watchdog restarts in the last 24 h |
 | Daemon config | `~/.config/ra-hud/env` exists, is mode 600, and passes the same Zod schema as the daemon |
 | RetroArch | `network_cmd_enable`, `log_to_file` + `log_verbosity`, `cheevos_enable`; `GET_STATUS` answers when RetroArch runs |
 | RetroAchievements | one `API_GetUserSummary` call |

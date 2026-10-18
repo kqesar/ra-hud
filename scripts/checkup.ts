@@ -32,8 +32,10 @@ import {
   checkWritableDir,
   checkBackup,
   checkThrottling,
+  checkWatchdog,
   checkDeployed,
   countThrottled,
+  countWatchdogTimeouts,
   type BackupReading,
   nodeOfUnit,
   parseEnvFile,
@@ -137,6 +139,19 @@ try {
 }
 unitChecks.push(checkDeployed(deployedRevision, mainRevision));
 
+// The daemon's journal over the last day: watchdog restarts here, 429s below.
+let journalLines: string[] | null = null;
+try {
+  const journal = execFileSync("journalctl", ["--user", "-u", "ra-hud.service", "--since", "-24h", "--no-pager", "-o", "cat"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  journalLines = journal.split("\n");
+} catch {
+  journalLines = null;
+}
+unitChecks.push(checkWatchdog(journalLines && countWatchdogTimeouts(journalLines)));
+
 sections.push(["Runtime and services", [checkNvmrc(spec, picked), ...unitChecks]]);
 
 // The daemon's own configuration, read the way systemd hands it over.
@@ -179,16 +194,7 @@ if (fileEnv && problems?.length === 0) {
     raError = String(error instanceof Error ? error.message : error).replaceAll(config.apiKey, "***");
   }
   // RA's 429s over the last day, from the daemon's journal.
-  let throttled: number | null = null;
-  try {
-    const journal = execFileSync("journalctl", ["--user", "-u", "ra-hud.service", "--since", "-24h", "--no-pager", "-o", "cat"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    throttled = countThrottled(journal.split("\n"));
-  } catch {
-    throttled = null;
-  }
+  const throttled = journalLines && countThrottled(journalLines);
   sections.push(["RetroAchievements", [checkRaReachable(raError, raUser), checkThrottling(throttled)]]);
 
   // Where the daemon writes, against what its sandbox allows.

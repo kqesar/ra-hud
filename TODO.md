@@ -64,9 +64,10 @@ found while planning; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   `--appendconfig` (every tool's test launch) shows the panel but its session
   is discarded at closing; a test instance beside the player's own never drops
   the player's. `src/retroarch-process.ts`, `src/e2e/sittings.e2e.ts`.
-- [ ] **5. systemd watchdog and real readiness.** `Type=notify`, `READY=1` at
-  the first state, `WATCHDOG=1` every 20 s, `WatchdogSec=60`; deploy checks
-  readiness instead of sleeping 4 s.
+- [x] **5. systemd watchdog and real readiness.** `Type=notify`, `READY=1`
+  after the first tick, `WATCHDOG=1` every 20 s while ticks keep finishing,
+  `WatchdogSec=60`, all through `systemd-notify` (`src/notify.ts`); deploy
+  waits on readiness; `checkup` counts watchdog restarts.
 - [ ] **3. Local visual tests.** `pnpm visual`: every scenario captured at
   240×1080, 320×1440 and 480×2160 with a frozen clock, compared to approved
   baselines.

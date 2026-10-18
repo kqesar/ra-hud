@@ -56,7 +56,11 @@ passed on that exact commit (`gh run list --commit`). Then it:
    renamed over it, and `rename(2)` replaces it in one step, so a service
    starting at that instant sees the old release or the new one, never a mix;
 3. re-renders the units (idempotent; also what picks up a Node upgrade);
-4. restarts both services and checks they are up four seconds later. If not, it
+4. restarts both services. The daemon is `Type=notify`: `systemctl restart`
+   returns only once it has said `READY=1`, after a first full tick, or fails
+   after `TimeoutStartSec=60` (see *Readiness and the watchdog* in
+   [operations](operations.md)). The panel says nothing of the kind, so it gets
+   two seconds to fall over before both are checked active. If either is not, it
    switches back to the previous release and restarts again on that;
 5. prunes the releases beyond the five newest, never the one running.
 

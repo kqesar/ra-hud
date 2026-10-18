@@ -358,6 +358,29 @@ export function checkDeployed(deployed: string | null, main: string | null): Che
 }
 
 /**
+ * Has systemd's watchdog restarted the daemon lately? Each one means it was
+ * alive but stuck -- the event loop blocked, or a tick that never finished --
+ * for a minute; see src/notify.ts. Counted from systemd's own lines in the
+ * unit's journal over the last 24 hours.
+ */
+export function checkWatchdog(count: number | null): Check {
+  const name = "watchdog restarts";
+  if (count === null) return { name, status: "info", detail: "journal not readable; not checked" };
+  if (count === 0) return { name, status: "ok", detail: "none in the last 24 h" };
+  return {
+    name,
+    status: "warn",
+    detail: `${count} in the last 24 h: the daemon stopped turning and systemd restarted it`,
+    fix: 'journalctl --user -u ra-hud.service --since -24h | grep -B20 "Watchdog timeout"',
+  };
+}
+
+/** systemd's "Watchdog timeout" lines in a stretch of the unit's journal. */
+export function countWatchdogTimeouts(lines: string[]): number {
+  return lines.filter((line) => /Watchdog timeout/.test(line)).length;
+}
+
+/**
  * RA's 429s in a stretch of the daemon's journal: `ra.throttled` events, and,
  * for lines written before the journal turned JSON, the old text. A JSON line
  * is never matched as text -- its failure message mentions the 429 too.

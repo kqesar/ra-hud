@@ -5,6 +5,8 @@ import {
   countThrottled,
   checkDeployed,
   checkThrottling,
+  checkWatchdog,
+  countWatchdogTimeouts,
   checkCommandAnswers,
   checkEnvFile,
   checkRaReachable,
@@ -145,4 +147,16 @@ test("429s are counted from events, and from the old text lines only", () => {
     '{"t":"2026-10-18T20:01:00.000Z","level":"info","event":"state","msg":"state: …"}',
   ];
   strictEqual(countThrottled(lines), 2);
+});
+
+test("watchdog restarts are counted from systemd's lines, and any is worth a look", () => {
+  const lines = [
+    "ra-hud.service: Watchdog timeout (limit 1min)!",
+    "ra-hud.service: Killing process 4242 (node) with signal SIGABRT.",
+    '<6>{"t":"2026-10-18T20:01:00.000Z","level":"info","event":"start","msg":"ra-hud started: …"}',
+  ];
+  strictEqual(countWatchdogTimeouts(lines), 1);
+  strictEqual(checkWatchdog(0).status, "ok");
+  strictEqual(checkWatchdog(1).status, "warn");
+  strictEqual(checkWatchdog(null).status, "info");
 });

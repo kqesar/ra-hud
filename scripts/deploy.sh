@@ -31,9 +31,12 @@ switch_to() {
   mv -Tf "$ROOT/current.next" "$CURRENT"
 }
 
+# The daemon is Type=notify: `restart` returns once it has said READY=1 (a
+# first tick has run), or fails after TimeoutStartSec. The panel is a plain
+# process that says nothing, so it still gets a moment to fall over.
 restart_and_check() {
-  systemctl --user restart "${UNITS[@]}"
-  sleep 4
+  systemctl --user restart "${UNITS[@]}" || return 1
+  sleep 2
   for unit in "${UNITS[@]}"; do
     systemctl --user is-active --quiet "$unit" || return 1
   done

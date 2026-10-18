@@ -5,12 +5,19 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+# Ready once a first tick has run, alive while ticks keep finishing: see
+# src/notify.ts. NotifyAccess=all because the messages come from systemd-notify,
+# a child process, not from Node itself.
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=60
+WatchdogSec=60
 WorkingDirectory=@PROJECT@
 # Node strips TypeScript natively, so production needs no tsx/build step.
 ExecStart=@NODE@ @PROJECT@/src/main.ts
 # The API key lives here, outside the repo, mode 600.
 EnvironmentFile=%h/.config/ra-hud/env
+# A watchdog timeout counts as a failure, so this restarts a stuck daemon too.
 Restart=on-failure
 RestartSec=10
 # The daemon writes its state file and its patch cache; deny it everything else.
