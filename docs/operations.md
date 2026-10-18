@@ -17,7 +17,7 @@ its own, runs beside the service.
 
 ## Integration tests
 
-`pnpm test:e2e                 # ~30 s, the two files in parallel` runs the real `src/main.ts` as a child process against a fake
+`pnpm test:e2e` runs the real `src/main.ts` as a child process against a fake
 RetroAchievements (`src/e2e/fake-ra.ts`, an HTTP server on 127.0.0.1 serving a
 made-up game and a subset) and a fake RetroArch (`src/e2e/fake-retroarch.ts`,
 UDP), with a `retroarch.cfg` and a log the test writes, in a temporary
@@ -317,7 +317,7 @@ pnpm dev                      # tsx watch on the daemon
 pnpm dev:panel                # Quickshell reloads QML on save
 
 # the real daemon against a fake RetroAchievements and a fake RetroArch (~10 s)
-pnpm test:e2e
+pnpm test:e2e                 # ~30 s, the two files in parallel
 
 # the panel in a given situation, on a made-up game, beside the running daemon
 pnpm scenario                 # list: reach, places, degraded, pinned, rare, recap, ...
