@@ -165,6 +165,13 @@ systemd (`pnpm dev`, the tests) `NOTIFY_SOCKET` is unset and nothing is sent.
 `pnpm checkup` counts systemd's `Watchdog timeout` lines over the last day; any
 is worth reading the journal lines just before it.
 
+Checked for real on 2026-10-18: the daemon frozen with `kill -STOP` at
+17:23:58 was killed by systemd (`Watchdog timeout (limit 1min)!`, `Failed with
+result 'watchdog'`) and running again under a new PID at 17:24:58; `checkup`
+then flagged the restart. The kill signal is SIGABRT, so systemd-coredump keeps
+a core of the stuck process (10 MB here): `coredumpctl list node`, then
+`coredumpctl debug` shows where it was stuck.
+
 ## Configuration
 
 | Variable | Default | Notes |
