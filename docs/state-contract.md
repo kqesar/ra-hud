@@ -47,7 +47,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 24,
+  "schemaVersion": 25,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -102,6 +102,9 @@ than a tick of *wrong* ones.
   // every five minutes. Null before the first. See docs/polling.md.
   "requests": { "total": 83, "throttled": 0, "at": "2026-10-18T13:55:00.000Z",
                 "byEndpoint": [ { "name": "API_GetUserSummary", "count": 60 } ] },
+  // "À faire maintenant" over the last 30 days: shown, followed by the unlock
+  // (while shown or within 5 min), median delay. Null without a session log.
+  "suggestions": { "shown": 12, "hits": 9, "medianMs": 140000 },
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "log",    // | "retroarch-config" | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -155,7 +158,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 24,
+  "schemaVersion": 25,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   // Which game these rows describe. A mismatch against state.json means the
   // pair was caught mid-swap; the panel drops this payload for that tick.
@@ -226,7 +229,13 @@ than a tick of *wrong* ones.
   // Why rich presence is the server's copy, lagging up to two minutes:
   // "distrusted" | "no-script" | "no-memory" | "disabled" (the user's own
   // choice, not shown as a degradation) | null when computed here.
-  "richPresenceFallback": null
+  "richPresenceFallback": null,
+  // "À faire maintenant", decided by the daemon (src/next-step.ts) once it has
+  // held three seconds; null otherwise. `reason`: "pinned" | "missable" |
+  // "weekly" | "local" | "order" -- the panel words it.
+  "next": { "id": 9010, "title": "Sigil Collector", "description": "…",
+            "badgeUrl": "…", "url": "…", "type": "", "points": 10,
+            "reason": "pinned", "missing": ["Sigils held ↑"] }
 }
 ```
 

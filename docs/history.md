@@ -42,6 +42,8 @@ unlock (session_id, achievement_id, at, points, hardcore,  -- PK on the pair
         screenshot)                                         -- revision 2
 attempt(id, session_id, leaderboard_id, started_at, ended_at,
         outcome, value, value_ms, formatted)
+suggestion(id, session_id, achievement_id,                  -- revision 5
+           shown_at, hidden_at, unlocked_at)
 ```
 
 Times are epoch milliseconds, not ISO strings: they sort as integers, subtract
@@ -75,6 +77,22 @@ y a 3 j : In Turtle Rock" (`History.lastTime`: the latest *finished* sitting of
 the game that has a presence), and the overview across games its names.
 Migrated on a copy of the real log first (33 sessions, 16 unlocks, 17 attempts
 before and after).
+
+### Suggestions
+
+`suggestion` (revision 5) records each "À faire maintenant" showing: one row
+when the daemon's three-second gate lets a step through (`suggestionShown`),
+`hidden_at` when it goes -- another step, the radar losing it, the sitting
+closing -- and `unlocked_at` when the achievement follows. `recordUnlock`
+credits the **latest** showing of that achievement in the **same** sitting,
+on screen or gone less than five minutes ago (`SUGGESTION_GRACE_MS`), and only
+the first report of the unlock: the server repeating it later changes nothing.
+One unlock, one credit, so a step shown twice does not count twice.
+
+`suggestionStats` reads the last 30 days for the dashboard: showings, hits, the
+median delay from showing to unlock. A discarded sitting (a test launch, a short
+unknown one) takes its suggestions with it. Migrated on a copy of the real log
+first: 33 sessions, 16 unlocks and 17 attempts before and after, integrity ok.
 
 ### Migration discipline
 

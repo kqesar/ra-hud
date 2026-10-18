@@ -192,10 +192,14 @@ export class ApiTasks {
       const at = parseRaDate(achievement.unlockedAt);
       // Earned in an earlier sitting: not this session's doing.
       if (!at || at.getTime() < floor) continue;
-      history.recordUnlock(
+      const followedSuggestion = history.recordUnlock(
         { achievementId: achievement.id, points: achievement.points, hardcore: achievement.hardcore },
         at.getTime(),
       );
+      // The log tap missed it; the server's word credits the suggestion all the same.
+      if (followedSuggestion) {
+        this.deps.log.info("next.hit", `"à faire maintenant" followed: ${achievement.title}`, { achievementId: achievement.id });
+      }
     }
   }
 

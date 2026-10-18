@@ -42,12 +42,14 @@ level, event prefix and time.
 | :-- | :-- | :-- |
 | `start`, `stop`, `shutdown` | info | the daemon's life |
 | `state` | info | `state.json` rewritten: game, progress, mode, suppression |
-| `session.start`, `session.discarded` | info | a sitting opens; a short sitting of unknown content is dropped |
+| `session.start`, `session.discarded` | info | a sitting opens (`testLaunch` when started with `--appendconfig`); one is dropped, `reason` `short-unknown` or `test-launch` |
 | `content.unknown` | info | RA does not know the content; its family |
 | `unlock.local`, `unlock.expired` | info, warn | the log announced an unlock; one RA never confirmed |
 | `ra.failed`, `ra.throttled` | warn | a polled call failed, with the delay chosen; RA answered 429 |
 | `*.failed` (`subset`, `weekly`, `progression`, `notes`, `cache`, …) | warn | a decoration unavailable; the panel works without it |
 | `budget`, `backup`, `live.game`, `subsets`, `standings` | info | hourly budget, weekly copy, a game's logic compiled |
+| `next.shown`, `next.hidden`, `next.hit` | info | "À faire maintenant" appeared, went, was followed by the unlock |
+| `prefs.invalid`, `notify.failed` | warn | `panel-prefs.json` unreadable (pins ignored); a message to systemd refused |
 | `tick.failed` | error | an unexpected exception in the loop |
 
 Nothing secret goes in a field: the key and the Connect token never reach a

@@ -75,6 +75,9 @@ export const NO_LEADERBOARD_STATS: LeaderboardStats = {
   bestAllMs: null,
 };
 
+/** "À faire maintenant" over 30 days; see `History.suggestionStats`. */
+export type SuggestionStats = { shown: number; hits: number; medianMs: number | null };
+
 /** One calendar day of a game, finished sittings only. See `History.gameEvenings`. */
 /** One game's share of a period in the overview. */
 export type OverviewGame = { title: string; ms: number; unlocks: number; points: number };
@@ -195,7 +198,29 @@ const MIGRATIONS: string[] = [
      SET family = CASE WHEN instr(game, ' - ') > 1 THEN substr(game, 1, instr(game, ' - ') - 1) ELSE game END
    WHERE game_id IS NULL;
   `,
+  // 5: each "À faire maintenant" suggestion, from when it showed to when it
+  // went, and the unlock if it followed -- what tells a useful suggestion from
+  // a noisy one. See src/next-step.ts.
+  `
+  CREATE TABLE suggestion (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id     INTEGER NOT NULL REFERENCES session(id),
+    achievement_id INTEGER NOT NULL,
+    shown_at       INTEGER NOT NULL,
+    hidden_at      INTEGER,
+    unlocked_at    INTEGER
+  );
+
+  CREATE INDEX suggestion_by_session ON suggestion (session_id, achievement_id);
+  CREATE INDEX suggestion_by_time ON suggestion (shown_at);
+  `,
 ];
+
+/**
+ * An unlock still counts for a suggestion this long after it went: the player
+ * read it, walked out of the radar's room for a key, and came back.
+ */
+export const SUGGESTION_GRACE_MS = 5 * 60_000;
 
 type SessionInfo = {
   gameId: number | null;
@@ -239,6 +264,11 @@ export class History {
     gameTotals: StatementSync;
     bestAll: StatementSync;
     gameEvenings: StatementSync;
+    insertSuggestion: StatementSync;
+    hideSuggestion: StatementSync;
+    suggestionUnlocked: StatementSync;
+    deleteSessionSuggestions: StatementSync;
+    suggestionsSince: StatementSync;
   };
 
   private sessionId: number | null = null;
@@ -262,6 +292,10 @@ export class History {
    */
   private readonly boardCache = new Map<number, LeaderboardStats>();
   private totalsCache: { unlocks: number; points: number } | null = null;
+  /** The suggestion on screen, if any; see `suggestionShown`. */
+  private openSuggestion: number | null = null;
+  /** `suggestionStats`, until a suggestion or an unlock changes it. */
+  private suggestionCache: { at: number; value: SuggestionStats } | null = null;
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -382,6 +416,23 @@ export class History {
            FROM attempt a JOIN session s ON s.id = a.session_id
           WHERE s.game_id = ? AND a.leaderboard_id = ?
             AND a.outcome = 'submitted' AND a.value_ms IS NOT NULL`,
+      ),
+      insertSuggestion: db.prepare(
+        `INSERT INTO suggestion (session_id, achievement_id, shown_at) VALUES (?, ?, ?)`,
+      ),
+      hideSuggestion: db.prepare(`UPDATE suggestion SET hidden_at = ? WHERE id = ? AND hidden_at IS NULL`),
+      // The latest showing of that achievement in this sitting, on screen or gone
+      // less than the grace ago: one unlock credits one suggestion.
+      suggestionUnlocked: db.prepare(
+        `UPDATE suggestion SET unlocked_at = ?
+          WHERE id = (SELECT id FROM suggestion
+                       WHERE session_id = ? AND achievement_id = ? AND unlocked_at IS NULL
+                         AND (hidden_at IS NULL OR ? - hidden_at <= ?)
+                       ORDER BY id DESC LIMIT 1)`,
+      ),
+      deleteSessionSuggestions: db.prepare(`DELETE FROM suggestion WHERE session_id = ?`),
+      suggestionsSince: db.prepare(
+        `SELECT shown_at AS shownAt, unlocked_at AS unlockedAt FROM suggestion WHERE shown_at >= ?`,
       ),
     };
 
@@ -509,6 +560,7 @@ export class History {
    */
   endSession(now = Date.now(), presence: string | null = null): void {
     if (this.sessionId === null) return;
+    this.suggestionHidden(now);
     this.statements.endSession.run(now, this.sessionId);
     if (presence) this.statements.setLastPresence.run(presence, this.sessionId);
     this.sessionId = null;
@@ -538,6 +590,7 @@ export class History {
     try {
       this.statements.deleteSessionAttempts.run(id);
       this.statements.deleteSessionUnlocks.run(id);
+      this.statements.deleteSessionSuggestions.run(id);
       this.statements.deleteSession.run(id);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -546,6 +599,8 @@ export class History {
     }
     this.sessionId = null;
     this.sessionGameId = null;
+    this.openSuggestion = null;
+    this.suggestionCache = null;
     this.boardCache.clear();
     this.totalsCache = null;
     this.totalsByGame = null;
@@ -565,6 +620,9 @@ export class History {
    * Remember where RetroArch saved the picture of an unlock in this session. A
    * no-op for an unlock this session did not record -- an achievement earned
    * in an earlier sitting keeps no picture here.
+   *
+   * True when it followed an "À faire maintenant" suggestion of it: see
+   * `suggestionShown`.
    */
   noteScreenshot(achievementId: number, path: string): void {
     if (this.sessionId === null) return;
@@ -574,8 +632,8 @@ export class History {
   recordUnlock(
     unlock: { achievementId: number; points: number; hardcore: boolean },
     at = Date.now(),
-  ): void {
-    if (this.sessionId === null) return;
+  ): boolean {
+    if (this.sessionId === null) return false;
     const result = this.statements.insertUnlock.run(
       this.sessionId,
       unlock.achievementId,
@@ -586,7 +644,54 @@ export class History {
     if (result.changes > 0) {
       this.totalsCache = null;
       this.overviewCache = null;
+      const credited = this.statements.suggestionUnlocked.run(
+        at, this.sessionId, unlock.achievementId, at, SUGGESTION_GRACE_MS,
+      );
+      if (credited.changes > 0) {
+        this.suggestionCache = null;
+        return true;
+      }
     }
+    return false;
+  }
+
+  /**
+   * "À faire maintenant" put an achievement on screen. One row per showing:
+   * the same achievement suggested twice in a sitting is two rows, and an
+   * unlock credits the latest. See src/next-step.ts.
+   */
+  suggestionShown(achievementId: number, now = Date.now()): void {
+    if (this.sessionId === null) return;
+    this.suggestionHidden(now);
+    const result = this.statements.insertSuggestion.run(this.sessionId, achievementId, now);
+    this.openSuggestion = Number(result.lastInsertRowid);
+    this.suggestionCache = null;
+  }
+
+  /** The suggestion on screen went: another came, the radar lost it, the sitting ended. */
+  suggestionHidden(now = Date.now()): void {
+    if (this.openSuggestion === null) return;
+    this.statements.hideSuggestion.run(now, this.openSuggestion);
+    this.openSuggestion = null;
+  }
+
+  /**
+   * The last 30 days of suggestions: how many showed, how many the unlock
+   * followed, and the median delay. Memoised until a suggestion or an unlock
+   * changes it, and for ten minutes at most, so the window slides.
+   */
+  suggestionStats(now = Date.now()): SuggestionStats {
+    if (this.suggestionCache && now - this.suggestionCache.at < 10 * 60_000) return this.suggestionCache.value;
+    const rows = this.statements.suggestionsSince.all(now - 30 * 24 * 60 * 60_000) as {
+      shownAt: number; unlockedAt: number | null;
+    }[];
+    const delays = rows
+      .filter((r) => r.unlockedAt !== null)
+      .map((r) => Number(r.unlockedAt) - Number(r.shownAt))
+      .sort((a, b) => a - b);
+    const value = { shown: rows.length, hits: delays.length, medianMs: delays.length > 0 ? median(delays) : null };
+    this.suggestionCache = { at: now, value };
+    return value;
   }
 
   attemptStarted(leaderboardId: number, now = Date.now()): void {

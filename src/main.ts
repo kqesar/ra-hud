@@ -27,6 +27,8 @@ import { BACKUP_CHECK_MS, backupIfDue } from "./backup.ts";
 import { familyOf, keepSitting, UNKNOWN_SITTING_MIN_MS } from "./family.ts";
 import { retroarchIsTestLaunch } from "./retroarch-process.ts";
 import { createNotifier, WATCHDOG_PING_MS } from "./notify.ts";
+import { nextStep, StepGate, stepInputOf } from "./next-step.ts";
+import { PanelPrefs } from "./panel-prefs.ts";
 import { budgetLine, requestBudget, type BudgetSnapshot } from "./request-budget.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
@@ -280,7 +282,37 @@ async function refreshCapture(latestId: number | null, now: number): Promise<voi
  * them. Slow first means the worst case is one tick of missing rows, not wrong
  * ones.
  */
+/** The achievements pinned in the panel, for "À faire maintenant"; see src/panel-prefs.ts. */
+const panelPrefs = new PanelPrefs(join(dirname(config.statePath), "panel-prefs.json"), (message) =>
+  log.warn("prefs.invalid", message),
+);
+const stepGate = new StepGate();
+
+/**
+ * "À faire maintenant" for the state about to be published, through the
+ * three-second gate; what it shows is what the session log records.
+ */
+function withNextStep(state: HudState, now: number): HudState {
+  const pins = state.game?.id != null ? panelPrefs.pinnedFor(state.game.id) : [];
+  const change = stepGate.update(nextStep(stepInputOf(state, pins)), now);
+  if (change.disappeared) {
+    history?.suggestionHidden(now);
+    log.info("next.hidden", `"à faire maintenant" gone: ${change.disappeared.title}`, {
+      achievementId: change.disappeared.id,
+    });
+  }
+  if (change.appeared) {
+    history?.suggestionShown(change.appeared.id, now);
+    log.info("next.shown", `"à faire maintenant": ${change.appeared.title} (${change.appeared.missing.join(", ")})`, {
+      achievementId: change.appeared.id,
+      reason: change.appeared.reason,
+    });
+  }
+  return change.shown === state.next ? state : { ...state, next: change.shown };
+}
+
 async function publish(state: HudState): Promise<void> {
+  state = withNextStep(state, Date.now());
   // Artwork the panel has not been given a local copy of yet. Deliberately not
   // awaited: a publish must never wait on a download. What lands is picked up by
   // `mediaArrived`, because the payload's URLs change without any *field* the
@@ -406,11 +438,14 @@ async function drainLogTail(): Promise<void> {
     if (game.pending.some((p) => p.id === event.achievementId)) continue;
 
     game.pending.push(pendingUnlockFrom(known, sessionMode().hardcore ?? false, new Date()));
-    history?.recordUnlock({
+    const followedSuggestion = history?.recordUnlock({
       achievementId: known.id,
       points: known.points,
       hardcore: sessionMode().hardcore ?? false,
     });
+    if (followedSuggestion) {
+      log.info("next.hit", `"à faire maintenant" followed: ${known.title}`, { achievementId: known.id });
+    }
     log.info("unlock.local", `local unlock: ${known.title} (#${known.id}, ${known.points} pts${known.set ? `, ${known.set}` : ""})`, {
       achievementId: known.id,
       points: known.points,
@@ -756,6 +791,7 @@ async function tick(signal: AbortSignal): Promise<void> {
     nextPresenceAt = now + PRESENCE_POLL_MS;
     lastStatus = await getStatus(config.commandPort);
     // One stat() in the steady state; only re-parsed when the file moves.
+    await panelPrefs.refresh();
     const settings = await readRetroarchSettings(config.retroarchConfigPaths);
     retroarchSettings = settings;
     hardcoreMode = settings.hardcore;

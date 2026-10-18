@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { History, NO_LEADERBOARD_STATS } from "./history.ts";
+import { History, NO_LEADERBOARD_STATS, SUGGESTION_GRACE_MS } from "./history.ts";
 
 /**
  * Everything runs against `:memory:`.
@@ -235,7 +235,7 @@ test("a revision-1 database upgrades in place and keeps its unlocks", async () =
     { achievement_id: 2192, screenshot: null },
     { achievement_id: 2282, screenshot: "/shots/Zelda-cheevo-2282.png" },
   ]);
-  assert.equal(version.v, 4);
+  assert.equal(version.v, 5);
 });
 
 test("the session's unlocks and attempted boards are there for the recap", () => {
@@ -428,10 +428,10 @@ test("unknown content is grouped by family in the overview, and old rows get the
   history3.endSession(now - 1_800_000);
   history3.close();
   const v3 = new DatabaseSync(path);
-  v3.exec("ALTER TABLE session DROP COLUMN family; DELETE FROM schema_version WHERE version = 4;");
+  v3.exec("DROP TABLE suggestion; ALTER TABLE session DROP COLUMN family; DELETE FROM schema_version WHERE version >= 4;");
   v3.close();
 
-  const history = History.open(path); // upgrades to 4 and backfills
+  const history = History.open(path); // upgrades to 5 and backfills
   history.startSession({ gameId: null, system: "super_nes", game: "alttpr - NoGlitches-open", hardcore: true }, now - 1_000_000);
   history.noteSessionFamily("alttpr");
   history.endSession(now - 400_000);
@@ -444,5 +444,58 @@ test("unknown content is grouped by family in the overview, and old rows get the
     ["alttpr · hors RA", 2_400_000],
     ["Vault Quest", 200_000],
   ], "both seeds under one family, whatever their file names");
+  history.close();
+});
+
+test("a suggestion the unlock follows is a hit, while shown or within the grace", () => {
+  const history = History.open(":memory:");
+  const t0 = Date.parse("2026-10-18T20:00:00Z");
+  history.startSession(SESSION, t0);
+
+  history.suggestionShown(101, t0 + 1_000);
+  history.recordUnlock({ achievementId: 101, points: 10, hardcore: true }, t0 + 61_000); // while shown
+
+  history.suggestionShown(102, t0 + 100_000); // closes 101's row
+  history.suggestionHidden(t0 + 110_000);
+  history.recordUnlock({ achievementId: 102, points: 5, hardcore: true }, t0 + 110_000 + SUGGESTION_GRACE_MS); // at the grace's edge
+
+  history.suggestionShown(103, t0 + 500_000);
+  history.suggestionHidden(t0 + 510_000);
+  history.recordUnlock({ achievementId: 103, points: 5, hardcore: true }, t0 + 510_001 + SUGGESTION_GRACE_MS); // past it
+
+  history.suggestionShown(104, t0 + 900_000); // never unlocked
+  history.recordUnlock({ achievementId: 105, points: 5, hardcore: true }, t0 + 905_000); // never suggested
+
+  // Delays of 60 s and 10 s + the grace: the lower median of two is their mean.
+  assert.deepEqual(history.suggestionStats(t0 + 1_000_000), { shown: 4, hits: 2, medianMs: (60_000 + 10_000 + SUGGESTION_GRACE_MS) / 2 });
+  history.close();
+});
+
+test("an unlock credits one showing, the latest, and only in its own sitting", () => {
+  const history = History.open(":memory:");
+  const t0 = Date.parse("2026-10-18T20:00:00Z");
+  history.startSession(SESSION, t0);
+  history.suggestionShown(101, t0 + 1_000);
+  history.suggestionHidden(t0 + 2_000);
+  history.suggestionShown(101, t0 + 3_000);
+  history.endSession(t0 + 4_000); // closes the open showing
+  history.startSession(SESSION, t0 + 10_000);
+  history.recordUnlock({ achievementId: 101, points: 10, hardcore: true }, t0 + 11_000);
+  assert.deepEqual(history.suggestionStats(t0 + 20_000), { shown: 2, hits: 0, medianMs: null }, "another sitting's suggestion");
+  history.suggestionShown(101, t0 + 12_000);
+  history.suggestionShown(101, t0 + 13_000);
+  // The unlock was already recorded this sitting: a repeat report changes nothing.
+  history.recordUnlock({ achievementId: 101, points: 10, hardcore: true }, t0 + 14_000);
+  assert.equal(history.suggestionStats(t0 + 30_000).hits, 0);
+  history.close();
+});
+
+test("a discarded sitting takes its suggestions with it", () => {
+  const history = History.open(":memory:");
+  const t0 = Date.parse("2026-10-18T20:00:00Z");
+  history.startSession(SESSION, t0);
+  history.suggestionShown(101, t0 + 1_000);
+  history.discardSession();
+  assert.deepEqual(history.suggestionStats(t0 + 2_000), { shown: 0, hits: 0, medianMs: null });
   history.close();
 });

@@ -203,6 +203,8 @@ sequenceDiagram
 | `src/build-state.ts` | Assembles the published `HudState` from explicit inputs; unit-tested on its own |
 | `src/api-tasks.ts` | Every RetroAchievements call on its own schedule: the polls, their shared backoff, the decorations |
 | `src/probe.ts` | One-shot raw payload dump, for confirming field shapes |
+| `src/next-step.ts` | "À faire maintenant": the choice, and the three-second gate before it shows ([panel](panel.md#what-to-do-now)) |
+| `src/panel-prefs.ts` | The panel's pins, read and validated for the step |
 | `src/notify.ts` | Readiness and watchdog messages to systemd ([operations](operations.md#readiness-and-the-watchdog)) |
 | `src/retroarch-process.ts` | Tells a tool's test launch of RetroArch (`--appendconfig`) from the player's ([history](history.md#test-launches)) |
 | `shell/HudState.qml` | Singleton: watches both state files, exposes parsed fields |

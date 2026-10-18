@@ -155,7 +155,7 @@ minute gets none.
 
 One achievement heads the within-reach block when there is something worth
 doing right now -- and nothing when it cannot be said as fact. The rule
-(`nextStep` in `shell/logic/achievements.mjs`):
+(`nextStep` in `src/next-step.ts`; the panel only draws `live.next`):
 
 - **Only what the proximity radar puts a named condition or two away.** The
   radar publishes such a row only when every missing condition can be named
@@ -182,6 +182,30 @@ second, so a `ResetIf` true for a single frame can escape it. The three-second
 window and the refusal of any condition it cannot name narrow that further, and
 the wording promises no more than the radar's row does. Every rule above has a
 test, the silences included. `pnpm scenario next --panel` shows it.
+
+### Measured, not assumed
+
+Until 2026-10-18 the panel decided the step itself, so nothing knew how often it
+was right. The decision moved into the daemon -- the same rules, the same three
+seconds, the same tests ported -- for one reason: what is recorded has to be
+exactly what was on screen. Each showing is a row of the session log
+(`suggestion`, revision 5, see [history](history.md#suggestions)), closed when
+the step goes, and credited when the achievement follows while it is shown or
+within five minutes (the player read it, left the room for a key, came back).
+The **Technique** tab of the dashboard reads the last 30 days: « 12 affichées ·
+9 suivies du succès (75 %) · délai médian 2 min ». The journal says it too:
+`next.shown`, `next.hidden`, `next.hit`.
+
+What this measures is a share of suggestions followed, not whether each named
+condition was true at that instant: a player can ignore a perfect suggestion,
+and an unlock can follow by another route. A low share is still the signal that
+matters -- suggestions nobody follows are noise on a 291-pixel bar. The pins it
+ranks first are read from the panel's `panel-prefs.json`, validated with Zod
+(`src/panel-prefs.ts`): the file is another process's output, editable by
+hand, and a malformed one must cost the pins, not a crash on every tick.
+
+Every visual capture of the bars stayed identical to the pixel when the
+decision moved: the scenarios compute `next` with the daemon's own code.
 
 ## The last time
 

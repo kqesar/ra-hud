@@ -11,7 +11,7 @@ import {
 import { NO_MISSABLES, type HudMissables } from "./missables.ts";
 import type { Suppression } from "./suppression.ts";
 import type { Config } from "./config.ts";
-import type { Overview } from "./history.ts";
+import type { Overview, SuggestionStats } from "./history.ts";
 import type { BudgetSnapshot } from "./request-budget.ts";
 
 /**
@@ -25,7 +25,7 @@ import type { BudgetSnapshot } from "./request-budget.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 export type HudAchievement = {
   id: number | null;
@@ -451,6 +451,33 @@ export type HudState = {
    * dashboard. Null before the first. See `src/request-budget.ts`.
    */
   requests: BudgetSnapshot | null;
+  /**
+   * How "À faire maintenant" has fared over the last 30 days: suggestions
+   * shown, how many the unlock followed (while shown, or within five minutes),
+   * and the median delay. Null without a session log. See `History.suggestionStats`.
+   */
+  suggestions: SuggestionStats | null;
+  /** "À faire maintenant", once it has held three seconds; null otherwise. */
+  next: HudNextStep | null;
+};
+
+/**
+ * "À faire maintenant": the one achievement worth doing now. Decided and timed
+ * by the daemon (`src/next-step.ts`) so that what is recorded is what was
+ * shown; the panel only draws it.
+ */
+export type HudNextStep = {
+  id: number;
+  title: string;
+  description: string;
+  badgeUrl: string | null;
+  url: string;
+  type: string;
+  points: number;
+  /** What put it first: pinned, missable, the week's, tied to the place, else the set's order. */
+  reason: "pinned" | "missable" | "weekly" | "local" | "order";
+  /** The radar's named missing conditions, one or two. */
+  missing: string[];
 };
 
 export type HudBoard = {
@@ -583,6 +610,8 @@ export type HudLiveState = {
   memory: { available: boolean; reason: string | null };
   paused: boolean;
   richPresenceFallback: RichPresenceFallback | null;
+  /** "À faire maintenant": it moves with the radar, so it lives here. */
+  next: HudNextStep | null;
 };
 
 /**
@@ -651,6 +680,7 @@ export function toSlowState(
     award: state.award,
     overview: state.overview,
     requests: state.requests,
+    suggestions: state.suggestions,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -717,6 +747,7 @@ export function toLiveState(
     memory: state.memory,
     paused: state.paused,
     richPresenceFallback: state.richPresenceFallback,
+    next: state.next && localise !== KEEP_REMOTE ? { ...state.next, badgeUrl: localise(state.next.badgeUrl) } : state.next,
   };
 }
 
@@ -832,6 +863,8 @@ export function toHudState(
     award: null,
     overview: null,
     requests: null,
+    suggestions: null,
+    next: null,
     consoles: [],
   };
 }
@@ -1193,6 +1226,7 @@ export function slowFingerprint(state: HudState): string {
     overview: state.overview,
     // A snapshot every five minutes at most: its time is what moves.
     requests: state.requests?.at ?? null,
+    suggestions: state.suggestions,
   });
 }
 
@@ -1228,5 +1262,7 @@ export function liveFingerprint(state: HudState): string {
     memory: state.memory.available,
     paused: state.paused,
     richPresenceFallback: state.richPresenceFallback,
+    // The step's id and what it misses: the rest of the row follows them.
+    next: state.next ? `${state.next.id}:${state.next.missing.join("|")}` : null,
   });
 }

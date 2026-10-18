@@ -499,31 +499,18 @@ Item {
 
       // ---- what to do now -----------------------------------------------------
       // One achievement the radar puts a named condition away, picked by what
-      // makes it urgent (logic/achievements.mjs, `nextStep`). It states nothing
-      // the radar does not already state on its own row, and says nothing when
-      // the radar's word is in doubt. A candidate has to hold for three seconds
-      // before it shows -- a room transition or a value read mid-change must
-      // not flash a suggestion -- and goes the instant it stops holding.
+      // makes it urgent. Decided by the daemon (src/next-step.ts), which shows
+      // it only once it has held three seconds -- a room transition or a value
+      // read mid-change must not flash a suggestion -- and records each one, to
+      // measure how often the unlock follows. It states nothing the radar does
+      // not already state on its own row, and says nothing when the radar's
+      // word is in doubt.
       Column {
         id: stepBlock
         width: parent.width
         spacing: 6
 
-        readonly property var candidate: HudState.nextStep
-        readonly property string candidateKey: candidate ? candidate.id + ":" + candidate.missing.join("|") : ""
-        property string stableKey: ""
-        readonly property var step: stableKey !== "" && candidateKey === stableKey ? candidate : null
-
-        onCandidateKeyChanged: {
-          stableKey = "";
-          if (candidateKey !== "") settle.restart();
-          else settle.stop();
-        }
-        Timer {
-          id: settle
-          interval: 3000
-          onTriggered: stepBlock.stableKey = stepBlock.candidateKey
-        }
+        readonly property var step: HudState.next
 
         visible: step !== null
 
@@ -531,8 +518,8 @@ Item {
 
         Text {
           width: parent.width
-          text: stepBlock.step && stepBlock.step.reason !== ""
-            ? "À FAIRE MAINTENANT · " + stepBlock.step.reason.toUpperCase()
+          text: Fmt.stepReason(stepBlock.step) !== ""
+            ? "À FAIRE MAINTENANT · " + Fmt.stepReason(stepBlock.step).toUpperCase()
             : "À FAIRE MAINTENANT"
           color: Theme.accent
           font.pixelSize: Theme.fontTiny

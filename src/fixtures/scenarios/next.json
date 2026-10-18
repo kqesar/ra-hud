@@ -1,5 +1,5 @@
 {
-  "description": "What to do now: the pinned goal is a named condition away, so it heads the bar after three seconds.",
+  "description": "What to do now: the pinned goal is a named condition away, so it heads the bar (the daemon decides it after three seconds).",
   "state": {
     "here": {
       "place": "In the Cellar",

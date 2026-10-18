@@ -21,6 +21,7 @@ Singleton {
   function placeLabel(places) { return F.placeLabel(places); }
   function ago(milliseconds) { return F.ago(milliseconds); }
   function stepNote(step) { return A.stepNote(step); }
+  function stepReason(step) { return A.stepReason(step); }
   function periodLine(period) { return F.periodLine(period); }
   function periodGameLine(game) { return F.periodGameLine(game); }
   function requestsLine(snapshot) { return F.requestsLine(snapshot); }

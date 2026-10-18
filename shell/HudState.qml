@@ -203,20 +203,13 @@ Singleton {
   /** The local evaluator demoted: the server contradicted it, so the address space is in doubt. */
   readonly property bool distrusted: live ? live.richPresenceFallback === "distrusted" : false
   /**
-   * The one thing worth doing now, or null; see `nextStep` in
-   * logic/achievements.mjs. Facts the radar already states, or silence.
+   * "À faire maintenant", or null: decided by the daemon, which also waits out
+   * the three seconds and records each suggestion (src/next-step.ts). Facts
+   * the radar already states, or silence.
    */
-  readonly property var nextStep: A.nextStep({
-    here: here,
-    achievements: achievements,
-    pinnedIds: pinnedAchievements.map(a => a.id),
-    weeklyId: weekly ? weekly.achievementId : null,
-    hardcore: hardcore,
-    memoryAvailable: memoryAvailable,
-    distrusted: distrusted,
-    syncing: syncing,
-    ended: ended,
-  })
+  readonly property var next: live && live.next ? live.next : null
+  /** How "À faire maintenant" has fared over 30 days; null without a session log. */
+  readonly property var suggestions: hasData && data.suggestions ? data.suggestions : null
   /** True when the daemon can read emulated RAM; false disables both of the above. */
   readonly property bool memoryAvailable: live ? live.memory.available === true : false
   readonly property var session: hasData && data.session ? data.session : null
@@ -260,7 +253,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 24) return parsed;
+      if (parsed && parsed.schemaVersion === 25) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

@@ -75,7 +75,7 @@ PanelWindow {
   }
 
   // Long enough for the state files to load and every animation to finish
-  // (the longest runs 900 ms, the "à faire maintenant" settle 3 s).
+  // (the longest runs 900 ms).
   Timer {
     interval: 4000
     running: HudState.hasData

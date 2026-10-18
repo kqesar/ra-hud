@@ -77,9 +77,12 @@ found while planning; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   (`DashboardContent.qml`, `logic/dashboard.mjs`); opens on the last tab, Jeu
   giving way without a game; "SUCCÈS MANQUANTS" no longer shown over nothing.
   Scenario `nogame`; the three tabs captured by `pnpm visual`.
-- [ ] **2. Measure "À faire maintenant".** Decided in the daemon, published in
-  `live.json`, each suggestion and its outcome in history revision 5, hit rate
-  on the dashboard.
+- [x] **2. Measure "À faire maintenant".** Decided in the daemon
+  (`src/next-step.ts`, same rules and three seconds, tests ported), published
+  as `live.next` (schema 25); each showing and whether the unlock followed
+  within 5 min in history revision 5; pins read from `panel-prefs.json` with
+  Zod; the 30-day share in the Technique tab; `next.shown/hidden/hit` in the
+  journal. Bars identical to the pixel after the move.
 - [ ] **7. alltp-tracker's stream view in the bars during a seed.** Must stay
   inside the black bands at 1080p, 1440p and 4K. Needs QtWebEngine to load in
   Quickshell, and an obs view that autotracks on its own — the latter is the

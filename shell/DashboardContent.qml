@@ -15,7 +15,8 @@ import "logic/dashboard.mjs" as D
  *                    leaderboard with where you stand.
  *   Soirées & bilan  where the last sitting ended and the game evening by
  *                    evening; every game over the last week and month.
- *   Technique        how the daemon sees the game, the requests sent to
+ *   Technique        how the daemon sees the game, how often "À faire
+ *                    maintenant" was followed, the requests sent to
  *                    RetroAchievements in the last hour, the release running.
  *
  * It reads the same HudState the bars do and reuses their rows; nothing here
@@ -473,6 +474,16 @@ Rectangle {
             font.pixelSize: Theme.fontSmall
             wrapMode: Text.WordWrap
           }
+        }
+
+        Item { width: 1; height: Theme.gap }
+
+        // Whether "À faire maintenant" earns its place: how often the unlock
+        // followed what it showed. A share, not a proof of each condition.
+        Heading { text: "À FAIRE MAINTENANT · 30 JOURS" }
+        Placeholder {
+          text: D.suggestionLine(HudState.suggestions) || "Aucune suggestion affichée sur 30 jours."
+          color: Theme.text
         }
 
         Item { width: 1; height: Theme.gap }

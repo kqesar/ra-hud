@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { openingTab, revisionLabel, TABS, techLines } from "./dashboard.mjs";
+import { openingTab, revisionLabel, suggestionLine, TABS, techLines } from "./dashboard.mjs";
 
 test("the dashboard opens on the tab last chosen", () => {
   strictEqual(openingTab("tech", true), "tech");
@@ -32,4 +32,12 @@ test("the technical lines name each mechanism, and flag the fallbacks", () => {
   strictEqual(slow[3].value, "illisible : no memory map");
   strictEqual(techLines({ detection: "none", logTap: true, hardcoreSource: "log" }, null).length, 3, "no live payload, no memory line");
   deepStrictEqual(techLines(null, null), []);
+});
+
+test("the suggestions' record reads as a share and a delay", () => {
+  strictEqual(suggestionLine({ shown: 12, hits: 9, medianMs: 140_000 }), "12 affichées · 9 suivies du succès (75 %) · délai médian 2 min");
+  strictEqual(suggestionLine({ shown: 1, hits: 1, medianMs: 40_000 }), "1 affichée · 1 suivie du succès (100 %) · délai médian 40 s");
+  strictEqual(suggestionLine({ shown: 3, hits: 0, medianMs: null }), "3 affichées · 0 suivie du succès (0 %)");
+  strictEqual(suggestionLine({ shown: 0, hits: 0, medianMs: null }), "");
+  strictEqual(suggestionLine(null), "");
 });

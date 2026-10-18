@@ -61,3 +61,20 @@ export function techLines(data, live) {
   }
   return lines;
 }
+
+/**
+ * "12 affichées · 9 suivies du succès (75 %) · délai médian 2 min", for the
+ * "Technique" tab: how "À faire maintenant" has fared over 30 days. A
+ * suggestion counts as followed when the achievement came while it was shown or
+ * within five minutes (src/history.ts). "" before the first.
+ */
+export function suggestionLine(stats) {
+  if (!stats || stats.shown === 0) return "";
+  const share = Math.round((100 * stats.hits) / stats.shown);
+  let line = `${stats.shown} affichée${stats.shown > 1 ? "s" : ""} · ${stats.hits} suivie${stats.hits > 1 ? "s" : ""} du succès (${share} %)`;
+  if (stats.medianMs !== null) {
+    const seconds = Math.round(stats.medianMs / 1000);
+    line += " · délai médian " + (seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`);
+  }
+  return line;
+}

@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NO_MISSABLES } from "./missables.ts";
+import { nextStep, stepInputOf } from "./next-step.ts";
 import { SCHEMA_VERSION, writeLiveState, writeSlowState, type HudGameAchievement, type HudState } from "./state.ts";
 
 /**
@@ -225,6 +226,8 @@ export function baseState(now: number): HudState {
       throttled: 0,
       at: new Date(now - 2 * MINUTE).toISOString(),
     },
+    suggestions: { shown: 12, hits: 9, medianMs: 2 * MINUTE + 20_000 },
+    next: null,
   };
 }
 
@@ -261,6 +264,12 @@ export function applyScenario(base: HudState, scenario: Scenario, now: number): 
   state.leaderboards = state.leaderboards.map((b) =>
     b.running ? { ...b, anchorAt: new Date(now - b.elapsedMs).toISOString() } : b,
   );
+  // "À faire maintenant" as the daemon decides it, from the scenario's own
+  // radar rows and pins: a picture of the real choice, past its three seconds.
+  const gameId = state.game?.id;
+  const prefix = `${gameId}:`;
+  const pins = scenarioPrefs(scenario).pinned.filter((key) => key.startsWith(prefix)).map((key) => Number(key.slice(prefix.length)));
+  state.next = nextStep(stepInputOf(state, pins));
   return { ...state, schemaVersion: SCHEMA_VERSION, updatedAt: new Date(now).toISOString() };
 }
 
