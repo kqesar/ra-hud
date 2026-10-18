@@ -33,6 +33,12 @@ import { LiveLayer } from "./live.ts";
 import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
 import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
+import {
+  ApiSchedule,
+  CONSOLE_ICONS_POLL_MS,
+  CONSOLES_POLL_MS,
+  THROTTLED_BACKOFF_MS,
+} from "./api-schedule.ts";
 import { IDENTIFY_GRACE_MS, suppressionFor, type Suppression } from "./suppression.ts";
 import { openMediaCache, type MediaCache } from "./media-cache.ts";
 import {
@@ -77,18 +83,8 @@ const LOOP_MS = 250;
 /** Memory cadence while the emulator is stopped: a heartbeat, not a poll. */
 const PAUSED_MEMORY_INTERVAL_MS = 1_000;
 const PRESENCE_POLL_MS = 2_000;
-const MAX_BACKOFF_MS = 10 * 60_000;
-/** Floor applied when RA answers 429, regardless of how few failures preceded it. */
-const THROTTLED_BACKOFF_MS = 5 * 60_000;
 /** How far before a session's start an RA-stamped unlock may still belong to it. */
 const CLOCK_SKEW_TOLERANCE_MS = 60_000;
-/**
- * Unlocks arrive in clusters: one trigger often cascades into two or three.
- * After any unlock, run the sentinel hard for a while so the follow-ups land
- * without waiting out a full interval.
- */
-const BURST_SENTINEL_MS = 5_000;
-const BURST_DURATION_MS = 60_000;
 /**
  * Give up on a locally-detected unlock the server never confirms. Without this,
  * a single mis-parsed log line would leave a phantom achievement on the panel
@@ -103,10 +99,6 @@ const LOG_PATH_RECHECK_MS = 30_000;
  * whole point is to replace it as soon as RA catches up.
  */
 const SYNCING_POLL_MS = 3_000;
-/** The library breakdown barely moves; refresh it far more lazily. */
-const CONSOLES_POLL_MS = 5 * 60_000;
-/** The console list is effectively static. */
-const CONSOLE_ICONS_POLL_MS = 24 * 60 * 60_000;
 
 let lastSummary: UserSummary | null = null;
 let lastAchievements: HudGameAchievement[] = [];
@@ -127,9 +119,7 @@ let nextProgressionAllowedAt = 0;
 /** A set with no progression data will not grow one this session. Ask rarely. */
 const PROGRESSION_RETRY_MS = 10 * 60_000;
 let lastConsoles: HudConsole[] = [];
-let nextConsolesAllowedAt = 0;
 let consoleIcons = new Map<number, string>();
-let nextConsoleIconsAllowedAt = 0;
 let lastPublished: HudState | null = null;
 let lastSlowFingerprint = "";
 let lastLiveFingerprint = "";
@@ -144,23 +134,18 @@ let mediaCache: MediaCache | null = null;
 /** Set when a prefetch burst actually landed files, so the URLs are worth rewriting. */
 let mediaArrived = false;
 let lastMediaSize = 0;
-let nextSummaryAllowedAt = 0;
-let nextSentinelAllowedAt = 0;
-let nextGameSetAllowedAt = 0;
+/** When each RA call may next go out, and the shared backoff. */
+const api = new ApiSchedule(config.pollIntervalMs, config.sentinelIntervalMs);
 /** Set when something says the achievement set is out of date, right now. */
 let gameSetWanted = false;
 /**
  * Last counters the sentinel saw, to spot the moment they move.
  *
- * This, `burstUntil` and `pendingUnlocks` describe the loaded game, yet live
- * here rather than on `Session`: without the command interface there is never a
- * session, and the log tap still delivers instant unlocks. `beginSession` resets
- * them.
+ * This and `pendingUnlocks` describe the loaded game, yet live here rather
+ * than on `Session`: without the command interface there is never a session,
+ * and the log tap still delivers instant unlocks. `beginSession` resets them.
  */
 let lastCounters: GameCounters | null = null;
-let burstUntil = 0;
-let consecutiveFailures = 0;
-let apiFailing = false;
 let warnedAboutCommandInterface = false;
 
 /** Presence is checked on its own cadence, so the answer has to survive ticks. */
@@ -553,47 +538,15 @@ function buildState(status: RetroArchStatus): HudState {
           }
         : state.game,
   };
-  return apiFailing ? { ...withList, stale: true } : withList;
+  return api.apiFailing ? { ...withList, stale: true } : withList;
 }
 
-/**
- * Push every API task out by the same backoff.
- *
- * A failure means RA is unreachable, not that one endpoint is unhappy, so all
- * three schedules move together rather than each retrying on its own and
- * multiplying the traffic against a server that is already struggling.
- */
+/** Push every polled RA call out by the shared backoff; see `ApiSchedule.failed`. */
 function backOffAfterFailure(error: unknown, what: string): void {
-  consecutiveFailures += 1;
-  apiFailing = true;
-  const reason = error instanceof RaApiError ? error.message : String(error);
-  log(`${what} failed (${consecutiveFailures}): ${reason}`);
-
-  // A 429 is not a blip. RA publishes no rate limit and sends no `Retry-After`,
-  // and it throttles readily -- a handful of daemon restarts inside a few
-  // minutes is enough to earn one. Retrying that on the ordinary curve is what
-  // turns a brief throttle into a sustained one, so it gets its own floor.
   const throttled = error instanceof RaApiError && error.status === 429;
-  const delay = Math.max(
-    throttled ? THROTTLED_BACKOFF_MS : 0,
-    Math.min(config.pollIntervalMs * 2 ** (consecutiveFailures - 1), MAX_BACKOFF_MS),
-  );
-  const until = Date.now() + delay;
-  nextSummaryAllowedAt = Math.max(nextSummaryAllowedAt, until);
-  nextSentinelAllowedAt = Math.max(nextSentinelAllowedAt, until);
-  nextGameSetAllowedAt = Math.max(nextGameSetAllowedAt, until);
-}
-
-function noteApiSuccess(): void {
-  consecutiveFailures = 0;
-  apiFailing = false;
-}
-
-/** Interval between sentinel calls, tightened while unlocks are cascading. */
-function sentinelInterval(): number {
-  return Date.now() < burstUntil
-    ? Math.min(BURST_SENTINEL_MS, config.sentinelIntervalMs)
-    : config.sentinelIntervalMs;
+  api.failed(throttled, Date.now());
+  const reason = error instanceof RaApiError ? error.message : String(error);
+  log(`${what} failed (${api.consecutiveFailures}): ${reason}`);
 }
 
 /** Which log file to follow, re-resolved on its own slow cadence. */
@@ -679,7 +632,7 @@ async function drainLogTail(): Promise<void> {
   if (detected) {
     // Confirm against the server, and expect neighbours to follow.
     gameSetWanted = true;
-    burstUntil = Date.now() + BURST_DURATION_MS;
+    api.burst(Date.now());
   }
 }
 
@@ -809,12 +762,12 @@ function recordServerUnlocks(): void {
 async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promise<void> {
   const now = Date.now();
 
-  if (now >= nextSummaryAllowedAt) {
+  if (now >= api.summaryAt) {
     try {
       // These three are independent, so issue them together: the panel's first
       // paint waits on the slowest, not on their sum.
-      const wantIcons = now >= nextConsoleIconsAllowedAt;
-      const wantConsoles = now >= nextConsolesAllowedAt;
+      const wantIcons = now >= api.consoleIconsAt;
+      const wantConsoles = now >= api.consolesAt;
 
       const [summary, icons, completion] = await Promise.all([
         fetchUserSummary(config, signal),
@@ -836,15 +789,15 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
 
       if (icons) {
         consoleIcons = icons;
-        nextConsoleIconsAllowedAt = Date.now() + CONSOLE_ICONS_POLL_MS;
+        api.consoleIconsAt = Date.now() + CONSOLE_ICONS_POLL_MS;
       }
       if (completion) {
         lastConsoles = toHudConsoles(completion, consoleIcons);
-        nextConsolesAllowedAt = Date.now() + CONSOLES_POLL_MS;
+        api.consolesAt = Date.now() + CONSOLES_POLL_MS;
       }
 
-      noteApiSuccess();
-      nextSummaryAllowedAt = Date.now() + config.pollIntervalMs;
+      api.succeeded();
+      api.summaryAt = Date.now() + config.pollIntervalMs;
     } catch (error) {
       backOffAfterFailure(error, "summary poll");
       return;
@@ -857,11 +810,11 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
   // The sentinel only makes sense while a game is actually being played: paused
   // or menu-bound, nothing can move, and the request would be pure noise.
   const playing = status.kind === "playing" && !status.paused;
-  if (playing && Date.now() >= nextSentinelAllowedAt) {
+  if (playing && Date.now() >= api.sentinelAt) {
     try {
       const counters = await fetchUserGameProgress(config, gameId, signal);
-      noteApiSuccess();
-      nextSentinelAllowedAt = Date.now() + sentinelInterval();
+      api.succeeded();
+      api.sentinelAt = Date.now() + api.sentinelInterval(Date.now());
 
       const moved =
         counters !== null &&
@@ -872,7 +825,7 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
       lastCounters = counters;
       if (moved) {
         gameSetWanted = true;
-        burstUntil = Date.now() + BURST_DURATION_MS;
+        api.burst(Date.now());
       }
     } catch (error) {
       backOffAfterFailure(error, "sentinel poll");
@@ -883,7 +836,7 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
   // The expensive call: the full set, needed for the "still missing" list. Spent
   // only when something says it moved, or once per slow interval as a backstop.
   const gameChanged = gameId !== lastAchievementsGameId;
-  if (gameSetWanted || gameChanged || Date.now() >= nextGameSetAllowedAt) {
+  if (gameSetWanted || gameChanged || Date.now() >= api.gameSetAt) {
     try {
       const progress: GameProgress = await fetchGameProgress(config, gameId, signal);
       lastAchievements = toHudAchievements(progress);
@@ -891,8 +844,8 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
       lastGameProgress = progress;
       recordServerUnlocks();
       gameSetWanted = false;
-      noteApiSuccess();
-      nextGameSetAllowedAt = Date.now() + config.pollIntervalMs;
+      api.succeeded();
+      api.gameSetAt = Date.now() + config.pollIntervalMs;
       reconcilePending();
     } catch (error) {
       backOffAfterFailure(error, "game set poll");
@@ -1048,7 +1001,6 @@ async function beginSession(
   // Daemon-level state describing the previous game; see `lastCounters`.
   pendingUnlocks = [];
   lastCounters = null;
-  burstUntil = 0;
   // The previous game's definitions describe different memory entirely.
   live.clear();
   // A timestamped log is created fresh at every RetroArch launch. Waiting out
@@ -1058,9 +1010,7 @@ async function beginSession(
   nextLogPathCheckAt = 0;
   if (retroarchSettings) await refreshLogPath(retroarchSettings, now);
   // Refresh RA promptly rather than waiting out the current interval.
-  nextSummaryAllowedAt = 0;
-  nextSentinelAllowedAt = 0;
-  nextGameSetAllowedAt = 0;
+  api.newContent();
 }
 
 async function tick(signal: AbortSignal): Promise<void> {
@@ -1127,8 +1077,8 @@ async function tick(signal: AbortSignal): Promise<void> {
 
   // Still waiting on RA to register the current game: come back in seconds, not
   // a minute. Without this the "syncing" placeholder lingered far too long.
-  if (state.syncing && !apiFailing) {
-    nextSummaryAllowedAt = Math.min(nextSummaryAllowedAt, Date.now() + SYNCING_POLL_MS);
+  if (state.syncing && !api.apiFailing) {
+    api.summaryAt = Math.min(api.summaryAt, Date.now() + SYNCING_POLL_MS);
   }
 
   // Publish every tick: the fingerprint check makes an unchanged state free,

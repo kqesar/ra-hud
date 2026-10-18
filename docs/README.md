@@ -185,7 +185,9 @@ sequenceDiagram
 | `src/live.ts` | Assembles the four above into the panel-facing view |
 | `src/titles.test.ts` | Its test cases, including the sequel-number trap |
 | `src/session.ts` | One loaded game's lifetime, and whether RA has caught up with it |
-| `src/main.ts` | The loop: presence gating, session lifecycle, backoff, publishing, signal handling |
+| `src/api-schedule.ts` | When each RA call may next go out: due times, the shared backoff, the 429 floor, the post-unlock burst |
+| `src/checkup.ts` | The verdicts behind `pnpm checkup` (`scripts/checkup.ts`) |
+| `src/main.ts` | The loop: presence gating, session lifecycle, publishing, signal handling |
 | `src/probe.ts` | One-shot raw payload dump, for confirming field shapes |
 | `shell/HudState.qml` | Singleton: watches both state files, exposes parsed fields |
 | `shell/SideBar.qml` | One pillarbox bar; computes its own width from screen geometry |

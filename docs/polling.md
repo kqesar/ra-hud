@@ -38,6 +38,11 @@ Five reductions keep this honest:
   is already struggling. Capped at 10 minutes; the panel keeps showing the last
   good values flagged `stale` rather than blanking.
 
+All of the above lives in `src/api-schedule.ts`: one `ApiSchedule` holding the
+due time of each call, the shared exponential backoff, the 429 floor and the
+post-unlock burst, with the clock passed in so `src/api-schedule.test.ts` can
+check the curve itself rather than trust it.
+
 ### 429 is a signal, not a blip
 
 RA publishes no rate limit and sends no `Retry-After`, but it *does* throttle
