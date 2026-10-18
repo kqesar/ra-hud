@@ -25,6 +25,7 @@ import {
 import { ApiTasks, PLACEMENT_DELAY_MS, STANDINGS_DELAY_MS } from "./api-tasks.ts";
 import { BACKUP_CHECK_MS, backupIfDue } from "./backup.ts";
 import { familyOf, keepSitting, UNKNOWN_SITTING_MIN_MS } from "./family.ts";
+import { retroarchIsTestLaunch } from "./retroarch-process.ts";
 import { budgetLine, requestBudget, type BudgetSnapshot } from "./request-budget.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
@@ -641,11 +642,19 @@ function lastPresence(ended: Session): string | null {
  */
 function closeHistorySession(ended: Session, now: number): void {
   if (!history) return;
+  if (ended.testLaunch) {
+    history.discardSession();
+    log.info("session.discarded", `session not recorded: ${ended.key} ran in a test launch (--appendconfig)`, {
+      reason: "test-launch",
+    });
+    return;
+  }
   if (!keepSitting(ended.suppression === "unrecognized", now - ended.startedAt.getTime())) {
     history.discardSession();
     log.info(
       "session.discarded",
       `session not recorded: ${ended.key} lasted under ${UNKNOWN_SITTING_MIN_MS / 60_000} min, unknown to RetroAchievements`,
+      { reason: "short-unknown" },
     );
     return;
   }
@@ -672,7 +681,11 @@ async function beginSession(
   // New content straight away: the previous game's recap is moot.
   recap = null;
   session = newSession(key, new Date(), tasks.summary?.LastGameID ?? null);
-  log.info("session.start", `session started: ${key}`, { key });
+  session.testLaunch = await retroarchIsTestLaunch(config.procDir);
+  log.info("session.start", `session started: ${key}${session.testLaunch ? " (test launch, not recorded)" : ""}`, {
+    key,
+    testLaunch: session.testLaunch,
+  });
   // The RA game id is not known yet -- that is the whole reason `syncing`
   // exists -- so the row starts without one and `refreshLive` fills it in.
   // Before the counters reset below: `effectiveHardcore` may still need them.

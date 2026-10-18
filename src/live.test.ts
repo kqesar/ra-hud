@@ -158,6 +158,7 @@ async function configWithCachedPatch(overrides: Partial<Config> = {}): Promise<C
     liveStatsMs: 0,
     history: false,
     historyPath: join(cacheDir, "history.db"),
+    procDir: "/proc",
     ...overrides,
   };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,11 +68,19 @@ function messagesOf(output: string): string[] {
     .filter((msg): msg is string => typeof msg === "string");
 }
 
-export async function startHarness(options: { content?: string; log?: string } = {}): Promise<Harness> {
+export async function startHarness(
+  options: { content?: string; log?: string; processes?: string[][] } = {},
+): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), "ra-hud-e2e-"));
   const ra = await startFakeRa();
   const retroarch = await startFakeRetroArch();
   const logPath = join(dir, "retroarch.log");
+  await mkdir(join(dir, "proc"));
+  // What runs on the fake machine, as /proc lists it: none by default.
+  for (const [index, argv] of (options.processes ?? []).entries()) {
+    await mkdir(join(dir, "proc", String(1000 + index)));
+    await writeFile(join(dir, "proc", String(1000 + index), "cmdline"), `${argv.join("\0")}\0`);
+  }
 
   await writeFile(
     join(dir, "retroarch.cfg"),
@@ -116,6 +124,9 @@ export async function startHarness(options: { content?: string; log?: string } =
       RA_SENTINEL_INTERVAL_MS: "5000",
       RA_PROXIMITY: "false",
       RA_LIVE_STATS_MS: "0",
+      // A process list of its own: a RetroArch running on this machine, a
+      // tool's test launch above all, must not decide whether the run is one.
+      RA_PROC_DIR: join(dir, "proc"),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

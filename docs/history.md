@@ -183,6 +183,24 @@ real randomizer evenings, which is why the family came in.
 No recap is shown for such content: the panel hid it throughout. A known game
 with an empty set is recorded like any other game: RA knows which game it is.
 
+### Test launches
+
+Tools testing against the real RetroArch -- the alltp-tracker session, this
+repo's own checks -- start it with `--appendconfig=<overrides>`, so the player's
+config, saves and states stay untouched. Their seed tests run 20 to 30 minutes,
+past the two-minute floor above, and were being filed as randomizer evenings.
+At a session's start the daemon lists the running processes
+(`src/retroarch-process.ts`): when every RetroArch among them carries
+`--appendconfig`, the session is a **test launch**. The panel shows as usual --
+a tool testing the panel needs it -- and the row is discarded at closing, unlocks
+and attempts included, like a short unknown sitting (`session.discarded`,
+`reason: "test-launch"` in the journal).
+
+"Every" is deliberate: a test instance running beside the player's own must not
+drop the player's evening. The player's launcher passes no `--appendconfig`
+(`RetroArch.AppImage %F`); a front-end that did would have every sitting
+discarded, and this check would have to learn another marker.
+
 ### Backups
 
 The daemon copies the log once a week into `backups/` beside it

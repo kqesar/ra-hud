@@ -170,6 +170,12 @@ const envSchema = z.object({
       const parsed = parseRaServer(value);
       if (parsed instanceof Error) ctx.addIssue({ code: "custom", message: parsed.message });
     }),
+  /**
+   * Where running processes are listed, to tell a tool's test launch of
+   * RetroArch from the player's (`src/retroarch-process.ts`). For the
+   * integration tests only: the machine's own RetroArch must not decide theirs.
+   */
+  RA_PROC_DIR: z.string().min(1).default("/proc"),
 });
 
 function defaultStatePath(): string {
@@ -225,6 +231,7 @@ export type Config = {
   liveStatsMs: number;
   history: boolean;
   historyPath: string;
+  procDir: string;
 };
 
 /**
@@ -284,5 +291,6 @@ export function loadConfig(): Config {
     liveStatsMs: env.RA_LIVE_STATS_MS === 0 ? 0 : Math.max(env.RA_LIVE_STATS_MS, 10_000),
     history: env.RA_HISTORY,
     historyPath: env.RA_HISTORY_PATH ?? defaultHistoryPath(),
+    procDir: env.RA_PROC_DIR,
   };
 }

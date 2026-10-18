@@ -70,6 +70,11 @@ export type Session = {
    * burst of requests at a game load with 429.
    */
   placementDue: Owed | null;
+  /**
+   * RetroArch was started by a tool with `--appendconfig`, not by the player:
+   * the sitting is dropped from the log when it closes. See src/retroarch-process.ts.
+   */
+  testLaunch: boolean;
 };
 
 /** A per-game fetch owed for later: which game, when, and how many tries in. See src/owed.ts. */
@@ -87,6 +92,7 @@ export function newSession(key: string, startedAt: Date, gameIdBefore: number | 
     suppression: null,
     standingsDue: null,
     placementDue: null,
+    testLaunch: false,
   };
 }
 

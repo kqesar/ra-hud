@@ -64,6 +64,11 @@ its set and subset published; a core unlock, then a subset unlock (which must
 refetch the subset's list and not the core's); hardcore paused; the game
 closed; an unknown ROM hidden, and a short sitting of it not recorded.
 
+`src/e2e/sittings.e2e.ts` checks that a RetroArch started with `--appendconfig`
+(a tool's test launch) shows the panel and leaves no session behind. The daemon
+reads the process list from `RA_PROC_DIR`, a directory the harness fills, so a
+RetroArch really running on the machine cannot decide the outcome.
+
 `src/e2e/failures.e2e.ts` covers the paths that broke before, each with a daemon
 of its own: RA answering 500 (the state turns `stale`, the game and its list stay
 on screen, the next try 60 s out); RA answering 429 (the next try 300 s out, and
@@ -123,6 +128,7 @@ persistent fault cannot fill the journal at four lines a second.
 | `RA_HISTORY` | `true` | local session log (attempts per boss, unlocks and points tonight) |
 | `RA_HISTORY_PATH` | `$XDG_STATE_HOME/ra-hud/history.db` | holds no secret |
 | `RA_SERVER` | `https://retroachievements.org` | for the integration tests' fake server only; https, or http to 127.0.0.1/localhost |
+| `RA_PROC_DIR` | `/proc` | for the integration tests only; where the test-launch check lists processes |
 | `RA_HUD_SCREEN` | unset | panel-side; e.g. `DP-2`. Unset = every screen |
 | `RA_HUD_ASPECT` | `1.3333` | panel-side; content aspect ratio |
 
@@ -355,7 +361,7 @@ pnpm dev                      # tsx watch on the daemon
 pnpm dev:panel                # Quickshell reloads QML on save
 
 # the real daemon against a fake RetroAchievements and a fake RetroArch (~10 s)
-pnpm test:e2e                 # ~30 s, the two files in parallel
+pnpm test:e2e                 # ~30 s, the files in parallel
 
 # the panel in a given situation, on a made-up game, beside the running daemon
 pnpm scenario                 # list: reach, places, degraded, pinned, rare, recap, ...

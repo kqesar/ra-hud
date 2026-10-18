@@ -55,6 +55,34 @@ confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-o
 
 ---
 
+## Seventh batch — agreed 2026-10-18 (night)
+
+Six of seven proposals agreed (the off-machine backup was declined), plus one
+found while planning; plan in `~/.claude/plans/generic-doodling-kettle.md`.
+
+- [x] **0. Test launches are not sittings.** A RetroArch started with
+  `--appendconfig` (every tool's test launch) shows the panel but its session
+  is discarded at closing; a test instance beside the player's own never drops
+  the player's. `src/retroarch-process.ts`, `src/e2e/sittings.e2e.ts`.
+- [ ] **5. systemd watchdog and real readiness.** `Type=notify`, `READY=1` at
+  the first state, `WATCHDOG=1` every 20 s, `WatchdogSec=60`; deploy checks
+  readiness instead of sleeping 4 s.
+- [ ] **3. Local visual tests.** `pnpm visual`: every scenario captured at
+  240×1080, 320×1440 and 480×2160 with a frozen clock, compared to approved
+  baselines.
+- [ ] **4. Dashboard tabs.** Jeu / Soirées & bilan / Technique; "SUCCÈS
+  MANQUANTS" no longer shown without a game.
+- [ ] **2. Measure "À faire maintenant".** Decided in the daemon, published in
+  `live.json`, each suggestion and its outcome in history revision 5, hit rate
+  on the dashboard.
+- [ ] **7. alltp-tracker's stream view in the bars during a seed.** Must stay
+  inside the black bands at 1080p, 1440p and 4K. Needs QtWebEngine to load in
+  Quickshell, and an obs view that autotracks on its own — the latter is the
+  tracker's call, put to the user by that session.
+- [ ] **1. Verification evening.** `pnpm session-report` and a checklist.
+
+---
+
 ## Sixth batch — agreed 2026-10-18 (evening)
 
 Six proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
