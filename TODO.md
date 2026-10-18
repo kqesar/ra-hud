@@ -55,6 +55,26 @@ confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-o
 
 ---
 
+## Open — 2026-10-18
+
+- [ ] **Test sittings in `history.db`.** Driving a real RetroArch to test the
+  2026-10-18 work recorded sessions **34–48** (ALttP and Congo's Caper, no unlock,
+  no attempt). They inflate "SUR CE JEU" (evenings, total time) and the
+  dashboard's evening table. Removing them was refused by the permission layer,
+  rightly — it is the user's data. Sessions 30–33 predate the tests and are real.
+- [ ] **Not exercised end to end**, tested through fixtures instead: a real right
+  click to pin (no input tool under Wayland), a real personal best, a recap with
+  real unlocks. Worth a glance in the next real session.
+- [ ] **Number formatting** follows the panel's existing English style ("4,358",
+  "10.2 %") in a French UI. Consistent today; a French format would be a
+  panel-wide change, not a local one.
+- Correction: commit `cead390` says declaring pnpm in `devEngines.packageManager`
+  is what records its checksums in the lockfile. Measured afterwards, it is
+  **pnpm 12** that records them, from `packageManager` alone as well; pnpm 11
+  only did with `devEngines`. Pushed history is left as is; this is the record.
+
+---
+
 ## Panel UX — done 2026-10-18
 
 Four proposals from the 2026-10-18 review, outside the third batch: a degraded
