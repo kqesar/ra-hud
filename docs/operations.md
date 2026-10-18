@@ -15,6 +15,44 @@ what the lock protects is the state file, not the program. Two daemons on the
 same files still refuse each other; the integration tests' daemon, on files of
 its own, runs beside the service.
 
+## Logs
+
+The daemon writes one JSON object per line: time, level, **event**, a message,
+and the fields worth querying (`src/log.ts`).
+
+```json
+{"t":"2026-10-18T20:15:00.000Z","level":"warn","event":"ra.throttled","msg":"RetroAchievements answered 429 to API_GetUserProgress","endpoint":"API_GetUserProgress"}
+```
+
+Under systemd each line starts with its syslog priority (`<3>` error, `<4>`
+warning, `<6>` info). journald reads that prefix natively -- it strips it and
+records the priority -- so `journalctl -p warning` filters for real and the
+journal colours warnings, with no client library. The daemon adds it only when
+`JOURNAL_STREAM` is set, which systemd does for a service whose output goes to
+the journal; in a terminal or a test the line is plain JSON.
+
+Text was readable and nothing else: `pnpm checkup` found 429s by matching
+"HTTP 429" in prose, which one reworded message would have broken without a
+sound. It now counts `ra.throttled` events, which the request budget emits on
+every 429, and falls back to the old text only for lines written before the
+switch. `pnpm logs` turns the journal back into readable lines, with filters by
+level, event prefix and time.
+
+| Event | Level | When |
+| :-- | :-- | :-- |
+| `start`, `stop`, `shutdown` | info | the daemon's life |
+| `state` | info | `state.json` rewritten: game, progress, mode, suppression |
+| `session.start`, `session.discarded` | info | a sitting opens; a short sitting of unknown content is dropped |
+| `content.unknown` | info | RA does not know the content; its family |
+| `unlock.local`, `unlock.expired` | info, warn | the log announced an unlock; one RA never confirmed |
+| `ra.failed`, `ra.throttled` | warn | a polled call failed, with the delay chosen; RA answered 429 |
+| `*.failed` (`subset`, `weekly`, `progression`, `notes`, `cache`, …) | warn | a decoration unavailable; the panel works without it |
+| `budget`, `backup`, `live.game`, `subsets`, `standings` | info | hourly budget, weekly copy, a game's logic compiled |
+| `tick.failed` | error | an unexpected exception in the loop |
+
+Nothing secret goes in a field: the key and the Connect token never reach a
+log call, and URLs are redacted before any message is built.
+
 ## Integration tests
 
 `pnpm test:e2e` runs the real `src/main.ts` as a child process against a fake
@@ -324,9 +362,13 @@ pnpm scenario                 # list: reach, places, degraded, pinned, rare, rec
 pnpm scenario record --panel  # write it and run a panel on it; Ctrl+C stops
 pnpm scenario recap           # with that panel running: switch it in place
 
-# inspect
+# inspect: the daemon logs one JSON object per line (src/log.ts)
 systemctl --user status ra-hud.service
-journalctl --user -u ra-hud.service -f
+pnpm logs -f                                  # readable, followed
+pnpm logs --level warn --since "-24h"         # warnings and errors of the day
+pnpm logs --event ra.                         # every RA failure and throttle
+journalctl --user -u ra-hud.service -p warning   # journald knows each line's priority
+journalctl --user -u ra-hud.service -o cat | jq 'select(.event == "unlock.local")'
 cat ~/.local/state/ra-hud/state.json     # slow half: identity, set, library
 cat ~/.local/state/ra-hud/live.json      # fast half: RAM-derived rows
 

@@ -16,6 +16,7 @@
  * growing another two hundred lines of subsystem.
  */
 
+import { log } from "./log.ts";
 import type { Config } from "./config.ts";
 import { hasIndirection, type Condition } from "./rcheevos.ts";
 import { achievementPageUrl, mediaUrl } from "./ra-api.ts";
@@ -143,9 +144,6 @@ const EMPTY: LiveReading = {
   richPresenceFallback: null,
 };
 
-function log(message: string): void {
-  console.log(`${new Date().toISOString()} ${message}`);
-}
 
 /** How often RetroArch pings RA, publishing its current rich presence. */
 const RICH_PRESENCE_PING_MS = 120_000;
@@ -337,7 +335,7 @@ export class LiveLayer {
       // The layer works without the cache; only the next start pays for it.
       // Saying so out loud is the point -- a silent failure here hid an
       // unwritable cache directory for several commits.
-      log(`patch cache not written for game ${gameId}: ${String(error)}`);
+      log.warn("cache.failed", `patch cache not written for game ${gameId}: ${String(error)}`, { gameId });
     }
     return patch;
   }
@@ -359,7 +357,7 @@ export class LiveLayer {
       this.subsetsFromCache = false;
       return subsets;
     } catch (error) {
-      log(`live: subsets unavailable for this content: ${(error as Error).message}`);
+      log.warn("subsets.failed", `live: subsets unavailable for this content: ${(error as Error).message}`);
       return cached?.subsets ?? [];
     }
   }
@@ -373,7 +371,7 @@ export class LiveLayer {
     try {
       await writeCachedSubsets(this.config.patchCacheDir, hash, subsets);
     } catch (error) {
-      log(`subset cache not written: ${String(error)}`);
+      log.warn("cache.failed", `subset cache not written: ${String(error)}`);
     }
     return subsets;
   }
@@ -415,9 +413,11 @@ export class LiveLayer {
       if (isCore ? !this.coreFromCache : !this.subsetsFromCache) continue;
       const drift = setDrift(webIds, logic);
       if (drift === null) continue;
-      log(
+      log.info(
+        "set.revised",
         `live: set ${setId} revised since its logic was cached ` +
           `(${drift.added.length} added, ${drift.removed.length} removed); refetching`,
+        { setId, added: drift.added.length, removed: drift.removed.length },
       );
       if (isCore) core = true;
       else subsets = true;
@@ -430,7 +430,7 @@ export class LiveLayer {
       if (core) patch = await this.fetchAndCache(gameId, credentials, signal);
       if (subsets && this.hash !== null) subsetList = await this.fetchSubsetsAndCache(this.hash, credentials, signal);
     } catch (error) {
-      log(`live: refetching the logic of game ${gameId} failed, keeping the cached one: ${(error as Error).message}`);
+      log.warn("set.refetch_failed", `live: refetching the logic of game ${gameId} failed, keeping the cached one: ${(error as Error).message}`, { gameId });
       return false;
     }
     // The game may have changed while the requests were out.
@@ -452,7 +452,7 @@ export class LiveLayer {
     for (const [setId, webIds] of web) {
       const logic = this.logicIds.get(setId);
       if (logic !== undefined && setDrift(webIds, logic) !== null) {
-        log(`live: the refetched logic of set ${setId} still differs from the web set; keeping it`);
+        log.warn("set.drift", `live: the refetched logic of set ${setId} still differs from the web set; keeping it`, { setId });
       }
     }
     return true;
@@ -533,7 +533,8 @@ export class LiveLayer {
       ? `${this.proximities.length} triggers (radar)`
       : `${this.challengeables.length} triggers (challenges)`;
     if (this.config.here) {
-      log(
+      log.info(
+        "live.places",
         this.hereSet
           ? `live: place selector 0x${this.hereSet.address.toString(16).padStart(6, "0")} ` +
               `(${this.hereSet.users} triggers, ${this.hereSet.values} values); ` +
@@ -541,13 +542,15 @@ export class LiveLayer {
           : `live: no place selector found in game ${gameId}; the HERE block stays empty`,
       );
     }
-    log(
+    log.info(
+      "live.game",
       `live: game ${gameId} -> ${addresses.size} addresses, ${this.spans.length} spans, ` +
         `${spanBytes(this.spans)}/${this.config.memoryBudgetBytes} bytes per poll; ` +
         `${triggers}, ${this.trackables.length} trackers, ${this.leaderboards.size} leaderboards` +
         (this.indirectGroups.length > 0
           ? `; ${this.indirectGroups.length} pointer chains (extra read round)`
           : ""),
+      { gameId, addresses: addresses.size, spans: this.spans.length },
     );
   }
 
@@ -572,10 +575,10 @@ export class LiveLayer {
         try {
           await writeCachedCodeNotes(this.config.patchCacheDir, gameId, notes);
         } catch (error) {
-          log(`code notes cache not written for game ${gameId}: ${String(error)}`);
+          log.warn("cache.failed", `code notes cache not written for game ${gameId}: ${String(error)}`, { gameId });
         }
       } catch (error) {
-        log(`code notes unavailable for game ${gameId}: ${(error as Error).message}`);
+        log.warn("notes.failed", `code notes unavailable for game ${gameId}: ${(error as Error).message}`, { gameId });
       }
     }
 
@@ -793,7 +796,8 @@ export class LiveLayer {
    */
   private report(now: number): void {
     if (this.config.liveStatsMs === 0 || this.polls === 0 || now < this.nextReportAt) return;
-    log(
+    log.info(
+      "live.stats",
       `live: ${this.polls} polls, read ${(this.readMs / this.polls).toFixed(1)} ms avg, ` +
         `eval ${(this.evalMs / this.polls).toFixed(2)} ms avg, ` +
         `${this.spans.length} spans / ${spanBytes(this.spans)} bytes per poll`,
@@ -876,9 +880,9 @@ export class LiveLayer {
     this.richPresence = null;
     this.richPresenceAt = null;
     // Worth a log line: it is the one failure mode a user cannot see directly.
-    console.log(
-      `${new Date(now).toISOString()} local rich presence disagreed with the ` +
-        `server ${ORACLE_STRIKES} times; falling back to the server's value`,
+    log.warn(
+      "rp.distrusted",
+      `local rich presence disagreed with the server ${ORACLE_STRIKES} times; falling back to the server's value`,
     );
   }
 

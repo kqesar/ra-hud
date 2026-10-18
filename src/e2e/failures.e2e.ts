@@ -25,7 +25,7 @@ test("RA failing marks the state stale, and the panel keeps the last values", as
     assert.equal(s.achievements.length, 4, "with its list");
     // An ordinary failure backs off by one poll interval to begin with.
     await h.untilLogged("sentinel poll failed (1): HTTP 500");
-    assert.match(h.output(), /sentinel poll failed \(1\): HTTP 500[^\n]*next try in 60 s/);
+    assert.ok(h.messages().some((m) => /^sentinel poll failed \(1\): HTTP 500.*next try in 60 s$/.test(m)));
   } finally {
     await h.close();
   }
@@ -41,7 +41,7 @@ test("a 429 holds every poll back for the throttle floor, not the next cadence",
     const throttledAt = h.ra.count(SENTINEL);
     // The floor, not the ordinary backoff's 60 s: what tells the two apart.
     await h.untilLogged("sentinel poll failed (1): HTTP 429");
-    assert.match(h.output(), /sentinel poll failed \(1\): HTTP 429[^\n]*next try in 300 s/);
+    assert.ok(h.messages().some((m) => /^sentinel poll failed \(1\): HTTP 429.*next try in 300 s$/.test(m)));
     // The sentinel's own cadence is 5 s; the floor is five minutes. Twelve
     // seconds without a single retry means the floor, not the cadence, holds.
     await sleep(12_000);

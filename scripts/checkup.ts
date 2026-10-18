@@ -33,6 +33,7 @@ import {
   checkBackup,
   checkThrottling,
   checkDeployed,
+  countThrottled,
   type BackupReading,
   nodeOfUnit,
   parseEnvFile,
@@ -184,7 +185,7 @@ if (fileEnv && problems?.length === 0) {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    throttled = journal.split("\n").filter((line) => /HTTP 429/.test(line)).length;
+    throttled = countThrottled(journal.split("\n"));
   } catch {
     throttled = null;
   }

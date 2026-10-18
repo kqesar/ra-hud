@@ -20,6 +20,14 @@ test("the last hour is counted by endpoint, 429s apart, and older requests drop 
   strictEqual(at65.total, 3, "the request from 65 minutes ago is out");
 });
 
+test("each 429 is reported as it happens", () => {
+  const heard: string[] = [];
+  const budget = new RequestBudget((name) => heard.push(name));
+  budget.note("API_GetUserSummary", 200, 0);
+  budget.note("API_GetGameLeaderboards", 429, 1);
+  strictEqual(heard.join(), "API_GetGameLeaderboards");
+});
+
 test("a web API URL names its endpoint; the key never reaches the name", () => {
   strictEqual(endpointOf("https://retroachievements.org/API/API_GetUserSummary.php?u=x&y=secret"), "API_GetUserSummary");
 });

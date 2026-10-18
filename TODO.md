@@ -77,7 +77,10 @@ Six proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   values kept, next try 60 s), RA 429 (next try 300 s, no retry in 12 s),
   RetroArch relaunched (new log followed). Failure lines now log the delay
   chosen; a mutation of the 429 floor was caught.
-- [ ] **5. Structured JSON logs** — `src/log.ts`, `pnpm logs`.
+- [x] **5. Structured JSON logs.** `src/log.ts`: one JSON object per line,
+  named events, syslog priority prefix under journald (`journalctl -p warning`
+  works). `ra.throttled` emitted on every 429 and counted by `checkup`; `pnpm
+  logs` for reading. Events listed in `docs/operations.md`.
 - [ ] **6. "À faire maintenant"** — facts only, silent otherwise, 3 s stability.
 
 ---

@@ -12,6 +12,7 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { RetroArchStatus } from "./retroarch.ts";
+import { parseLogLine } from "./log.ts";
 
 export type CheckStatus = "ok" | "info" | "warn" | "fail";
 
@@ -354,4 +355,22 @@ export function checkDeployed(deployed: string | null, main: string | null): Che
     detail: `${deployed.slice(0, 7)}, main is at ${main.slice(0, 7)}`,
     fix: "./scripts/deploy.sh once CI is green",
   };
+}
+
+/**
+ * RA's 429s in a stretch of the daemon's journal: `ra.throttled` events, and,
+ * for lines written before the journal turned JSON, the old text. A JSON line
+ * is never matched as text -- its failure message mentions the 429 too.
+ */
+export function countThrottled(lines: string[]): number {
+  let count = 0;
+  for (const line of lines) {
+    const parsed = parseLogLine(line);
+    if (parsed) {
+      if (parsed.event === "ra.throttled") count += 1;
+    } else if (/HTTP 429/.test(line)) {
+      count += 1;
+    }
+  }
+  return count;
 }

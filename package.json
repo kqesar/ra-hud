@@ -23,6 +23,7 @@
     "verify:live": "tsx scripts/verify-live.ts",
     "coverage": "tsx scripts/coverage.ts",
     "checkup": "tsx scripts/checkup.ts",
+    "logs": "tsx scripts/logs.ts",
     "scenario": "tsx scripts/scenario.ts",
     "deploy": "./scripts/deploy.sh"
   },

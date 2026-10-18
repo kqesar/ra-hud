@@ -4,6 +4,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseLogLine } from "../log.ts";
 import type { HudSlowState } from "../state.ts";
 import { GAME_ID, HASH, startFakeRa, type FakeRa } from "./fake-ra.ts";
 import { startFakeRetroArch, type FakeRetroArch } from "./fake-retroarch.ts";
@@ -44,11 +45,13 @@ export type Harness = {
   daemon: ChildProcess;
   /** Everything the daemon printed so far. */
   output(): string;
+  /** The `msg` of every journal line so far: the daemon logs JSON (src/log.ts). */
+  messages(): string[];
   /** state.json as last written, or null. */
   state(): Promise<HudSlowState | null>;
   /** Poll state.json until `check` holds, or fail with the last state and the daemon's output. */
   until(what: string, check: (s: HudSlowState) => boolean, timeoutMs?: number): Promise<HudSlowState>;
-  /** Wait for the daemon to print `text`. */
+  /** Wait for a journal line whose message contains `text`. */
   untilLogged(text: string, timeoutMs?: number): Promise<void>;
   /** SIGTERM the daemon and wait for it to exit. */
   stop(): Promise<void>;
@@ -57,6 +60,13 @@ export type Harness = {
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function messagesOf(output: string): string[] {
+  return output
+    .split("\n")
+    .map((line) => parseLogLine(line)?.msg)
+    .filter((msg): msg is string => typeof msg === "string");
+}
 
 export async function startHarness(options: { content?: string; log?: string } = {}): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), "ra-hud-e2e-"));
@@ -127,6 +137,7 @@ export async function startHarness(options: { content?: string; log?: string } =
     retroarch,
     daemon,
     output: () => output,
+    messages: () => messagesOf(output),
     state,
     async until(what, check, timeoutMs = 20_000) {
       const deadline = Date.now() + timeoutMs;
@@ -143,7 +154,7 @@ export async function startHarness(options: { content?: string; log?: string } =
     async untilLogged(text, timeoutMs = 20_000) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
-        if (output.includes(text)) return;
+        if (messagesOf(output).some((msg) => msg.includes(text))) return;
         await sleep(200);
       }
       assert.fail(`daemon never logged "${text}"\n${output.slice(-2000)}`);

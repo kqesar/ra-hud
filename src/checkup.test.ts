@@ -2,6 +2,7 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   checkBackup,
+  countThrottled,
   checkDeployed,
   checkThrottling,
   checkCommandAnswers,
@@ -133,4 +134,15 @@ test("the deployed release is judged against main", () => {
   strictEqual(checkDeployed("abc1234def", "abc1234def").status, "ok");
   strictEqual(checkDeployed("abc1234def", "fff9999aaa").status, "info", "behind between a push and a deploy");
   strictEqual(checkDeployed("abc1234def", null).status, "ok", "main unknown offline: nothing to compare");
+});
+
+test("429s are counted from events, and from the old text lines only", () => {
+  const lines = [
+    '<4>{"t":"2026-10-18T20:00:00.000Z","level":"warn","event":"ra.throttled","msg":"RetroAchievements answered 429 to API_GetUserProgress","endpoint":"API_GetUserProgress"}',
+    // The failure line that follows mentions the 429 as well: not a second one.
+    '<4>{"t":"2026-10-18T20:00:00.001Z","level":"warn","event":"ra.failed","msg":"sentinel poll failed (1): HTTP 429 Too Many Requests; next try in 300 s"}',
+    "2026-10-17T18:46:04.881Z leaderboard standings unavailable for game 355: HTTP 429 Too Many Requests for …",
+    '{"t":"2026-10-18T20:01:00.000Z","level":"info","event":"state","msg":"state: …"}',
+  ];
+  strictEqual(countThrottled(lines), 2);
 });

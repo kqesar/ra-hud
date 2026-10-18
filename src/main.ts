@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { log } from "./log.ts";
 import { loadConfig } from "./config.ts";
 import { acquireSingleInstanceLock } from "./lock.ts";
 import {
@@ -122,7 +123,7 @@ function openHistory(): History | null {
   try {
     return History.open(config.historyPath);
   } catch (error) {
-    log(`session history disabled: ${String(error)}`);
+    log.warn("history.failed", `session history disabled: ${String(error)}`);
     return null;
   }
 }
@@ -165,9 +166,6 @@ const tasks = new ApiTasks({
   reconcilePending: () => reconcilePending(),
 });
 
-function log(message: string): void {
-  console.log(`${new Date().toISOString()} ${message}`);
-}
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -304,7 +302,8 @@ async function publish(state: HudState): Promise<void> {
   if (slow !== lastSlowFingerprint || rewriteForMedia) {
     await writeSlowState(config.statePath, state, localise);
     lastSlowFingerprint = slow;
-    log(
+    log.info(
+      "state",
       `state: running=${state.retroarchRunning} content=${state.contentLoaded} ` +
         `(${state.detection}) game=${state.game?.title || "-"} ` +
         `progress=${state.progress ? `${state.progress.earned}/${state.progress.total}` : "-"} ` +
@@ -312,6 +311,13 @@ async function publish(state: HudState): Promise<void> {
         (state.syncing ? " [syncing]" : "") +
         (state.stale ? " [stale]" : "") +
         (state.suppressed ? ` [suppressed: ${state.suppressed}]` : ""),
+      {
+        gameId: state.game?.id ?? null,
+        contentLoaded: state.contentLoaded,
+        earned: state.progress?.earned ?? null,
+        hardcore: state.hardcore,
+        suppressed: state.suppressed,
+      },
     );
   }
 
@@ -334,9 +340,10 @@ async function refreshLogPath(settings: RetroarchSettings, now: number): Promise
   logPath = resolved;
   loggedLogTapState = true;
   if (resolved) {
-    log(`instant unlock detection: following ${resolved}`);
+    log.info("logtap", `instant unlock detection: following ${resolved}`);
   } else {
-    log(
+    log.warn(
+      "logtap.unavailable",
       "instant unlock detection unavailable: RetroArch is not logging to a " +
         'file. Set log_to_file = "true" and log_verbosity = "true" in ' +
         "RetroArch (Settings -> Logging) to enable it. Unlocks still appear " +
@@ -370,7 +377,9 @@ async function drainLogTail(): Promise<void> {
     for (const event of events.leaderboards) {
       if (event.kind === "submitted") {
         submitted = true;
-        log(`leaderboard #${event.leaderboardId} submitted ${event.formatted}`);
+        log.info("leaderboard.submitted", `leaderboard #${event.leaderboardId} submitted ${event.formatted}`, {
+          leaderboardId: event.leaderboardId,
+        });
       }
     }
     // A submission is the one moment the player's own rank can have moved, and
@@ -400,7 +409,11 @@ async function drainLogTail(): Promise<void> {
       points: known.points,
       hardcore: sessionMode().hardcore ?? false,
     });
-    log(`local unlock: ${known.title} (#${known.id}, ${known.points} pts${known.set ? `, ${known.set}` : ""})`);
+    log.info("unlock.local", `local unlock: ${known.title} (#${known.id}, ${known.points} pts${known.set ? `, ${known.set}` : ""})`, {
+      achievementId: known.id,
+      points: known.points,
+      set: known.set,
+    });
     // A subset unlock is confirmed on the subset's own list; refetching the core
     // set for it would spend the heavy request on a list that cannot move.
     const subset = game.subsets.subsetOf(known.id);
@@ -418,7 +431,7 @@ async function drainLogTail(): Promise<void> {
 /** Drop pending unlocks the server confirmed, or ones it never will. */
 function reconcilePending(): void {
   for (const id of game.reconcilePending(Date.now())) {
-    log(`dropping unconfirmed local unlock #${id} after ${PENDING_TTL_MS} ms`);
+    log.warn("unlock.expired", `dropping unconfirmed local unlock #${id} after ${PENDING_TTL_MS} ms`, { achievementId: id });
   }
 }
 
@@ -472,7 +485,7 @@ async function refreshLive(
     await live.setGame(gameId, connectCredentials, signal, hash);
     game.newLiveGame(gameId, live.subsets(), now);
     if (live.subsets().length > 0) {
-      log(`subsets: ${live.subsets().map((x) => `${x.title} (${x.gameId})`).join(", ")}`);
+      log.info("subsets", `subsets: ${live.subsets().map((x) => `${x.title} (${x.gameId})`).join(", ")}`, { gameId });
     }
     session.standingsDue = { gameId, at: now + STANDINGS_DELAY_MS, attempt: 0 };
     session.placementDue = { gameId, at: now + PLACEMENT_DELAY_MS, attempt: 0 };
@@ -551,7 +564,8 @@ async function suppressIfPointless(
     reason === null &&
     logTail.verdict().kind === "identifying";
   if (graceExpired) {
-    log(
+    log.warn(
+      "verdict.timeout",
       `rcheevos had not identified ${status.game} after ${IDENTIFY_GRACE_MS} ms; ` +
         "showing the panel rather than hiding it on a guess",
     );
@@ -563,7 +577,7 @@ async function suppressIfPointless(
     const verdict = logTail.verdict();
     const family = familyOf(verdict.kind === "unrecognized" ? verdict.content : null, status.game);
     history.noteSessionFamily(family);
-    log(`unknown to RetroAchievements: ${status.game}, kept under "${family}" if it lasts`);
+    log.info("content.unknown", `unknown to RetroAchievements: ${status.game}, kept under "${family}" if it lasts`, { family });
   }
   current.suppression = reason;
 
@@ -587,18 +601,18 @@ function heldRecap(): HudRecap | null {
 
 /** What the session that just ended produced; see `src/recap.ts`. */
 function recapOf(ended: Session, now: number): HudRecap | null {
-  const log = history;
+  const sessions = history;
   // A ROM RA does not know was hidden throughout; a recap would be its first appearance.
-  if (!log || ended.suppression === "unrecognized") return null;
-  const boards = log.sessionBoards().map((id) => {
+  if (!sessions || ended.suppression === "unrecognized") return null;
+  const boards = sessions.sessionBoards().map((id) => {
     const info = live.leaderboardInfo(id);
-    return { id, title: info?.title ?? `#${id}`, stats: log.statsFor(id, info?.lowerIsBetter ?? true) };
+    return { id, title: info?.title ?? `#${id}`, stats: sessions.statsFor(id, info?.lowerIsBetter ?? true) };
   });
   return assembleRecap({
     game: lastPublished?.game?.title || ended.key.slice(ended.key.indexOf("/") + 1),
     startedAt: ended.startedAt.getTime(),
     endedAt: now,
-    unlocks: log.sessionUnlocks(),
+    unlocks: sessions.sessionUnlocks(),
     // A subset unlock is one of the evening's too.
     achievements: game.all(),
     boards,
@@ -629,7 +643,10 @@ function closeHistorySession(ended: Session, now: number): void {
   if (!history) return;
   if (!keepSitting(ended.suppression === "unrecognized", now - ended.startedAt.getTime())) {
     history.discardSession();
-    log(`session not recorded: ${ended.key} lasted under ${UNKNOWN_SITTING_MIN_MS / 60_000} min, unknown to RetroAchievements`);
+    log.info(
+      "session.discarded",
+      `session not recorded: ${ended.key} lasted under ${UNKNOWN_SITTING_MIN_MS / 60_000} min, unknown to RetroAchievements`,
+    );
     return;
   }
   history.endSession(now, lastPresence(ended));
@@ -655,7 +672,7 @@ async function beginSession(
   // New content straight away: the previous game's recap is moot.
   recap = null;
   session = newSession(key, new Date(), tasks.summary?.LastGameID ?? null);
-  log(`session started: ${key}`);
+  log.info("session.start", `session started: ${key}`, { key });
   // The RA game id is not known yet -- that is the whole reason `syncing`
   // exists -- so the row starts without one and `refreshLive` fills it in.
   // Before the counters reset below: `effectiveHardcore` may still need them.
@@ -691,7 +708,8 @@ function refreshBudget(now: number): void {
     nextBudgetAt = now + 5 * 60_000;
   }
   if (now >= nextBudgetLogAt) {
-    log(budgetLine(requestBudget.snapshot(now)));
+    const snapshot = requestBudget.snapshot(now);
+    log.info("budget", budgetLine(snapshot), { requests: snapshot.total, throttled: snapshot.throttled });
     nextBudgetLogAt = now + 60 * 60_000;
   }
 }
@@ -706,9 +724,9 @@ async function backupHistory(now: number): Promise<void> {
   const open = history;
   try {
     const path = await backupIfDue(join(dirname(config.historyPath), "backups"), (to) => open.backupTo(to));
-    if (path) log(`session log backed up to ${path}`);
+    if (path) log.info("backup", `session log backed up to ${path}`);
   } catch (error) {
-    log(`session log backup failed: ${String(error)}`);
+    log.warn("backup.failed", `session log backup failed: ${String(error)}`);
   }
 }
 
@@ -744,7 +762,8 @@ async function tick(signal: AbortSignal): Promise<void> {
 
   if (status.kind === "unknown" && !warnedAboutCommandInterface) {
     warnedAboutCommandInterface = true;
-    log(
+    log.warn(
+      "detection.fallback",
       "RetroArch's UDP command interface did not answer; falling back to rich " +
         'presence freshness. Set network_cmd_enable = "true" in retroarch.cfg ' +
         "for instant, exact menu/game detection.",
@@ -810,7 +829,7 @@ async function main(): Promise<void> {
 
   const controller = new AbortController();
   const stop = (signalName: string) => {
-    log(`received ${signalName}, shutting down`);
+    log.info("shutdown", `received ${signalName}, shutting down`);
     running = false;
     controller.abort();
   };
@@ -822,14 +841,15 @@ async function main(): Promise<void> {
   // requests, not their HUD.
   if (config.mediaCache) {
     try {
-      mediaCache = await openMediaCache(config.mediaCacheDir, log);
+      mediaCache = await openMediaCache(config.mediaCacheDir, (message) => log.info("media", message));
       lastMediaSize = mediaCache.size();
     } catch (error) {
-      log(`media cache disabled: ${String(error)}`);
+      log.warn("media.failed", `media cache disabled: ${String(error)}`);
     }
   }
 
-  log(
+  log.info(
+    "start",
     `ra-hud started: user=${config.username} summaryInterval=${config.pollIntervalMs}ms ` +
       `sentinelInterval=${config.sentinelIntervalMs}ms ` +
       `presenceInterval=${PRESENCE_POLL_MS}ms cmdPort=${config.commandPort} ` +
@@ -855,7 +875,7 @@ async function main(): Promise<void> {
       const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
       const now = Date.now();
       if (message !== lastTickError || now - lastTickErrorAt >= 60_000) {
-        log(`tick failed: ${message}`);
+        log.error("tick.failed", `tick failed: ${message}`);
         lastTickError = message;
         lastTickErrorAt = now;
       }
@@ -868,7 +888,7 @@ async function main(): Promise<void> {
   if (session) closeHistorySession(session, Date.now());
   history?.close();
   releaseLock();
-  log("stopped");
+  log.info("stop", "stopped");
 }
 
 await main();

@@ -9,6 +9,7 @@ import type { GameData, Placement } from "./game-data.ts";
 import type { History } from "./history.ts";
 import { mergeStandings } from "./leaderboards.ts";
 import type { LiveLayer } from "./live.ts";
+import type { Log } from "./log.ts";
 import { readCachedProgression, writeCachedProgression } from "./missables.ts";
 import type { OwedContext, OwedJob } from "./owed.ts";
 import {
@@ -61,7 +62,7 @@ export type ApiDeps = {
   game: GameData;
   live: LiveLayer;
   history: History | null;
-  log: (message: string) => void;
+  log: Log;
   /** The session in force, if any. */
   session: () => Session | null;
   /** RetroArch's RA credentials, for Connect. */
@@ -97,7 +98,7 @@ export class ApiTasks {
   readonly owedContext: OwedContext = {
     current: () => this.deps.session(),
     clock: Date.now,
-    log: (message) => this.deps.log(message),
+    log: (message) => this.deps.log.warn("owed.failed", message),
   };
 
   /**
@@ -119,7 +120,9 @@ export class ApiTasks {
     },
     apply: (standings, gameId) => {
       this.deps.live.setStandings(standings);
-      if (standings.size > 0) this.deps.log(`leaderboard standings: ${standings.size} board(s) for game ${gameId}`);
+      if (standings.size > 0) {
+        this.deps.log.info("standings", `leaderboard standings: ${standings.size} board(s) for game ${gameId}`, { gameId });
+      }
     },
   };
 
@@ -155,8 +158,10 @@ export class ApiTasks {
     const delay = this.schedule.failed(throttled, Date.now());
     const reason = error instanceof RaApiError ? error.message : String(error);
     // The delay chosen, so a throttle's floor is visible next to its cause.
-    this.deps.log(
+    this.deps.log.warn(
+      "ra.failed",
       `${what} failed (${this.schedule.consecutiveFailures}): ${reason}; next try in ${Math.round(delay / 1000)} s`,
+      { what, failures: this.schedule.consecutiveFailures, throttled, retryInS: Math.round(delay / 1000) },
     );
   }
 
@@ -349,7 +354,7 @@ export class ApiTasks {
     } catch (error) {
       const throttled = error instanceof RaApiError && error.status === 429;
       game.subsets.failed(due, throttled ? THROTTLED_BACKOFF_MS : 0, Date.now());
-      this.deps.log(`subset ${due} list unavailable: ${(error as Error).message}`);
+      this.deps.log.warn("subset.failed", `subset ${due} list unavailable: ${(error as Error).message}`, { gameId: due });
     }
   }
 
@@ -375,16 +380,16 @@ export class ApiTasks {
       const fresh = toHudWeekly(await fetchAchievementOfTheWeek(config, signal), config.username);
       this.weekly = { fetchedAt: Date.now(), weekly: fresh };
       this.nextWeeklyAt = weeklyDueAt(this.weekly);
-      log(`achievement of the week: ${fresh.title} (${fresh.gameTitle})`);
+      log.info("weekly", `achievement of the week: ${fresh.title} (${fresh.gameTitle})`, { achievementId: fresh.achievementId });
       try {
         await writeCachedWeekly(config.patchCacheDir, fresh, this.weekly.fetchedAt);
       } catch (error) {
-        log(`achievement of the week not cached: ${String(error)}`);
+        log.warn("cache.failed", `achievement of the week not cached: ${String(error)}`);
       }
     } catch (error) {
       const throttled = error instanceof RaApiError && error.status === 429;
       this.nextWeeklyAt = Date.now() + Math.max(WEEKLY_RETRY_MS, throttled ? THROTTLED_BACKOFF_MS : 0);
-      log(`achievement of the week unavailable: ${(error as Error).message}`);
+      log.warn("weekly.failed", `achievement of the week unavailable: ${(error as Error).message}`);
     }
   }
 
@@ -413,16 +418,16 @@ export class ApiTasks {
       const progression = await fetchGameProgression(config, gameId, hardcore, signal);
       game.progression = progression;
       game.progressionKey = key;
-      log(`progression: ${progression.Achievements?.length ?? 0} medians for game ${gameId}`);
+      log.info("progression", `progression: ${progression.Achievements?.length ?? 0} medians for game ${gameId}`, { gameId });
       try {
         await writeCachedProgression(config.patchCacheDir, gameId, hardcore, progression);
       } catch (error) {
         // The radar works without the cache; only the next start pays for it.
-        log(`progression cache not written: ${String(error)}`);
+        log.warn("cache.failed", `progression cache not written: ${String(error)}`);
       }
     } catch (error) {
       game.nextProgressionAt = Date.now() + PROGRESSION_RETRY_MS;
-      log(`progression unavailable for game ${gameId}: ${String(error)}`);
+      log.warn("progression.failed", `progression unavailable for game ${gameId}: ${String(error)}`, { gameId });
     }
   }
 }

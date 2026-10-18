@@ -12,6 +12,8 @@
  * cadences.
  */
 
+import { log } from "./log.ts";
+
 const HOUR_MS = 60 * 60_000;
 
 export type BudgetSnapshot = {
@@ -27,11 +29,18 @@ export type BudgetSnapshot = {
 
 export class RequestBudget {
   private entries: { at: number; name: string; throttled: boolean }[] = [];
+  private readonly onThrottled: (name: string) => void;
+
+  /** `onThrottled` hears of every 429, as it happens. */
+  constructor(onThrottled: (name: string) => void = () => {}) {
+    this.onThrottled = onThrottled;
+  }
 
   /** One request went out; `status` is RA's HTTP answer, 0 when none came back. */
   note(name: string, status: number, now = Date.now()): void {
     this.entries.push({ at: now, name, throttled: status === 429 });
     this.prune(now);
+    if (status === 429) this.onThrottled(name);
   }
 
   private prune(now: number): void {
@@ -55,8 +64,13 @@ export class RequestBudget {
   }
 }
 
-/** The daemon's one budget: every RA call notes itself here. */
-export const requestBudget = new RequestBudget();
+/**
+ * The daemon's one budget: every RA call notes itself here, and every 429 is an
+ * `ra.throttled` event in the journal -- what `pnpm checkup` counts.
+ */
+export const requestBudget = new RequestBudget((endpoint) =>
+  log.warn("ra.throttled", `RetroAchievements answered 429 to ${endpoint}`, { endpoint }),
+);
 
 /** "API_GetUserSummary" from a web API URL; the path's last part, minus `.php`. */
 export function endpointOf(url: string): string {
