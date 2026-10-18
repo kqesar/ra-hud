@@ -58,6 +58,7 @@ than a tick of *wrong* ones.
   // "identifying" | "unrecognized" | "no-achievements" | "achievements-off"
   "suppressed": null,
   "stale": false,             // true = API unreachable, values are the last good ones
+  "logTap": true,             // RetroArch's log is followed; false = unlocks land a poll late
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "retroarch-config",   // | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -168,7 +169,14 @@ than a tick of *wrong* ones.
   },
   // Trackers and local rich presence both depend on this; a panel showing
   // neither can be diagnosed from the state file alone.
-  "memory": { "available": true, "reason": null }
+  "memory": { "available": true, "reason": null },
+  // Frames are not advancing. The panel turns into a reading surface and the
+  // daemon publishes trackers, challenges and the within-reach block uncapped.
+  "paused": false,
+  // Why rich presence is the server's copy, lagging up to two minutes:
+  // "distrusted" | "no-script" | "no-memory" | "disabled" (the user's own
+  // choice, not shown as a degradation) | null when computed here.
+  "richPresenceFallback": null
 }
 ```
 

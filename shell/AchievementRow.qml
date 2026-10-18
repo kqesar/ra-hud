@@ -6,6 +6,9 @@ Item {
 
   property var achievement: null
   property bool showRarity: true
+  /** Pinned as the evening's goal; a right click toggles it. */
+  readonly property bool pinned: achievement && HudState.game
+    ? Prefs.isPinned(HudState.game.id, achievement.id) : false
 
   /**
    * RA's three achievement types, in French. Anything else RA may add later
@@ -77,7 +80,7 @@ Item {
 
     Text {
       width: parent.width
-      text: row.achievement ? row.achievement.title : ""
+      text: row.achievement ? (row.pinned ? "★ " : "") + row.achievement.title : ""
       color: hover.containsMouse ? Theme.accent : Theme.text
       font.pixelSize: Theme.fontSmall
       font.bold: row.isUnlocked
@@ -141,7 +144,17 @@ Item {
 
     Text {
       width: parent.width
-      text: hover.containsMouse && row.achievement ? row.achievement.description : ""
+      // Paused, the player is reading the bar: every description shows. On
+      // hover, the right-click action is spelled out, since nothing else on a
+      // pointer-only panel would reveal it.
+      text: {
+        if (!row.achievement) return "";
+        if (hover.containsMouse)
+          return row.achievement.description
+            + (row.achievement.unlocked ? "" : (row.pinned ? "\nClic droit : retirer de l'objectif"
+                                                           : "\nClic droit : épingler comme objectif"));
+        return HudState.paused ? row.achievement.description : "";
+      }
       visible: text !== ""
       color: Theme.textDim
       font.pixelSize: Theme.fontTiny
@@ -156,8 +169,14 @@ Item {
     anchors.fill: parent
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
-    onClicked: {
-      if (row.achievement && row.achievement.url) Links.open(row.achievement.url);
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    onClicked: mouse => {
+      if (!row.achievement) return;
+      if (mouse.button === Qt.RightButton) {
+        if (HudState.game && !row.achievement.unlocked) Prefs.togglePin(HudState.game.id, row.achievement.id);
+        return;
+      }
+      if (row.achievement.url) Links.open(row.achievement.url);
     }
   }
 }

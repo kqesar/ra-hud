@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export type HudAchievement = {
   id: number | null;
@@ -336,7 +336,23 @@ export type HudState = {
    * diagnosed from the state file alone.
    */
   memory: { available: boolean; reason: string | null };
+  /** Frames are not advancing: the panel turns into a reading surface, uncapped. */
+  paused: boolean;
+  /** Why rich presence is the server's lagging copy; see `RichPresenceFallback`. */
+  richPresenceFallback: RichPresenceFallback | null;
+  /**
+   * RetroArch's log is being followed. Without it unlocks land a poll late and
+   * an unknown ROM keeps the panel on its placeholder; the panel says so.
+   */
+  logTap: boolean;
 };
+
+/**
+ * Why the rich presence line is the server's copy, which lags by up to two
+ * minutes, rather than computed from emulated RAM. `disabled` is the user's own
+ * choice (`RA_LOCAL_RICH_PRESENCE=false`) and is not shown as a degradation.
+ */
+export type RichPresenceFallback = "disabled" | "distrusted" | "no-script" | "no-memory";
 
 /* -------------------------------------------------------------------------- *
  * The two files
@@ -405,6 +421,8 @@ export type HudLiveState = {
   challenges: HudChallenge[];
   here: HudHere | null;
   memory: { available: boolean; reason: string | null };
+  paused: boolean;
+  richPresenceFallback: RichPresenceFallback | null;
 };
 
 /**
@@ -463,6 +481,7 @@ export function toSlowState(
     syncing: state.syncing,
     suppressed: state.suppressed,
     stale: state.stale,
+    logTap: state.logTap,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -527,6 +546,8 @@ export function toLiveState(
     challenges: state.challenges,
     here: state.here,
     memory: state.memory,
+    paused: state.paused,
+    richPresenceFallback: state.richPresenceFallback,
   };
 }
 
@@ -628,6 +649,9 @@ export function toHudState(
     here: null,
     missables: NO_MISSABLES,
     memory: { available: false, reason: null },
+    paused: false,
+    richPresenceFallback: null,
+    logTap: false,
     consoles: [],
   };
 }
@@ -969,6 +993,7 @@ export function slowFingerprint(state: HudState): string {
     points: state.profile.totalPoints,
     stale: state.stale,
     hardcore: state.hardcore,
+    logTap: state.logTap,
   });
 }
 
@@ -1002,5 +1027,7 @@ export function liveFingerprint(state: HudState): string {
       ? `${state.session.stats.unlocks}:${state.session.stats.points}`
       : null,
     memory: state.memory.available,
+    paused: state.paused,
+    richPresenceFallback: state.richPresenceFallback,
   });
 }

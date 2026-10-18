@@ -321,7 +321,15 @@ function emptyState(retroarchRunning: boolean): HudState {
     here: null,
     missables: NO_MISSABLES,
     memory: { available: false, reason: null },
+    paused: false,
+    richPresenceFallback: null,
+    logTap: logTapActive(),
   };
+}
+
+/** RetroArch's log is being followed; see `HudState.logTap`. */
+function logTapActive(): boolean {
+  return config.logTail && logPath !== null;
 }
 
 function hiddenState(retroarchRunning: boolean): HudState {
@@ -345,6 +353,9 @@ function hiddenState(retroarchRunning: boolean): HudState {
       // exactly the kind of stale claim the rest of this block exists to avoid.
       missables: NO_MISSABLES,
       memory: { available: false, reason: "no game loaded" },
+      paused: false,
+      richPresenceFallback: null,
+      logTap: logTapActive(),
     };
   }
   return emptyState(retroarchRunning);
@@ -527,6 +538,9 @@ function buildState(status: RetroArchStatus): HudState {
       ? toHudMissables(placed, lastProgression, state.hardcore)
       : NO_MISSABLES,
     memory: reading.memory,
+    paused: status.kind === "playing" && status.paused,
+    richPresenceFallback: reading.richPresenceFallback,
+    logTap: logTapActive(),
     game:
       state.game && reading.richPresence !== null
         ? {

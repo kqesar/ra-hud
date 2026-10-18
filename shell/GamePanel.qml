@@ -119,6 +119,39 @@ Item {
         elide: Text.ElideRight
       }
 
+      // ---- running below par -------------------------------------------------
+      // Each of these used to fail silently: the panel looked the same while
+      // showing staler data. One dim line names what is degraded; hovering it
+      // says what that costs. Absent in the normal case.
+      Column {
+        width: parent.width
+        visible: HudState.degraded.length > 0
+        spacing: 2
+
+        Text {
+          width: parent.width
+          text: "~ " + HudState.degraded.map(d => d.label).join(" · ")
+          color: Theme.textDim
+          font.pixelSize: Theme.fontTiny
+          elide: Text.ElideRight
+
+          MouseArea {
+            id: degradedHover
+            anchors.fill: parent
+            hoverEnabled: true
+          }
+        }
+
+        Text {
+          width: parent.width
+          text: HudState.degraded.map(d => d.detail).join("\n")
+          visible: degradedHover.containsMouse
+          color: Theme.textDim
+          font.pixelSize: Theme.fontTiny
+          wrapMode: Text.WordWrap
+        }
+      }
+
       Rectangle {
         width: parent.width
         height: rpText.implicitHeight + Theme.pad * 2
@@ -196,6 +229,43 @@ Item {
           color: Theme.textDim
           font.pixelSize: Theme.fontTiny
           elide: Text.ElideRight
+        }
+      }
+
+      // ---- the evening's goal ------------------------------------------------
+      // Pinned by right-clicking a row of the list. Answers "what did I sit down
+      // to get tonight", which neither the room nor the radar can. A row leaves
+      // the moment it is earned; a right click here unpins it.
+      Column {
+        id: goalBlock
+        width: parent.width
+        spacing: 6
+        visible: !HudState.syncing && HudState.pinnedAchievements.length > 0
+
+        Item { width: 1; height: 2 }
+
+        Text {
+          text: "OBJECTIF"
+          color: Theme.accent
+          font.pixelSize: Theme.fontTiny
+          font.letterSpacing: 1.2
+        }
+
+        Repeater {
+          model: HudState.pinnedAchievements
+
+          TrackerRow {
+            width: goalBlock.width
+            badgeUrl: modelData.badgeUrl || ""
+            title: modelData.title
+            subtitle: modelData.description
+            url: modelData.url || ""
+            accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
+            figure: modelData.points + " pts"
+            note: modelData.places && modelData.places.length > 0 ? modelData.places[0] : ""
+            fraction: -1
+            onSecondaryClicked: Prefs.togglePin(HudState.game.id, modelData.id)
+          }
         }
       }
 

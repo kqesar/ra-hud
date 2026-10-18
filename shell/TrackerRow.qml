@@ -16,6 +16,8 @@ Item {
   property string badgeUrl: ""
   property string title: ""
   property string subtitle: ""
+  /** A right click on the row, for callers that give it a meaning (unpinning). */
+  signal secondaryClicked()
   /** Right-hand figure: "3/5", "1:02.35". */
   property string figure: ""
   /**
@@ -220,7 +222,8 @@ Item {
       color: Theme.textDim
       font.pixelSize: Theme.fontTiny
       elide: Text.ElideRight
-      visible: text !== "" && hover.containsMouse
+      // Paused, the bar is being read rather than glanced at.
+      visible: text !== "" && (hover.containsMouse || HudState.paused)
     }
   }
 
@@ -229,7 +232,10 @@ Item {
     anchors.fill: parent
     hoverEnabled: true
     cursorShape: row.url !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
-    enabled: row.url !== ""
-    onClicked: Links.open(row.url)
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    onClicked: mouse => {
+      if (mouse.button === Qt.RightButton) row.secondaryClicked();
+      else if (row.url !== "") Links.open(row.url);
+    }
   }
 }

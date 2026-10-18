@@ -146,6 +146,44 @@ Singleton {
    * why it must not sit next to the achievement set.
    */
   readonly property string richPresence: live ? live.richPresence : ""
+  readonly property string richPresenceSource: live ? live.richPresenceSource : "server"
+
+  /**
+   * Frames are not advancing. The player is reading the bar rather than playing,
+   * so descriptions show without hovering and the daemon lifts its row caps.
+   */
+  readonly property bool paused: live ? live.paused === true : false
+
+  /**
+   * What is running below par, each with a short label and the explanation shown
+   * on hover. Empty is the normal case. Every item here was a silent failure
+   * before -- the panel looked the same while showing staler data.
+   */
+  readonly property var degraded: {
+    const out = [];
+    if (!active || syncing) return out;
+    const why = {
+      "distrusted": "le calcul local contredisait le serveur, il a été écarté",
+      "no-script": "aucun script de rich presence n'a pu être chargé pour ce jeu",
+      "no-memory": "la mémoire émulée est illisible pour l'instant",
+    };
+    const fallback = live ? live.richPresenceFallback : null;
+    if (richPresenceSource === "server" && fallback && why[fallback] !== undefined)
+      out.push({ label: "rich presence ~2 min",
+                 detail: "Rich presence du serveur, jusqu'à 2 min de retard : " + why[fallback] + "." });
+    if (data.logTap === false)
+      out.push({ label: "journal non lu",
+                 detail: "RetroArch n'écrit pas son journal : les succès s'affichent au prochain sondage, pas à l'instant." });
+    if (data.detection === "rich-presence-freshness")
+      out.push({ label: "détection lente",
+                 detail: "L'interface de commande UDP de RetroArch ne répond pas : menu et jeu sont détectés en minutes." });
+    return out;
+  }
+
+  /** Achievements pinned for this game and not yet earned in the mode played. */
+  readonly property var pinnedAchievements: game
+    ? achievements.filter(a => Prefs.isPinned(game.id, a.id) && !root.earnedInMode(a))
+    : []
   /**
    * One-shot achievements most players already had by the point you have
    * reached. A pace estimate, not proof the run has lost them -- the wording on
@@ -203,7 +241,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 12) return parsed;
+      if (parsed && parsed.schemaVersion === 13) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

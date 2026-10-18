@@ -27,6 +27,21 @@ Singleton {
   property alias hereOnly: adapter.hereOnly
   // "order" | "points" | "rarity" | "date" | "place"
   property alias sortKey: adapter.sortKey
+  // Achievements pinned as the evening's goal, as "gameId:achievementId".
+  property alias pinned: adapter.pinned
+
+  function isPinned(gameId, id) {
+    return adapter.pinned.indexOf(gameId + ":" + id) >= 0;
+  }
+
+  function togglePin(gameId, id) {
+    const key = gameId + ":" + id;
+    const list = Array.from(adapter.pinned);
+    const at = list.indexOf(key);
+    if (at >= 0) list.splice(at, 1);
+    else list.push(key);
+    adapter.pinned = list;
+  }
   property alias ascending: adapter.ascending
 
   FileView {
@@ -46,6 +61,7 @@ Singleton {
       property string typeFilter: ""
       property bool hereOnly: false
       property string sortKey: "order"
+      property list<string> pinned: []
       property bool ascending: true
     }
   }

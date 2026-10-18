@@ -101,6 +101,20 @@ Item {
     return rows;
   }
 
+  /**
+   * The latest unlock's rarity in the mode played, from the full list (the
+   * recent rows carry no rates). Under 5 % it is a rare unlock: a moment worth
+   * marking more than the ordinary one, and the threshold the RA site itself
+   * reads as rare.
+   */
+  readonly property real latestRarity: {
+    if (!latestUnlock) return -1;
+    const full = HudState.achievements.find(a => a.id === latestUnlock.id);
+    const value = full ? HudState.rarityOf(full) : null;
+    return value === null ? -1 : value;
+  }
+  readonly property bool latestIsRare: latestRarity >= 0 && latestRarity < 5
+
   readonly property var latestUnlock: {
     const rows = HudState.recent;
     return rows && rows.length > 0 ? rows[0] : null;
@@ -247,8 +261,8 @@ Item {
     Rectangle { width: parent.width; height: 1; color: Theme.border }
 
     Text {
-      text: "DERNIER SUCCÈS"
-      color: Theme.textDim
+      text: root.latestIsRare ? "DERNIER SUCCÈS · RARE, " + root.latestRarity + " %" : "DERNIER SUCCÈS"
+      color: root.latestIsRare ? Theme.raMastered : Theme.textDim
       font.pixelSize: Theme.fontTiny
       font.letterSpacing: 1.5
       visible: root.latestUnlock !== null && !HudState.syncing
@@ -312,7 +326,8 @@ Item {
         gradient: Gradient {
           orientation: Gradient.Horizontal
           GradientStop { position: 0.0; color: "transparent" }
-          GradientStop { position: 0.5; color: Theme.tinted(Theme.raBarHardcoreEnd, 0.35) }
+          // A rare unlock sweeps brighter and slower: still once, never looping.
+          GradientStop { position: 0.5; color: Theme.tinted(Theme.raMastered, root.latestIsRare ? 0.6 : 0.35) }
           GradientStop { position: 1.0; color: "transparent" }
         }
       }
@@ -323,11 +338,11 @@ Item {
           NumberAnimation {
             target: sweep; property: "x"
             from: -sweep.width; to: celebration.width
-            duration: 900; easing.type: Easing.InOutQuad
+            duration: root.latestIsRare ? 1500 : 900; easing.type: Easing.InOutQuad
           }
           SequentialAnimation {
             NumberAnimation { target: sweep; property: "opacity"; to: 1; duration: 150 }
-            PauseAnimation { duration: 450 }
+            PauseAnimation { duration: root.latestIsRare ? 1050 : 450 }
             NumberAnimation { target: sweep; property: "opacity"; to: 0; duration: 300 }
           }
         }

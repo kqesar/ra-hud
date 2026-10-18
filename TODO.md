@@ -55,6 +55,18 @@ confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-o
 
 ---
 
+## Panel UX — done 2026-10-18
+
+Four proposals from the 2026-10-18 review, outside the third batch: a degraded
+line naming what runs below par (rich presence from the server, log not
+followed, command interface silent); pause as a reading mode (descriptions
+shown, caps lifted daemon-side); pinning an achievement as the evening's goal
+(right click, OBJECTIF block); a rare-unlock sweep under 5 %. Schema 13. Not
+exercised: a real right click — no input tool under Wayland — so pinning was
+tested through `panel-prefs.json`. Docs: `docs/panel.md#interaction`.
+
+---
+
 ## Third batch — agreed 2026-08-20, not started
 
 Five chantiers, ordered. The thread running through them: **the panel already

@@ -705,3 +705,33 @@ test("a full room still leaves the radar's find from elsewhere a row", async () 
   assert.equal(last?.local, false);
   assert.equal(here.achievements.filter((a) => a.id === 7101).length, 1);
 });
+
+/**
+ * Paused, the player is looking at the bar rather than the game: the caps that
+ * keep it glanceable during play give way to the whole list.
+ */
+test("paused, the row caps lift; resumed, they come back", async () => {
+  const live = new LiveLayer(await configWithCachedPatch({ trackerMax: 1 }), fixtureReader());
+  await live.setGame(355, null);
+  await live.poll();
+  const all = live.reading(noneEarned, true).trackers.length;
+  live.setPaused(true);
+  assert.ok(live.reading(noneEarned, true).trackers.length > 1, "more than the cap while paused");
+  live.setPaused(false);
+  assert.equal(live.reading(noneEarned, true).trackers.length, all);
+});
+
+test("the panel is told why rich presence is the server's copy", async () => {
+  const local = new LiveLayer(await configWithCachedPatch(), fixtureReader());
+  assert.equal(local.reading(noneEarned, true).richPresenceFallback, null, "no game, nothing to explain");
+  await local.setGame(355, null);
+  await local.poll();
+  assert.equal(local.reading(noneEarned, true).richPresenceFallback, null, "computed here");
+  for (let i = 0; i < 3; i += 1) local.noteServerRichPresence(`Somewhere else ${i}`);
+  assert.equal(local.reading(noneEarned, true).richPresenceFallback, "distrusted");
+
+  const off = new LiveLayer(await configWithCachedPatch({ localRichPresence: false }), fixtureReader());
+  await off.setGame(355, null);
+  await off.poll();
+  assert.equal(off.reading(noneEarned, true).richPresenceFallback, "disabled");
+});

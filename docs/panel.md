@@ -73,6 +73,29 @@ the already selected sort key to flip it is the same two states in one control,
 and the row it frees pays for the type filter: the block is three rows now, as it
 was before the filter existed.
 
+**Right-clicking** a row of the list pins it as the evening's goal: an
+**OBJECTIF** block heads the left bar with the pinned achievements not yet
+earned in the mode played, and a right click there unpins. Pins live in
+`panel-prefs.json`, keyed by game, and a pinned row carries a ★ in the list.
+Nothing else on a pointer-only panel would reveal a right click, so hovering a
+row says what it does.
+
+**Paused**, the bar is read rather than glanced at — `GET_STATUS` reports
+`PAUSED` whenever frames stop, including RetroArch's own menu and losing focus
+with `pause_nonactive`. Descriptions then show without hovering, and the daemon
+publishes the in-progress and within-reach blocks without their row caps, the
+bar's height still clipping what does not fit.
+
+**A degraded line** under the console name names whatever runs below par —
+rich presence from the server, RetroArch's log not followed, the command
+interface silent — and hovering it says what each costs. All three used to fail
+silently: the panel looked the same while showing staler data. In the normal
+case the line is absent.
+
+**A rare unlock** — under 5 % of players in the mode played — sweeps brighter and
+slower than an ordinary one, still exactly once, and the header reads
+"DERNIER SUCCÈS · RARE, 2.9 %".
+
 Links open through `xdg-open`, launched with `Quickshell.execDetached`.
 
 Filter and sort choices persist across restarts via `shell/Prefs.qml`, a

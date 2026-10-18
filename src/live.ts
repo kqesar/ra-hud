@@ -93,6 +93,7 @@ import type {
   HudHereAchievement,
   HudLeaderboard,
   HudTracker,
+  RichPresenceFallback,
 } from "./state.ts";
 
 export type LiveReading = {
@@ -111,10 +112,16 @@ export type LiveReading = {
   trackers: HudTracker[];
   leaderboards: HudLeaderboard[];
   challenges: HudChallenge[];
-  /** Empty unless the proximity radar is enabled. */
-  /** What is playable where the player is standing. Null when unknowable. */
+  /** What is within reach: playable here, or imminent anywhere. Null when nothing is. */
   here: HudHere | null;
   memory: { available: boolean; reason: string | null };
+  /**
+   * Why rich presence is the server's copy rather than computed here, or null
+   * when it is local or there is no game to compute it for. The server's copy
+   * lags by up to two minutes, and the panel says so instead of passing it off
+   * as live. `disabled` is the user's own choice and not a degradation.
+   */
+  richPresenceFallback: RichPresenceFallback | null;
 };
 
 const EMPTY: LiveReading = {
@@ -125,6 +132,7 @@ const EMPTY: LiveReading = {
   challenges: [],
   here: null,
   memory: { available: false, reason: "no game loaded" },
+  richPresenceFallback: null,
 };
 
 function log(message: string): void {
@@ -224,6 +232,12 @@ export class LiveLayer {
   private hereReading: HereReading | null = null;
   private available = false;
   private reason: string | null = "no game loaded";
+  /**
+   * Frames are not advancing. The panel then becomes a reading surface: the
+   * player is looking at it rather than at the game, so the row caps that keep
+   * the bars glanceable during play are lifted.
+   */
+  private paused = false;
 
   /** Cost accounting, reported on `RA_LIVE_STATS_MS`. See `report()`. */
   private polls = 0;
@@ -510,7 +524,17 @@ export class LiveLayer {
   }
 
   setPaused(paused: boolean, now = Date.now()): void {
+    this.paused = paused;
     this.attempts.setPaused(paused, now);
+  }
+
+  /** Why the local evaluator is not the source right now; see `LiveReading`. */
+  private richPresenceFallback(): RichPresenceFallback | null {
+    if (!this.config.localRichPresence) return "disabled";
+    if (this.distrusted) return "distrusted";
+    if (!this.script) return "no-script";
+    if (!this.available) return "no-memory";
+    return null;
   }
 
   /** Read RAM and re-evaluate everything that depends on it. */
@@ -754,7 +778,8 @@ export class LiveLayer {
 
     if (local.length === 0 && elsewhere.length === 0) return null;
     const shownElsewhere = elsewhere.slice(0, REACH_RESERVED);
-    const shownLocal = local.slice(0, Math.max(0, this.config.hereMax - shownElsewhere.length));
+    const cap = this.paused ? Infinity : this.config.hereMax;
+    const shownLocal = local.slice(0, Math.max(0, cap - shownElsewhere.length));
     return {
       place: local.length > 0 ? place : null,
       achievements: [...shownLocal, ...shownElsewhere],
@@ -866,8 +891,10 @@ export class LiveLayer {
     return {
       richPresence: this.distrusted ? null : this.richPresence,
       richPresenceAt: this.distrusted ? null : this.richPresenceAt,
-      trackers: trackers.slice(0, this.config.trackerMax),
-      challenges: challenges.slice(0, this.config.trackerMax),
+      // Paused, nobody is playing: the bar is being read, so show it all.
+      trackers: this.paused ? trackers : trackers.slice(0, this.config.trackerMax),
+      challenges: this.paused ? challenges : challenges.slice(0, this.config.trackerMax),
+      richPresenceFallback: this.richPresenceFallback(),
       here: this.reachList(achievements, earned, hardcore, imminent, byChallengeId),
       leaderboards: this.attempts.list(now).map((attempt): HudLeaderboard => {
         // Memoised in `src/history.ts`: this runs on every publish, but the

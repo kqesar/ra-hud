@@ -222,6 +222,9 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     here: null,
     missables: NO_MISSABLES,
     memory: { available: true, reason: null },
+    paused: false,
+    richPresenceFallback: null,
+    logTap: true,
     ...overrides,
   };
 }
@@ -400,4 +403,11 @@ test("places arriving on an unchanged list are worth a rewrite of the slow half"
     achievements: list.map((a) => (a.id === 1 ? { ...a, places: ["In Turtle Rock"] } : a)),
   });
   strictEqual(slowFingerprint(before) === slowFingerprint(after), false);
+});
+
+test("pausing rewrites the fast half, which is what turns the panel into a reading surface", () => {
+  strictEqual(
+    liveFingerprint(hudState({ paused: false })) === liveFingerprint(hudState({ paused: true })),
+    false,
+  );
 });
