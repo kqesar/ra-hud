@@ -96,25 +96,22 @@ Singleton {
    */
   readonly property var challenges: live ? live.challenges : []
   /**
-   * Achievements the proximity radar puts within reach: every condition of the
-   * trigger holds but one or two. Empty unless RA_PROXIMITY is on.
+   * What is within reach: first what the set ties to the place the player is
+   * standing in, named in the set author's own words (src/here.ts), then what
+   * the proximity radar puts one condition away anywhere else. Null when there
+   * is neither, which is a real outcome and not an error.
    *
-   * `conditions` on each row is what is still missing, in the set author's own
-   * words -- RA's code notes, resolved daemon-side (src/code-notes.ts). A row the
-   * daemon could not name is never published, so this is always readable.
-   */
-  readonly property var nearby: live ? live.nearby : []
-  /**
-   * What is still playable in the place the player is standing in, named in the
-   * set author's own words -- see src/here.ts. Null when the set gives no usable
-   * answer, which is a real outcome and not an error.
-   *
-   * The counterpart to `missablesBehind`, which can only ever say "you have
-   * probably walked past this". A missable listed here is one you can still get,
-   * which is why it leads the block.
+   * Each row says whether it is `local`, and its `imminent` list is what is
+   * still missing when the radar says it is close -- RA's code notes, resolved
+   * daemon-side (src/code-notes.ts). A condition the daemon could not name is
+   * never published, so that list is always readable.
    */
   readonly property var here: live && live.here ? live.here : null
   readonly property var hereAchievements: here ? here.achievements : []
+  readonly property var hereLocal: hereAchievements.filter(a => a.local)
+  readonly property var hereElsewhere: hereAchievements.filter(a => !a.local)
+  /** Any row the radar put within reach, which is when its caveat is worth showing. */
+  readonly property bool hereImminent: hereAchievements.some(a => a.imminent.length > 0)
   /**
    * What this sitting has produced: unlocks, points and wall time, from the
    * daemon's local session log. RA keeps none of this.
@@ -183,7 +180,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 10) return parsed;
+      if (parsed && parsed.schemaVersion === 11) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

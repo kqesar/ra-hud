@@ -47,7 +47,6 @@ persistent fault cannot fill the journal at four lines a second.
 | `RA_PROXIMITY_MAX_UNMET` | `1` | the noise dial; 1 means "one condition away" and nothing else |
 | `RA_HERE` | `true` | list what is playable in the current place |
 | `RA_HERE_MAX` | `5` | rows of it the bar has room for |
-| `RA_PROXIMITY_MAX` | `3` | how many radar rows the bar has room for |
 | `RA_MEMORY_BUDGET_BYTES` | `16384` | ceiling on bytes read from emulated RAM per poll |
 | `RA_MEMORY_CONCURRENCY` | `8` | memory requests in flight at once; 1 restores the old sequential read |
 | `RA_LIVE_STATS_MS` | `60000` | how often the live layer logs what it costs; `0` disables |

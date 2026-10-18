@@ -318,7 +318,6 @@ function emptyState(retroarchRunning: boolean): HudState {
     trackers: [],
     leaderboards: [],
     challenges: [],
-    nearby: [],
     here: null,
     missables: NO_MISSABLES,
     memory: { available: false, reason: null },
@@ -341,10 +340,7 @@ function hiddenState(retroarchRunning: boolean): HudState {
       trackers: [],
       leaderboards: [],
       challenges: [],
-      // Same reasoning: "one condition away" describes emulated RAM that is no
-      // longer being emulated.
-      nearby: [],
-      // The radar describes a run in progress. With no game loaded there is no
+        // The radar describes a run in progress. With no game loaded there is no
       // run, and a warning about a door you may already have walked past is
       // exactly the kind of stale claim the rest of this block exists to avoid.
       missables: NO_MISSABLES,
@@ -516,7 +512,6 @@ function buildState(status: RetroArchStatus): HudState {
     trackers: reading.trackers,
     leaderboards: reading.leaderboards,
     challenges: reading.challenges,
-    nearby: reading.nearby,
     here: reading.here,
     // Computed from the merged list, so an unlock RetroArch has announced but RA
     // has not confirmed already counts towards your position on the clock.

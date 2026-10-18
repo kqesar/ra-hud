@@ -188,8 +188,27 @@ When the radar is on it feeds the challenge indicators too, and
 `readChallenges` is not called at all. That is not an optimisation: a trigger
 must be advanced **exactly once per poll** or every hit counter it carries
 doubles. `readProximity` therefore returns the primed ids alongside the rankings,
-and an achievement that is primed is never also listed as nearby — it is already
-on screen in the block above.
+and an achievement that is primed is never also marked within reach — it is
+already on screen in the block above.
+
+### Merged into the within-reach block
+
+The radar used to draw its own block, À PORTÉE, under the ICI block. An
+achievement both bound to the room and one condition away was then drawn twice,
+in two blocks competing for the same 291 pixels of bar. They are one block now,
+titled **À PORTÉE** (with the place name when there is one):
+
+1. the rows the set ties to the current place, in their own order — missables,
+   critical path, commonest — and a row the radar puts within reach carries the
+   missing condition instead of its unlock rate, in green;
+2. then the radar's finds from *elsewhere*, fewest conditions missing first.
+
+The second group is the trap the merge had to avoid. "Collect 999 rupees" is
+bound to no place, so folding the radar into a block about the room would have
+made it vanish. Those rows keep up to two slots of their own (`REACH_RESERVED`
+in `src/live.ts`), so a room with many achievements cannot push them off the
+bar; `RA_HERE_MAX` caps the block as a whole, and `RA_PROXIMITY_MAX` is gone.
+`RA_PROXIMITY` still decides whether every trigger is compiled at all.
 
 ### Per-condition detail
 

@@ -91,7 +91,6 @@ import type {
   HudHere,
   HudHereAchievement,
   HudLeaderboard,
-  HudNearby,
   HudTracker,
 } from "./state.ts";
 
@@ -112,7 +111,6 @@ export type LiveReading = {
   leaderboards: HudLeaderboard[];
   challenges: HudChallenge[];
   /** Empty unless the proximity radar is enabled. */
-  nearby: HudNearby[];
   /** What is playable where the player is standing. Null when unknowable. */
   here: HudHere | null;
   memory: { available: boolean; reason: string | null };
@@ -124,7 +122,6 @@ const EMPTY: LiveReading = {
   trackers: [],
   leaderboards: [],
   challenges: [],
-  nearby: [],
   here: null,
   memory: { available: false, reason: "no game loaded" },
 };
@@ -155,6 +152,13 @@ function mayBeOnServer(entry: { until: number | null }, now: number): boolean {
 
 /** Consecutive unexplained server values before local evaluation is distrusted. */
 const ORACLE_STRIKES = 3;
+
+/**
+ * Rows the "within reach" block keeps for the radar's finds from elsewhere. A
+ * busy room fills the block on its own; without a reserve, merging the radar
+ * into it would make an achievement bound to no place disappear from the panel.
+ */
+const REACH_RESERVED = 2;
 
 export class LiveLayer {
   private readonly config: Config;
@@ -644,58 +648,79 @@ export class LiveLayer {
    * too, and a "5/5" that never disappears reads like a bug.
    */
   /**
-   * What is still playable in the place the player is standing in.
+   * What is within reach: what the set ties to the place the player is standing
+   * in, then what the proximity radar puts one condition away anywhere else.
    *
    * Ordering is the whole design here. This block is the one place the panel
    * offers a *choice* rather than a fact, so it has to put the thing you would
-   * regret missing first:
+   * regret missing first. Local rows come first:
    *
    *   1. **missables**, because leaving the room is what makes them unwinnable;
    *   2. **progression and win conditions**, the critical path;
    *   3. everything else by unlock rate, **commonest first** -- the cheapest way
    *      to turn a visit into an unlock.
    *
+   * A local row the radar also puts within reach carries the missing condition
+   * rather than appearing a second time. Then come the radar's rows from
+   * elsewhere -- "collect 999 rupees" is bound to no place, and merging the two
+   * blocks must not make it vanish -- fewest conditions missing first, with up to
+   * `REACH_RESERVED` slots of their own so a busy room cannot push them off.
+   *
    * Rows already earned in the mode being played are dropped, exactly as the
-   * trackers and the radar drop them.
+   * trackers drop them.
    */
-  private hereList(
+  private reachList(
     achievements: HudGameAchievement[],
     earned: Set<number>,
     hardcore: boolean,
+    imminent: Map<number, string[]>,
+    compiled: Map<number, ChallengeAchievement>,
   ): HudHere | null {
-    if (!this.hereSet || !this.hereReading) return null;
-
     const rarityOf = new Map(
       achievements.map((a) => [a.id, hardcore ? a.rarityHardcorePct : a.rarityPct]),
     );
     const pointsOf = new Map(achievements.map((a) => [a.id, a.points]));
-    const byId = new Map(this.hereSet.entries.map((entry) => [entry.id, entry]));
+    const row = (
+      id: number,
+      entry: { title: string; description: string; badgeName: string | null; type: string | null },
+      local: boolean,
+    ): HudHereAchievement => ({
+      id,
+      title: entry.title,
+      description: entry.description,
+      badgeUrl: entry.badgeName ? (mediaUrl(`/Badge/${entry.badgeName}.png`) ?? null) : null,
+      url: achievementPageUrl(id),
+      type: entry.type ?? "",
+      points: pointsOf.get(id) ?? 0,
+      rarityPct: rarityOf.get(id) ?? null,
+      local,
+      imminent: imminent.get(id) ?? [],
+    });
 
-    const rows: HudHereAchievement[] = [];
-    for (const id of this.hereReading.ids) {
-      if (earned.has(id)) continue;
-      const entry = byId.get(id);
-      if (!entry) continue;
-      rows.push({
-        id,
-        title: entry.title,
-        description: entry.description,
-        badgeUrl: entry.badgeName ? (mediaUrl(`/Badge/${entry.badgeName}.png`) ?? null) : null,
-        url: achievementPageUrl(id),
-        type: entry.type ?? "",
-        points: pointsOf.get(id) ?? 0,
-        rarityPct: rarityOf.get(id) ?? null,
-      });
+    const local: HudHereAchievement[] = [];
+    let place: string | null = null;
+    if (this.hereSet && this.hereReading) {
+      // A set that names its places and does not name *this* one is saying the
+      // player is "anywhere else" -- which is not a place to list achievements
+      // for, and is the value whole-run triggers gate on. See `placeName`.
+      const name = placeName(this.script, this.hereSet.address, this.hereReading.place);
+      if (name.named || !name.hasTable) {
+        place = name.named ? name.name : null;
+        const byId = new Map(this.hereSet.entries.map((entry) => [entry.id, entry]));
+        for (const id of this.hereReading.ids) {
+          if (earned.has(id)) continue;
+          const entry = byId.get(id);
+          if (entry) local.push(row(id, entry, true));
+        }
+      }
     }
-
-    if (rows.length === 0) return null;
 
     const rank = (type: string): number => {
       if (type === "missable") return 0;
       if (type === "progression" || type === "win_condition") return 1;
       return 2;
     };
-    rows.sort(
+    local.sort(
       (a, b) =>
         rank(a.type) - rank(b.type) ||
         // Unknown rarity sorts last rather than pretending to be common.
@@ -703,16 +728,22 @@ export class LiveLayer {
         a.title.localeCompare(b.title),
     );
 
-    // A set that names its places and does not name *this* one is saying the
-    // player is "anywhere else" -- which is not a place to list achievements
-    // for, and is the value whole-run triggers gate on. See `placeName`.
-    const name = placeName(this.script, this.hereSet.address, this.hereReading.place);
-    if (!name.named && name.hasTable) return null;
+    // The radar's own order, fewest conditions missing first.
+    const localIds = new Set(local.map((entry) => entry.id));
+    const elsewhere: HudHereAchievement[] = [];
+    for (const id of imminent.keys()) {
+      if (localIds.has(id)) continue;
+      const entry = compiled.get(id);
+      if (entry) elsewhere.push(row(id, entry, false));
+    }
 
+    if (local.length === 0 && elsewhere.length === 0) return null;
+    const shownElsewhere = elsewhere.slice(0, REACH_RESERVED);
+    const shownLocal = local.slice(0, Math.max(0, this.config.hereMax - shownElsewhere.length));
     return {
-      place: name.named ? name.name : null,
-      achievements: rows.slice(0, this.config.hereMax),
-      remaining: rows.length,
+      place: local.length > 0 ? place : null,
+      achievements: [...shownLocal, ...shownElsewhere],
+      remaining: local.length,
     };
   }
 
@@ -797,14 +828,14 @@ export class LiveLayer {
     // cannot move between the two blocks as the tracker list is trimmed.
     const measured = new Set(this.readings.map((entry) => entry.id));
 
-    const nearby: HudNearby[] = [];
+    // What the radar says is missing, per achievement, in the radar's order.
+    const imminent = new Map<number, string[]>();
     for (const reading of this.near) {
       if (measured.has(reading.id)) continue;
       // An achievement already earned in the mode being played is not something
       // to be "close to"; the same rule the trackers and challenges follow.
       if (earned.has(reading.id)) continue;
-      const entry = byChallengeId.get(reading.id);
-      if (!entry) continue;
+      if (!byChallengeId.has(reading.id)) continue;
 
       // Only rows the radar can actually explain. A condition it cannot name is
       // one the player cannot act on, and `total = 56` next to an achievement
@@ -814,20 +845,7 @@ export class LiveLayer {
         describeCondition(condition, this.codeNotes),
       );
       if (described.some((text) => text === null)) continue;
-
-      nearby.push({
-        id: reading.id,
-        title: entry.title,
-        description: entry.description,
-        badgeUrl: entry.badgeName
-          ? (mediaUrl(`/Badge/${entry.badgeName}.png`) ?? null)
-          : null,
-        url: achievementPageUrl(reading.id),
-        type: entry.type ?? "",
-        unmet: reading.unmet,
-        total: reading.total,
-        conditions: described as string[],
-      });
+      imminent.set(reading.id, described as string[]);
     }
 
     return {
@@ -835,8 +853,7 @@ export class LiveLayer {
       richPresenceAt: this.distrusted ? null : this.richPresenceAt,
       trackers: trackers.slice(0, this.config.trackerMax),
       challenges: challenges.slice(0, this.config.trackerMax),
-      nearby: nearby.slice(0, this.config.proximityMax),
-      here: this.hereList(achievements, earned, hardcore),
+      here: this.reachList(achievements, earned, hardcore, imminent, byChallengeId),
       leaderboards: this.attempts.list(now).map((attempt): HudLeaderboard => {
         // Memoised in `src/history.ts`: this runs on every publish, but the
         // answer only changes when an attempt opens or closes.

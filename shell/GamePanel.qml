@@ -313,16 +313,19 @@ Item {
         }
       }
 
-      // ---- what is playable right here ---------------------------------------
+      // ---- within reach ------------------------------------------------------
       // The forward-looking half of the missable story. `SANS RETOUR` below can
       // only say "you have probably walked past this"; this says "these are still
-      // in front of you, in this room", which is the version you can act on.
+      // in front of you", which is the version you can act on.
       //
-      // The daemon works out which byte the set uses as its place selector, and
-      // names the place with the set author's own words -- see src/here.ts. It
-      // publishes nothing when it cannot, so this block never guesses.
+      // First what the set ties to the room you are standing in -- the daemon
+      // finds the byte the set uses as its place selector and names the place in
+      // the set author's own words (src/here.ts) -- then what the proximity radar
+      // puts one condition away anywhere else (src/proximity.ts). The two used to
+      // be separate blocks, and an achievement both local and imminent was drawn
+      // twice. The daemon publishes nothing it cannot back, so this never guesses.
       Column {
-        id: hereBlock
+        id: reachBlock
         width: parent.width
         spacing: 6
         visible: !HudState.syncing && HudState.hereAchievements.length > 0
@@ -332,8 +335,8 @@ Item {
         Text {
           width: parent.width
           text: HudState.here && HudState.here.place
-            ? "ICI · " + HudState.here.place.toUpperCase()
-            : "ICI"
+            ? "À PORTÉE · " + HudState.here.place.toUpperCase()
+            : "À PORTÉE"
           color: Theme.accent
           font.pixelSize: Theme.fontTiny
           font.letterSpacing: 1.2
@@ -341,95 +344,75 @@ Item {
         }
 
         Repeater {
-          model: HudState.hereAchievements
-
-          TrackerRow {
-            width: hereBlock.width
-            badgeUrl: modelData.badgeUrl || ""
-            title: modelData.title
-            subtitle: modelData.description
-            url: modelData.url || ""
-            // A missable you can still get is the row worth the warning colour --
-            // the same amber `SANS RETOUR` uses, because it is the same stake seen
-            // early instead of late.
-            accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
-            // Points and unlock rate, because this block is the one place the panel
-            // offers a choice rather than a fact, and a choice needs its price.
-            figure: modelData.points + " pts"
-            note: modelData.rarityPct !== null
-              ? modelData.rarityPct + " %" + (HudState.hardcore ? " HC" : "")
-              : ""
-            fraction: -1
-          }
+          model: HudState.hereLocal
+          delegate: reachRow
         }
 
         Text {
           width: parent.width
-          text: HudState.here && HudState.here.remaining > HudState.hereAchievements.length
-            ? "+ " + (HudState.here.remaining - HudState.hereAchievements.length)
-              + " autres ici"
-            : ""
+          readonly property int more: HudState.here
+            ? HudState.here.remaining - HudState.hereLocal.length : 0
+          text: more > 0 ? "+ " + more + (more === 1 ? " autre ici" : " autres ici") : ""
           visible: text !== ""
           color: Theme.textDim
           font.pixelSize: Theme.fontTiny
         }
-      }
 
-      // ---- one condition away ------------------------------------------------
-      // The proximity radar. Off unless RA_PROXIMITY is set, and empty most of the
-      // time by design: almost every trigger in a set is unmet simply because you
-      // are elsewhere in the game, so only the ones a single condition short of
-      // firing get here. See src/proximity.ts for the two filters that decide.
-      Column {
-        id: nearbyBlock
-        width: parent.width
-        spacing: 6
-        visible: !HudState.syncing && HudState.nearby.length > 0
-
-        Item { width: 1; height: 2 }
-
+        // Bound to no place, or to another one: here only because the radar puts
+        // them a condition away -- "collect 999 rupees" is in reach anywhere.
         Text {
-          text: "À PORTÉE"
-          color: Theme.ok
+          width: parent.width
+          text: HudState.hereLocal.length > 0 ? "ailleurs, à une condition" : "à une condition"
+          visible: HudState.hereElsewhere.length > 0
+          color: Theme.textDim
           font.pixelSize: Theme.fontTiny
-          font.letterSpacing: 1.2
         }
 
         Repeater {
-          model: HudState.nearby
-
-          TrackerRow {
-            width: nearbyBlock.width
-            badgeUrl: modelData.badgeUrl || ""
-            title: modelData.title
-            // What is still missing, named with the set author's own words for
-            // those addresses (RA's code notes -- see src/code-notes.ts). This is
-            // the actionable half, so it stays on screen; the achievement's own
-            // description moves to the hover line.
-            note: (modelData.conditions || []).join("   ")
-            subtitle: modelData.description
-            url: modelData.url || ""
-            accent: modelData.type ? Theme.typeColor(modelData.type) : Theme.ok
-            figure: modelData.unmet === 1
-              ? "1 condition"
-              : modelData.unmet + " conditions"
-            // Conditions already satisfied, out of the ones judged. Not progress
-            // through the achievement -- conditions are not steps -- but it does
-            // say how much of the trigger is currently holding.
-            fraction: modelData.total > 0
-              ? (modelData.total - modelData.unmet) / modelData.total
-              : -1
-          }
+          model: HudState.hereElsewhere
+          delegate: reachRow
         }
 
         Text {
           width: parent.width
-          text: "conditions restantes, estimées entre deux lectures mémoire"
+          text: "conditions estimées entre deux lectures mémoire"
+          visible: HudState.hereImminent
           color: Theme.textDim
           font.pixelSize: Theme.fontTiny
           wrapMode: Text.WordWrap
         }
 
+        Component {
+          id: reachRow
+
+          TrackerRow {
+            required property var modelData
+            readonly property bool close: modelData.imminent.length > 0
+            width: reachBlock.width
+            badgeUrl: modelData.badgeUrl || ""
+            title: modelData.title
+            subtitle: modelData.description
+            url: modelData.url || ""
+            // A missable you can still get is the row worth the warning colour --
+            // the same stake `SANS RETOUR` shows late, seen early. A row the radar
+            // says is about to fire wears green, the colour this block has always
+            // used for "within reach".
+            accent: close ? Theme.ok
+              : modelData.type ? Theme.typeColor(modelData.type) : Theme.accent
+            // Points, because this block is the one place the panel offers a
+            // choice rather than a fact, and a choice needs its price.
+            figure: modelData.points + " pts"
+            // What is still missing, named with the set author's own words for
+            // those addresses (RA's code notes). The actionable half of a close
+            // row, so it takes the line the unlock rate otherwise has.
+            note: close
+              ? modelData.imminent.join("   ")
+              : modelData.rarityPct !== null
+                ? modelData.rarityPct + " %" + (HudState.hardcore ? " HC" : "")
+                : ""
+            fraction: -1
+          }
+        }
       }
 
       // ---- missables you are probably past ----------------------------------

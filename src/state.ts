@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export type HudAchievement = {
   id: number | null;
@@ -155,31 +155,6 @@ export type HudLeaderboard = {
 };
 
 /**
- * One achievement the radar puts within reach: every condition of its trigger is
- * satisfied but a handful.
- *
- * `conditions` is the missing conditions in the set author's own words, taken
- * from RA's code notes (`src/code-notes.ts`) -- `Bombs possessed ↑` rather than
- * `0xH00f343>d0xH00f343`. A row whose conditions cannot all be named that way is
- * not published at all: an expression the player cannot read is not a hint, and
- * on screen it reads as a bug in the panel.
- */
-export type HudNearby = {
-  id: number;
-  title: string;
-  description: string;
-  badgeUrl: string | null;
-  url: string;
-  /** "missable" | "progression" | "win_condition" | "" */
-  type: string;
-  /** Conditions still false. 1 is the interesting case. */
-  unmet: number;
-  /** Conditions judged in total, so `unmet` reads as a fraction. */
-  total: number;
-  conditions: string[];
-};
-
-/**
  * One achievement the set ties to the place the player is standing in.
  *
  * `points` and the unlock rate ride along because this list is the one place the
@@ -197,14 +172,30 @@ export type HudHereAchievement = {
   points: number;
   /** Share of players who own it, 0-100, for the mode being played. Null if unknown. */
   rarityPct: number | null;
+  /**
+   * Tied to the place the player is standing in. False for a row that is here
+   * only because the radar puts it one condition away, wherever it is bound.
+   */
+  local: boolean;
+  /**
+   * When the proximity radar puts it a condition or two from firing: what is
+   * still missing, in the set author's own words from RA's code notes
+   * (`Bombs possessed ↑`). Empty otherwise. A row whose missing conditions cannot
+   * all be named that way never gets here -- an expression the player cannot
+   * read is not a hint, and on screen it reads as a bug in the panel.
+   */
+  imminent: string[];
 };
 
 /**
- * What is playable right here -- see `src/here.ts`.
+ * What is within reach -- see `src/here.ts` and `src/proximity.ts`.
  *
  * The counterpart to `missables`, which can only ever say "you have probably
- * walked past this". This says "these are still in front of you, in this room",
- * which is the version a player can act on.
+ * walked past this". This says "these are still in front of you", which is the
+ * version a player can act on: first what the set ties to the room you are
+ * standing in, then whatever the proximity radar puts one condition away
+ * elsewhere. The two used to be separate blocks, and an achievement both local
+ * and imminent was drawn twice.
  */
 export type HudHere = {
   /**
@@ -213,8 +204,9 @@ export type HudHere = {
    * places -- the block still works, it just has no title.
    */
   place: string | null;
+  /** Local rows first, then the ones the radar adds from elsewhere. */
   achievements: HudHereAchievement[];
-  /** Still unearned here in total, however many rows fit on the bar. */
+  /** Still unearned *here* in total, however many local rows fit on the bar. */
   remaining: number;
 };
 
@@ -323,12 +315,7 @@ export type HudState = {
   leaderboards: HudLeaderboard[];
   /** Achievements currently primed: live attempts that can still succeed. */
   challenges: HudChallenge[];
-  /**
-   * Achievements a condition or two away from firing. Empty unless the radar is
-   * on -- it is off by default, see `RA_PROXIMITY` in `src/config.ts`.
-   */
-  nearby: HudNearby[];
-  /** What is playable where the player is standing. Null when unknowable. */
+  /** What is within reach: playable here, or imminent anywhere. Null when nothing is. */
   here: HudHere | null;
   /**
    * One-shot achievements you are probably past. A pace estimate, never a
@@ -408,7 +395,6 @@ export type HudLiveState = {
   trackers: HudTracker[];
   leaderboards: HudLeaderboard[];
   challenges: HudChallenge[];
-  nearby: HudNearby[];
   here: HudHere | null;
   memory: { available: boolean; reason: string | null };
 };
@@ -440,7 +426,6 @@ export function mediaUrlsOf(state: HudState): string[] {
     ...state.missables.behind.map((m) => m.badgeUrl),
     ...state.trackers.map((t) => t.badgeUrl),
     ...state.challenges.map((c) => c.badgeUrl),
-    ...state.nearby.map((n) => n.badgeUrl),
     ...(state.here?.achievements ?? []).map((a) => a.badgeUrl),
   ];
   return urls.filter((url): url is string => url !== null);
@@ -515,7 +500,6 @@ export function toLiveState(
       ...state,
       trackers: withBadges(state.trackers, localise),
       challenges: withBadges(state.challenges, localise),
-      nearby: withBadges(state.nearby, localise),
       here: state.here
         ? { ...state.here, achievements: withBadges(state.here.achievements, localise) }
         : null,
@@ -533,7 +517,6 @@ export function toLiveState(
     trackers: state.trackers,
     leaderboards: state.leaderboards,
     challenges: state.challenges,
-    nearby: state.nearby,
     here: state.here,
     memory: state.memory,
   };
@@ -634,7 +617,6 @@ export function toHudState(
     trackers: [],
     leaderboards: [],
     challenges: [],
-    nearby: [],
     here: null,
     missables: NO_MISSABLES,
     memory: { available: false, reason: null },
@@ -992,13 +974,12 @@ export function liveFingerprint(state: HudState): string {
         `:${l.standing?.rank ?? ""}:${l.standing?.best ?? ""}`,
     ),
     challenges: state.challenges.map((c) => c.id),
-    // The count, not the raw conditions: the expressions behind a row are fixed
-    // for the lifetime of the set, so only the count can actually change.
-    nearby: state.nearby.map((n) => `${n.id}:${n.unmet}`),
-    // The place and the ids: the rows themselves are fixed for the set, so a
-    // change here means the player walked somewhere, which is the whole signal.
+    // The place, the ids and what each still misses: the rows themselves are
+    // fixed for the set, so a change means the player walked somewhere or a
+    // condition moved, which is the whole signal.
     here: state.here
-      ? `${state.here.place}:${state.here.remaining}:${state.here.achievements.map((a) => a.id)}`
+      ? `${state.here.place}:${state.here.remaining}:` +
+        state.here.achievements.map((a) => `${a.id}/${a.imminent.join("|")}`).join(",")
       : null,
     // Attempt totals move when an attempt opens or closes -- a handful of times
     // an evening -- so they cost nothing here, unlike the running clock. The

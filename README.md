@@ -35,9 +35,10 @@ reading. When it cannot identify where you are, it says nothing rather than
 guessing — see
 [docs/radars.md](docs/radars.md#what-is-playable-here).
 
-An optional proximity radar lists the achievements you are one condition away
-from, by compiling every trigger in the set rather than only the ones RetroArch
-draws a challenge indicator for — and it says what the missing condition *is*,
+An optional proximity radar adds to that same block the achievements you are
+one condition away from, wherever they are bound, by compiling every trigger in
+the set rather than only the ones RetroArch draws a challenge indicator for —
+and it says what the missing condition *is*,
 in the set author's own words ("Bombs possessed ↑"), by resolving the addresses
 against RetroAchievements' code notes. A condition it cannot name is not shown at
 all. It is off by default (`RA_PROXIMITY`) while its noise filters are tuned
@@ -126,7 +127,7 @@ push, on the Node version `.nvmrc` pins and the pnpm version `package.json` pins
 The panel reads a single JSON file, so it can be developed with no network and
 no credentials by hand-editing `~/.local/state/ra-hud/state.json`. Worth driving
 the edge cases that way: no missable flagged, a sparkline with a single point, an
-empty `nearby`.
+empty `here`.
 
 The session log is a plain SQLite file, so `sqlite3
 ~/.local/state/ra-hud/history.db` answers questions the panel does not ask.

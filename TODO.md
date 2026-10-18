@@ -70,7 +70,15 @@ Three arbitrations are already settled and frame the batch:
   first batch;
 - all four proposed directions are in.
 
-### 1. E — Merge the proximity radar into ICI  *(small)*
+### 1. E — Merge the proximity radar into ICI  *(small)* — **done 2026-10-18**
+
+One block, À PORTÉE: local rows first, a local row the radar finds carries its
+missing condition, then the radar's finds from elsewhere with two reserved slots
+(`REACH_RESERVED`) — the trap below is a test (`a full room still leaves the
+radar's find from elsewhere a row`, checked to fail without the reserve).
+`nearby` left the state contract (schema 11); `RA_PROXIMITY_MAX` is gone.
+Docs: `docs/radars.md#merged-into-the-within-reach-block`.
+
 
 First, because it is the smallest and it closes the first batch's last open case.
 An achievement one condition away *and* playable here is the same row shown

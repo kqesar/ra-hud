@@ -153,7 +153,6 @@ async function configWithCachedPatch(overrides: Partial<Config> = {}): Promise<C
     proximityMaxUnmet: 1,
     here: true,
     hereMax: 5,
-    proximityMax: 3,
     memoryBudgetBytes: 16 * 1024,
     memoryConcurrency: 8,
     liveStatsMs: 0,
@@ -454,7 +453,7 @@ test("clearing forgets the game entirely", async () => {
  * A minimal patch of our own, so the radar has something unambiguous to find.
  *
  * The shared fixture set is built around measured achievements; what is being
- * checked here is the seam -- that a compiled trigger reaches `HudNearby`, and
+ * checked here is the seam -- that a compiled trigger reaches the panel, and
  * that a leaderboard event reaches the session log and comes back as stats on
  * the same row the panel already draws.
  */
@@ -517,7 +516,7 @@ async function configWithRadarPatch(overrides: Partial<Config> = {}): Promise<Co
   return base;
 }
 
-test("the radar reaches the panel, and does not carry the rest of the game with it", async () => {
+test("the radar's find reaches the panel, and does not carry the rest of the game with it", async () => {
   const config = await configWithRadarPatch({
     proximity: true,
     proximityMaxUnmet: 1,
@@ -529,17 +528,19 @@ test("the radar reaches the panel, and does not carry the rest of the game with 
   await live.setGame(900, null);
   await live.poll();
 
-  const nearby = live.reading(noneEarned, true).nearby;
-  assert.deepEqual(nearby.map((entry) => entry.id), [7001]);
-  assert.equal(nearby[0]?.unmet, 1);
-  assert.equal(nearby[0]?.total, 2);
+  const reach = live.reading(noneEarned, true).here?.achievements ?? [];
+  assert.deepEqual(reach.map((entry) => entry.id), [7001]);
+  // Two achievements are too few for a place selector, so this one is bound to
+  // no place: exactly the row the merge must not lose.
+  assert.equal(reach[0]?.local, false);
   // The set author's own words for that address, from RA's code notes -- and
   // the size marker stripped, because the condition already knows its width.
-  assert.deepEqual(nearby[0]?.conditions, ["Cellar chests opened = 6"]);
+  assert.deepEqual(reach[0]?.imminent, ["Cellar chests opened = 6"]);
   // The title and badge come from the same compiled entry the challenge
   // indicators use, so the radar path must not lose them.
-  assert.equal(nearby[0]?.title, "Cellar Cleared");
-  assert.equal(nearby[0]?.type, "missable");
+  assert.equal(reach[0]?.title, "Cellar Cleared");
+  assert.equal(reach[0]?.type, "missable");
+  assert.equal(reach[0]?.points, 0, "no achievement list was given to price it");
 });
 
 test("an achievement already earned is not something to be close to", async () => {
@@ -555,16 +556,16 @@ test("an achievement already earned is not something to be close to", async () =
       hardcore: true, rarityPct: null, rarityHardcorePct: null, displayOrder: 0,
     },
   ];
-  assert.deepEqual(live.reading(earned, true).nearby, []);
+  assert.equal(live.reading(earned, true).here, null);
 });
 
-test("the radar off leaves nearby empty and the challenge path untouched", async () => {
+test("the radar off adds nothing to the block", async () => {
   const config = await configWithRadarPatch();
   const live = new LiveLayer(config, fixtureReader());
   await live.setGame(900, null);
   await live.poll();
 
-  assert.deepEqual(live.reading(noneEarned, true).nearby, []);
+  assert.equal(live.reading(noneEarned, true).here, null);
 });
 
 test("leaderboard attempts are logged and come back as stats on the row", async () => {
@@ -635,5 +636,72 @@ test("a row the radar cannot explain is dropped, not printed raw", async () => {
   await live.setGame(901, null);
   await live.poll();
 
-  assert.deepEqual(live.reading(noneEarned, true).nearby, []);
+  assert.equal(live.reading(noneEarned, true).here, null);
+});
+
+/**
+ * The merge's whole point, and its trap. A busy room fills the block on its
+ * own; an achievement bound to no place that the radar puts one condition away
+ * must keep a row anyway, or merging the two blocks would make it vanish. And a
+ * local row the radar also finds is annotated, not drawn twice.
+ */
+test("a full room still leaves the radar's find from elsewhere a row", async () => {
+  const config = await configWithRadarPatch({ proximity: true, hereMax: 3, memoryIntervalMs: 2000 });
+  const inVault = (id: number, title: string, extra: string, type: string | null = null) => ({
+    ID: id, Title: title, Description: "", Flags: 3, Points: 5, Type: type,
+    MemAddr: `0xH0101=3_${extra}`,
+  });
+  await writeFile(
+    join(config.patchCacheDir, "902.json"),
+    JSON.stringify({
+      ID: 902,
+      Title: "Place Quest",
+      Achievements: [
+        // Room 3 is where the fixture stands. Only 7101 is a condition away in
+        // words the code notes can name; the others read unnamed addresses.
+        inVault(7101, "Vault Chests", "0xH0231=6", "missable"),
+        inVault(7102, "Vault Two", "0xH0240=200"),
+        inVault(7103, "Vault Three", "0xH0241=200"),
+        inVault(7104, "Vault Four", "0xH0242=200"),
+        inVault(7105, "Vault Five", "0xH0243=200"),
+        // Other rooms, so 0x0101 reads as the set's place selector.
+        { ID: 7106, Title: "Library", Description: "", Flags: 3, MemAddr: "0xH0101=7_0xH0244=200" },
+        { ID: 7107, Title: "Hall", Description: "", Flags: 3, MemAddr: "0xH0101=0_0xH0245=200" },
+        // Bound to no place at all, one condition away.
+        { ID: 7108, Title: "Hoarder", Description: "", Flags: 3, MemAddr: "0xH0231=6" },
+      ],
+      Leaderboards: [],
+    }),
+    "utf8",
+  );
+  await writeFile(
+    join(config.patchCacheDir, "notes", "902.json"),
+    JSON.stringify({
+      fetchedAt: Date.now(),
+      notes: [
+        { address: 0x0101, note: "[8-bit] Current room" },
+        { address: 0x0231, note: "[8-bit] Cellar chests opened" },
+      ],
+    }),
+    "utf8",
+  );
+
+  const live = new LiveLayer(config, fixtureReader());
+  await live.setGame(902, null);
+  await live.poll();
+  const here = live.reading(noneEarned, true).here;
+
+  assert.ok(here, "the block exists");
+  assert.equal(here.achievements.length, 3, "capped at RA_HERE_MAX");
+  assert.equal(here.remaining, 5, "every unearned row in the room still counts");
+  const [first, , last] = here.achievements;
+  // The missable comes first in the room, and carries what it still needs
+  // rather than appearing again as a separate radar row.
+  assert.equal(first?.id, 7101);
+  assert.equal(first?.local, true);
+  assert.deepEqual(first?.imminent, ["Cellar chests opened = 6"]);
+  // The room is full, yet the radar's find from nowhere in particular is there.
+  assert.equal(last?.id, 7108);
+  assert.equal(last?.local, false);
+  assert.equal(here.achievements.filter((a) => a.id === 7101).length, 1);
 });

@@ -121,8 +121,6 @@ const envSchema = z.object({
    * admits a great deal more of the game you are not currently standing in.
    */
   RA_PROXIMITY_MAX_UNMET: z.coerce.number().int().min(1).max(5).default(1),
-  /** How many radar rows the bar has room for. */
-  RA_PROXIMITY_MAX: z.coerce.number().int().min(1).max(10).default(3),
   /**
    * "What is playable here": the achievements this set ties to the place you are
    * standing in. Reads one address the poll already carries and makes no API
@@ -206,7 +204,6 @@ export type Config = {
   mediaCacheDir: string;
   proximity: boolean;
   proximityMaxUnmet: number;
-  proximityMax: number;
   here: boolean;
   hereMax: number;
   memoryBudgetBytes: number;
@@ -267,7 +264,6 @@ export function loadConfig(): Config {
     mediaCacheDir: env.RA_MEDIA_CACHE_DIR ?? defaultMediaCacheDir(),
     proximity: env.RA_PROXIMITY,
     proximityMaxUnmet: env.RA_PROXIMITY_MAX_UNMET,
-    proximityMax: env.RA_PROXIMITY_MAX,
     here: env.RA_HERE,
     hereMax: env.RA_HERE_MAX,
     memoryBudgetBytes: env.RA_MEMORY_BUDGET_BYTES,

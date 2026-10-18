@@ -144,17 +144,23 @@ than a tick of *wrong* ones.
                     "top": "0:07.93", "topUser": "th3g3ntlemen",
                     "rankAsc": true } }
   ],
-  // Achievements a condition or two from firing. Empty unless RA_PROXIMITY is
-  // on -- see *The proximity radar*.
-  "nearby": [
-    { "id": 312940, "title": "…", "description": "…",
-      "badgeUrl": "…", "url": "…", "type": "progression",
-      "unmet": 1, "total": 6,
-      // What is still missing, in the set author's own words, resolved from RA's
-      // code notes. A row whose conditions could not all be named is not
-      // published at all.
-      "conditions": ["Bombs possessed ↑"] }
-  ],
+  // What is within reach: the rows the set ties to the place you are standing
+  // in, then what the proximity radar puts one condition away elsewhere. Null
+  // when there is neither. See *What is playable here* and *The proximity radar*.
+  "here": {
+    "place": "In Turtle Rock",     // null when the set names no places
+    "remaining": 4,                // unearned *here*, however many rows fit
+    "achievements": [
+      { "id": 312940, "title": "…", "description": "…",
+        "badgeUrl": "…", "url": "…", "type": "missable",
+        "points": 10, "rarityPct": 6.2,
+        "local": true,             // false: here only because the radar found it
+        // What the radar says is still missing, in the set author's own words
+        // from RA's code notes; [] when it is not close. A row whose conditions
+        // could not all be named is never marked at all.
+        "imminent": ["Bombs possessed ↑"] }
+    ]
+  },
   // Trackers and local rich presence both depend on this; a panel showing
   // neither can be diagnosed from the state file alone.
   "memory": { "available": true, "reason": null }
