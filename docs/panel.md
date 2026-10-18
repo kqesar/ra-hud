@@ -151,6 +151,18 @@ hides them. Loading other content clears it at once, so the next game never
 shows the last one's recap, and a sitting that produced nothing in under a
 minute gets none.
 
+## The achievement of the week
+
+RA's weekly event is shown where it can be acted on. When it belongs to the
+loaded game -- or one of its subsets -- and is still to earn, a **SUCCÈS DE LA
+SEMAINE** row heads the within-reach block, and its row in the list carries a
+**SEMAINE** tag. Whatever its game, the dashboard names it, with its game and
+console, and says when it is earned. Whether you have it comes from the loaded
+game's own row when there is one (earned in the mode played); otherwise from
+RA's list of the week's unlocks, which holds only the latest 500, so a missing
+name proves nothing and the panel then says nothing (`weeklyEarned` in
+`shell/logic/achievements.mjs`).
+
 ## The dashboard
 
 The bars have 291 logical pixels of width, and everything competes for them:

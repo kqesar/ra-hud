@@ -9,6 +9,7 @@ import {
   fetchGameProgression,
   fetchUserGameLeaderboards,
   fetchAchievementDistribution,
+  fetchAchievementOfTheWeek,
   fetchUserProgress,
   fetchUserGameRank,
   fetchUserSummary,
@@ -40,6 +41,7 @@ import { History, NO_SESSION_STATS } from "./history.ts";
 import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
 import { runOwed, type OwedContext, type OwedJob } from "./owed.ts";
 import { Subsets } from "./subsets.ts";
+import { readCachedWeekly, toHudWeekly, weeklyDueAt, writeCachedWeekly } from "./weekly.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
 import { remainingToMaster, shareAtLeast } from "./placement.ts";
@@ -69,6 +71,7 @@ import {
   type HudOnThisGame,
   type HudRecap,
   type HudState,
+  type HudWeekly,
   type PendingUnlock,
 } from "./state.ts";
 
@@ -369,6 +372,7 @@ function emptyState(retroarchRunning: boolean): HudState {
     onThisGame: null,
     boards: [],
     subsets: [],
+    weekly: weekly?.weekly ?? null,
   };
 }
 
@@ -669,6 +673,7 @@ function buildState(status: RetroArchStatus): HudState {
     // The live layer's boards, only when it describes the game on screen.
     boards: session?.liveGameId != null && session.liveGameId === state.game?.id ? live.boardsTable() : [],
     subsets: listIsCurrent ? subsets.summary(placed, state.hardcore) : [],
+    weekly: weekly?.weekly ?? null,
     memory: reading.memory,
     paused: status.kind === "playing" && status.paused,
     richPresenceFallback: reading.richPresenceFallback,
@@ -1080,6 +1085,48 @@ async function refreshSubset(gameId: number, signal: AbortSignal): Promise<void>
   }
 }
 
+/** The achievement of the week as last fetched or read from disk; see `src/weekly.ts`. */
+let weekly: { fetchedAt: number; weekly: HudWeekly } | null = null;
+let weeklyLoaded = false;
+let nextWeeklyAt = 0;
+/** Kept out of the game-load burst, like the standings. */
+const WEEKLY_DELAY_MS = 30_000;
+/** After a failure; a 429 waits the throttle floor. */
+const WEEKLY_RETRY_MS = 60 * 60_000;
+
+/**
+ * The achievement of the week: from the disk cache while it is current, else
+ * one request, a day at most. Only while a game has been loaded for a while --
+ * the panel only shows then, and the game-load burst is the moment RA answers
+ * 429. Outside the shared backoff: a missing weekly line costs nothing else.
+ */
+async function refreshWeekly(now: number, signal: AbortSignal): Promise<void> {
+  if (!session || now - session.startedAt.getTime() < WEEKLY_DELAY_MS || now < nextWeeklyAt) return;
+  if (!weeklyLoaded) {
+    weeklyLoaded = true;
+    weekly = await readCachedWeekly(config.patchCacheDir);
+  }
+  if (now < weeklyDueAt(weekly)) {
+    nextWeeklyAt = weeklyDueAt(weekly);
+    return;
+  }
+  try {
+    const fresh = toHudWeekly(await fetchAchievementOfTheWeek(config, signal), config.username);
+    weekly = { fetchedAt: Date.now(), weekly: fresh };
+    nextWeeklyAt = weeklyDueAt(weekly);
+    log(`achievement of the week: ${fresh.title} (${fresh.gameTitle})`);
+    try {
+      await writeCachedWeekly(config.patchCacheDir, fresh, weekly.fetchedAt);
+    } catch (error) {
+      log(`achievement of the week not cached: ${String(error)}`);
+    }
+  } catch (error) {
+    const throttled = error instanceof RaApiError && error.status === 429;
+    nextWeeklyAt = Date.now() + Math.max(WEEKLY_RETRY_MS, throttled ? THROTTLED_BACKOFF_MS : 0);
+    log(`achievement of the week unavailable: ${(error as Error).message}`);
+  }
+}
+
 /**
  * The mode the medians must describe.
  *
@@ -1323,6 +1370,7 @@ async function tick(signal: AbortSignal): Promise<void> {
   }
 
   await runApiTasks(status, signal);
+  if (status.kind === "playing") await refreshWeekly(now, signal);
 
   await refreshLive(status, now, signal);
 

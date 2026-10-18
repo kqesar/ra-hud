@@ -480,6 +480,39 @@ Item {
         }
       }
 
+      // ---- the achievement of the week ----------------------------------------
+      // The site's weekly event, when it is on the loaded game (or one of its
+      // subsets) and still to earn: then it is within reach in the plainest
+      // sense, and the one thing this week everyone else is chasing too.
+      Column {
+        id: weeklyBlock
+        width: parent.width
+        spacing: 6
+        visible: !HudState.syncing && !HudState.ended && HudState.weeklyRow !== null
+                 && HudState.weeklyEarned !== true
+
+        Item { width: 1; height: 2 }
+
+        Text {
+          text: "SUCCÈS DE LA SEMAINE"
+          color: Theme.accent
+          font.pixelSize: Theme.fontTiny
+          font.letterSpacing: 1.2
+        }
+
+        TrackerRow {
+          width: weeklyBlock.width
+          badgeUrl: HudState.weeklyRow ? HudState.weeklyRow.badgeUrl || "" : ""
+          title: HudState.weeklyRow ? HudState.weeklyRow.title : ""
+          subtitle: HudState.weeklyRow ? HudState.weeklyRow.description : ""
+          url: HudState.weeklyRow ? HudState.weeklyRow.url || "" : ""
+          accent: Theme.accent
+          figure: HudState.weeklyRow ? HudState.weeklyRow.points + " pts" : ""
+          note: HudState.weeklyRow ? Fmt.placeLabel(HudState.weeklyRow.places) : ""
+          fraction: -1
+        }
+      }
+
       // ---- within reach ------------------------------------------------------
       // The forward-looking half of the missable story. `SANS RETOUR` below can
       // only say "you have probably walked past this"; this says "these are still

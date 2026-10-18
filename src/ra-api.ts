@@ -609,3 +609,43 @@ export function mediaUrl(path: string | null | undefined): string | undefined {
   if (path.startsWith("http://") || path.startsWith("https://")) return path;
   return `${MEDIA_BASE}${path.startsWith("/") ? "" : "/"}${path}`;
 }
+
+/**
+ * The achievement of the week, the site's weekly event.
+ *
+ * Observed 2026-10-18: `{Achievement: {ID, Title, Description, Points, Type,
+ * BadgeName, BadgeURL, …}, Console: {ID, Title}, Game: {ID, Title}, StartAt:
+ * "2026-10-12T00:00:00.000000Z", TotalPlayers, Unlocks: [{User, ULID,
+ * HardcoreMode, DateAwarded, …}], UnlocksCount, UnlocksHardcoreCount}`, 79 KB.
+ * `Unlocks` is the 500 most recent, newest first -- not every player (4 855
+ * that week) -- so a name missing from it proves nothing once it is full.
+ */
+const achievementOfTheWeekSchema = z
+  .object({
+    Achievement: z
+      .object({
+        ID: z.coerce.number(),
+        Title: text,
+        Description: text,
+        Points: numeric,
+        BadgeName: text,
+      })
+      .loose(),
+    Game: z.object({ ID: z.coerce.number(), Title: text }).loose(),
+    Console: z.object({ Title: text }).loose().nullish(),
+    StartAt: z.string(),
+    Unlocks: z.array(z.object({ User: text }).loose()).default([]),
+  })
+  .loose();
+
+export type AchievementOfTheWeek = z.infer<typeof achievementOfTheWeekSchema>;
+
+/** The size RA caps `Unlocks` at; a list this long may be missing anyone. */
+export const AOTW_UNLOCKS_CAP = 500;
+
+export async function fetchAchievementOfTheWeek(config: Config, signal?: AbortSignal): Promise<AchievementOfTheWeek> {
+  const url = new URL(`${API_BASE}/API_GetAchievementOfTheWeek.php`);
+  url.searchParams.set("y", config.apiKey);
+  const body = await getJson(url.toString(), signal);
+  return parseOrThrow(achievementOfTheWeekSchema, body, "achievement of the week");
+}

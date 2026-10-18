@@ -148,3 +148,22 @@ export function groupForDashboard(achievements, hardcore) {
   }
   return groups;
 }
+
+/**
+ * The loaded game's row for the achievement of the week, or null when it
+ * belongs to another game. A subset's rows count: they are in the list.
+ */
+export function weeklyRow(weekly, achievements) {
+  if (!weekly) return null;
+  return achievements.find(a => a.id === weekly.achievementId) || null;
+}
+
+/**
+ * Whether you have the achievement of the week: its own row on the loaded game,
+ * earned in the mode played; else RA's unlock list, which may not know (null).
+ */
+export function weeklyEarned(weekly, achievements, hardcore) {
+  if (!weekly) return null;
+  const row = weeklyRow(weekly, achievements);
+  return row ? earnedInMode(row, hardcore) : weekly.earned;
+}

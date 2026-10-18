@@ -13,6 +13,7 @@ import "logic/achievements.mjs" as A
  *
  *   - the whole list with every description, grouped by place in play order,
  *     then by subset;
+ *   - the site's achievement of the week, whatever its game;
  *   - what is within reach, without the bar's row cap;
  *   - every leaderboard with where you stand, not only the one running;
  *   - the game evening by evening, from the session log.
@@ -141,6 +142,36 @@ FloatingWindow {
         Column {
           width: (parent.width - parent.spacing) * 0.45
           spacing: Theme.gap
+
+          // The site's weekly event, whatever its game: the dashboard is where
+          // the panel says what is going on beyond the game loaded.
+          Text {
+            text: "SUCCÈS DE LA SEMAINE"
+            color: Theme.accent
+            font.pixelSize: Theme.fontTiny
+            font.letterSpacing: 1.2
+            visible: HudState.weekly !== null
+          }
+
+          TrackerRow {
+            width: parent.width
+            visible: HudState.weekly !== null
+            badgeUrl: HudState.weekly ? HudState.weekly.badgeUrl || "" : ""
+            title: HudState.weekly ? HudState.weekly.title : ""
+            subtitle: HudState.weekly ? HudState.weekly.description : ""
+            url: HudState.weekly ? HudState.weekly.url : ""
+            accent: Theme.accent
+            figure: HudState.weekly ? HudState.weekly.points + " pts" : ""
+            note: {
+              const w = HudState.weekly;
+              if (!w) return "";
+              const where = HudState.weeklyRow !== null ? "ce jeu" : w.gameTitle + " (" + w.console + ")";
+              return where + (HudState.weeklyEarned === true ? " · obtenu" : "");
+            }
+            fraction: -1
+          }
+
+          Item { width: 1; height: Theme.gap; visible: HudState.weekly !== null }
 
           Text {
             text: HudState.currentPlace === "" ? "À PORTÉE" : "À PORTÉE · " + HudState.currentPlace.toUpperCase()

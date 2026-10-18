@@ -46,6 +46,9 @@ Item {
       default: return "";
     }
   }
+  /** The site's achievement of the week: worth knowing on the row itself. */
+  readonly property bool isWeekly: achievement !== null && HudState.weekly !== null
+    && HudState.weekly.achievementId === achievement.id
   /** The subset it belongs to ("LOW%"), empty for the core set. */
   readonly property string setLabel: achievement && achievement.set ? achievement.set.toUpperCase() : ""
 
@@ -117,6 +120,27 @@ Item {
           anchors.centerIn: parent
           text: row.typeLabel
           color: parent.tint
+          font.pixelSize: Theme.fontTiny - 1
+          font.bold: true
+          font.letterSpacing: 0.5
+        }
+      }
+
+      Rectangle {
+        anchors.verticalCenter: parent.verticalCenter
+        width: weekText.implicitWidth + 8
+        height: weekText.implicitHeight + 2
+        radius: 2
+        visible: row.isWeekly
+        color: Theme.tinted(Theme.accent, 0.18)
+        border.width: 1
+        border.color: Theme.tinted(Theme.accent, 0.6)
+
+        Text {
+          id: weekText
+          anchors.centerIn: parent
+          text: "SEMAINE"
+          color: Theme.accent
           font.pixelSize: Theme.fontTiny - 1
           font.bold: true
           font.letterSpacing: 0.5

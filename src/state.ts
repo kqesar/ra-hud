@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 19;
+export const SCHEMA_VERSION = 20;
 
 export type HudAchievement = {
   id: number | null;
@@ -74,6 +74,30 @@ export type HudGameAchievement = {
    * A subset's rows sit after the core's in display order. See `src/subsets.ts`.
    */
   set: string | null;
+};
+
+/**
+ * The site's achievement of the week, whatever game it belongs to. See
+ * `src/weekly.ts`.
+ */
+export type HudWeekly = {
+  achievementId: number;
+  title: string;
+  description: string;
+  points: number;
+  badgeUrl: string | null;
+  url: string;
+  gameId: number;
+  gameTitle: string;
+  console: string;
+  /** When the week started, ISO. */
+  startAt: string;
+  /**
+   * Whether you have it, from RA's list of the latest 500 unlocks: null when
+   * you are not in a full list, which proves nothing. On the loaded game the
+   * panel reads the achievement's own row instead.
+   */
+  earned: boolean | null;
 };
 
 /**
@@ -403,6 +427,11 @@ export type HudState = {
    * Empty without the log tap, which is what names the content's hash.
    */
   subsets: HudSubset[];
+  /**
+   * The site's achievement of the week, for any game; null until fetched. The
+   * panel marks it on the loaded game's list when it belongs there.
+   */
+  weekly: HudWeekly | null;
 };
 
 export type HudBoard = {
@@ -593,6 +622,7 @@ export function toSlowState(
     onThisGame: state.onThisGame,
     boards: state.boards,
     subsets: state.subsets,
+    weekly: state.weekly,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -770,6 +800,7 @@ export function toHudState(
     onThisGame: null,
     boards: [],
     subsets: [],
+    weekly: null,
     consoles: [],
   };
 }
@@ -1126,6 +1157,7 @@ export function slowFingerprint(state: HudState): string {
     onThisGame: state.onThisGame,
     boards: state.boards.map((b) => `${b.id}:${b.rank}:${b.best}:${b.top}`),
     subsets: state.subsets.map((x) => `${x.gameId}:${x.earned}/${x.total}`),
+    weekly: state.weekly ? `${state.weekly.achievementId}:${state.weekly.earned}` : null,
   });
 }
 

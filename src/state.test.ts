@@ -231,6 +231,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     onThisGame: null,
     boards: [],
     subsets: [],
+    weekly: null,
     ...overrides,
   };
 }

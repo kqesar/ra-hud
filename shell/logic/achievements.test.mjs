@@ -2,6 +2,7 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   earnedInMode, effectiveSetFilter, groupForDashboard, inSet, placeOrder, placeTally, rarityOf, sortAchievements,
+  weeklyEarned, weeklyRow,
 } from "./achievements.mjs";
 
 /** A minimal achievement: only what this module reads. */
@@ -153,4 +154,19 @@ test("a saved set filter applies only to a game that has that subset", () => {
   strictEqual(effectiveSetFilter("Low%", [{ gameId: 1, title: "Bonus" }]), "", "another game's subset");
   strictEqual(effectiveSetFilter("core", []), "", "no subset: nothing to separate");
   strictEqual(effectiveSetFilter("", subsets), "");
+});
+
+test("the achievement of the week is found on the loaded game, subsets included", () => {
+  const list = [ach(1, 1), ach(611485, 100_000, { set: "Low%" })];
+  strictEqual(weeklyRow({ achievementId: 611485 }, list).id, 611485);
+  strictEqual(weeklyRow({ achievementId: 42 }, list), null, "another game's");
+  strictEqual(weeklyRow(null, list), null);
+});
+
+test("whether you have it: the row in the mode played, else RA's list", () => {
+  const list = [ach(1, 1, { unlocked: true, hardcore: false })];
+  strictEqual(weeklyEarned({ achievementId: 1, earned: null }, list, true), false, "softcore unlock, hardcore session");
+  strictEqual(weeklyEarned({ achievementId: 1, earned: null }, list, false), true);
+  strictEqual(weeklyEarned({ achievementId: 42, earned: null }, list, true), null, "another game, list full: unknown");
+  strictEqual(weeklyEarned({ achievementId: 42, earned: true }, list, true), true);
 });

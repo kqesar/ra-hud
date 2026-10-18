@@ -47,7 +47,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 19,
+  "schemaVersion": 20,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -81,6 +81,12 @@ than a tick of *wrong* ones.
   // played; [] without the log tap -- see subsets.md. `progress` stays the core's.
   "subsets": [ { "gameId": 38565, "title": "Low%", "earned": 0, "total": 14,
                  "url": "https://retroachievements.org/game/38565" } ],
+  // The site's achievement of the week, any game; null until fetched. `earned`
+  // is null when RA's list (the latest 500 unlocks) is full and you are not in
+  // it -- on the loaded game the panel reads the achievement's own row instead.
+  "weekly": { "achievementId": 611974, "title": "…", "description": "…", "points": 2,
+              "badgeUrl": "…", "url": "…", "gameId": 9967, "gameTitle": "…",
+              "console": "Nintendo DS", "startAt": "2026-10-12T00:00:00.000Z", "earned": null },
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "log",    // | "retroarch-config" | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -134,7 +140,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 19,
+  "schemaVersion": 20,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   // Which game these rows describe. A mismatch against state.json means the
   // pair was caught mid-swap; the panel drops this payload for that tick.

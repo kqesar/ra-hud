@@ -87,6 +87,12 @@ Singleton {
    * count in the mode played. `progress` stays the core set's.
    */
   readonly property var subsets: hasData && data.subsets ? data.subsets : []
+  /** The site's achievement of the week, whatever its game; null until fetched. */
+  readonly property var weekly: hasData && data.weekly ? data.weekly : null
+  /** Its row on the loaded game's list (subsets included), null on another game. */
+  readonly property var weeklyRow: A.weeklyRow(weekly, achievements)
+  /** Whether you have it: true, false, or null when RA's list cannot say. */
+  readonly property var weeklyEarned: A.weeklyEarned(weekly, achievements, hardcore)
   readonly property bool ended: recap !== null && data.contentLoaded !== true
   readonly property bool stale: hasData && data.stale === true
 
@@ -227,7 +233,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 19) return parsed;
+      if (parsed && parsed.schemaVersion === 20) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

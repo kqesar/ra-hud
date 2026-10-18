@@ -88,7 +88,11 @@ Order: foundations first, so every later contract change is checked.
   Menu; the log outranks retroarch.cfg while its verdict describes the content.
   Verified end to end: `softcore (log)` against a hardcore config, then
   HARDCORE within seconds of the switch. `hardcoreSource` gains `"log"`.
-- [ ] **6. Achievement of the week** (#4).
+- [x] **6. Achievement of the week** (#4). Fetched once a day at most, cached
+  as its projection (the payload is 79 KB of unlocks). On the loaded game: a
+  SEMAINE tag on its row and a block heading À PORTÉE; always named in the
+  dashboard. RA's unlock list holds the latest 500 only, so "earned" can be
+  unknown off the loaded game. Schema 20.
 - [ ] **7. French console legend** (#5) — "Beaten / Mastered" and the rest.
 - [ ] **8. Scenario harness** (#9) — `scripts/scenario.ts`, synthetic fixtures.
 - [ ] **9. KDE shortcut for the dashboard** (#10). `qs ipc -p <shell.qml> call

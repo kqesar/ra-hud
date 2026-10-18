@@ -70,6 +70,13 @@ retried over a fresh request made in the meantime (a leaderboard submission
 re-owes the standings at once). Anything else that decorates the panel and
 can wait belongs there rather than in the game-load burst.
 
+The **achievement of the week** (`API_GetAchievementOfTheWeek`, `src/weekly.ts`)
+is the heaviest payload the daemon receives -- 79 KB, almost all of it the
+latest 500 unlocks -- for a handful of fields. It is fetched once a day at most,
+or as soon as the week it describes is over, 30 s into a sitting rather than in
+the game-load burst, and cached on disk as its projection only. A failure waits
+an hour; a 429, the five-minute floor if longer.
+
 The practical consequence for anything added from here: **caching is mandatory,
 not an optimisation.** Both on-disk caches (the Connect patch, the progression
 medians) exist for that reason, and the failure to write either one is logged

@@ -189,6 +189,7 @@ sequenceDiagram
 | `src/session.ts` | One loaded game's lifetime, and whether RA has caught up with it |
 | `src/set-revision.ts` | Whether the set was revised since its logic was cached: the web set's ids against the patch's |
 | `src/subsets.ts` | The loaded content's subsets on the web side: their lists and when each is fetched |
+| `src/weekly.ts` | The achievement of the week: its projection, its daily schedule, its disk cache |
 | `src/owed.ts` | Per-game fetches deferred off the game-load burst, and their shared retry policy |
 | `src/api-schedule.ts` | When each RA call may next go out: due times, the shared backoff, the 429 floor, the post-unlock burst |
 | `src/checkup.ts` | The verdicts behind `pnpm checkup` (`scripts/checkup.ts`) |
