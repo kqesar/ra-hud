@@ -118,6 +118,9 @@ pnpm typecheck
 pnpm test               # unit tests: parsers, triggers, aggregates, state contract
 ```
 
+CI (`.github/workflows/ci.yml`) runs the typecheck and the unit tests on every
+push, on the Node version `.nvmrc` pins and the pnpm version `package.json` pins.
+
 The panel reads a single JSON file, so it can be developed with no network and
 no credentials by hand-editing `~/.local/state/ra-hud/state.json`. Worth driving
 the edge cases that way: no missable flagged, a sparkline with a single point, an
