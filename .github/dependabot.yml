@@ -1,0 +1,53 @@
+# Dependency updates, as one weekly pull request for everything.
+#
+# Same arrangement as the alltp-tracker project: a multi-ecosystem group
+# collapses npm and GitHub Actions into a single pull request instead of one
+# per package or per ecosystem. Everything that shapes that shared pull request
+# (schedule, commit message) belongs to the group and is rejected on the
+# individual entries; each entry only declares which ecosystem it contributes,
+# and `patterns` is mandatory once an entry joins a group.
+# https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configuring-multi-ecosystem-updates
+#
+# What it covers here: the daemon and its tooling (npm, through pnpm's lockfile)
+# and the CI (actions pinned by SHA). The panel has no package dependencies --
+# QML, and Quickshell comes from the distribution -- and there is no Dockerfile.
+# The Node runtime (.nvmrc, and the units install-service.sh renders from it)
+# stays a human decision: Dependabot does not know which releases are LTS.
+
+version: 2
+
+multi-ecosystem-groups:
+  all-dependencies:
+    schedule:
+      interval: weekly
+
+updates:
+  # --------------------------------------------------------------------------
+  # npm (pnpm-lock.yaml) — runtime and dev dependencies
+  # --------------------------------------------------------------------------
+  - package-ecosystem: npm
+    directory: '/'
+    multi-ecosystem-group: all-dependencies
+    patterns: ['*']
+    ignore:
+      # @types/node describes a Node major; it has to follow the runtime the
+      # daemon runs on (.nvmrc), not the newest types published. Minor and
+      # patch updates within the current major still come through.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
+  # No `docker` entry: there is no image to scan, and in the tracker a docker
+  # entry with nothing to scan failed every week and kept the group's pull
+  # request from opening at all.
+
+  # --------------------------------------------------------------------------
+  # GitHub Actions
+  # --------------------------------------------------------------------------
+  # Pinned by commit SHA against supply-chain tampering, which makes them
+  # invisible to any "is this current?" glance -- the tag comment is the only
+  # hint, and it lies as soon as it is stale. Dependabot rewrites both the SHA
+  # and the comment.
+  - package-ecosystem: github-actions
+    directory: '/'
+    multi-ecosystem-group: all-dependencies
+    patterns: ['*']

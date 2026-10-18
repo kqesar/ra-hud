@@ -294,6 +294,9 @@ journalctl --user -u ra-hud.service -f
 cat ~/.local/state/ra-hud/state.json     # slow half: identity, set, library
 cat ~/.local/state/ra-hud/live.json      # fast half: RAM-derived rows
 
+# the weekly dependency pull request (npm + actions, one PR): review, merge if CI is green
+gh pr list --author app/dependabot
+
 # the session log's weekly copy, read back
 ls ~/.local/state/ra-hud/backups/
 pnpm checkup                  # "session log backup — …: N sessions, intact"

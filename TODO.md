@@ -55,6 +55,28 @@ confirmed to fail on the old code. Docs: `docs/live-memory.md#the-server-as-an-o
 
 ---
 
+## Fifth batch — agreed 2026-10-18 (afternoon)
+
+Eight proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
+Order: data safety, then the test net, then the refactor, then features.
+
+- [x] **1. history.db backups** (#7). Weekly `VACUUM INTO` copies by the daemon,
+  four kept, read back by `pnpm checkup`. First real copy 2026-10-18: 33
+  sessions, intact. The hand-made `history.db.bak-*` files are the user's and
+  were left in place.
+- [x] **2. Dependabot** (#8). One weekly grouped PR for npm and actions, as in
+  the tracker; `@types/node` majors ignored (they follow the runtime). Front
+  (QML) has no package dependencies and there is no Dockerfile; the Node
+  runtime stays a manual LTS decision.
+- [ ] **3. Daemon integration tests** (#4).
+- [ ] **4. Split main.ts** (#5).
+- [ ] **5. Beaten / mastered** (#2).
+- [ ] **6. "Last time"** (#1).
+- [ ] **7. Overview across games** (#3).
+- [ ] **8. RA request budget** (#6).
+
+---
+
 ## Fourth batch — agreed 2026-10-18 (evening)
 
 Ten proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.

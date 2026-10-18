@@ -133,6 +133,9 @@ pnpm test               # unit tests: parsers, triggers, aggregates, state contr
 
 CI (`.github/workflows/ci.yml`) runs the typecheck and the unit tests on every
 push, on the Node version `.nvmrc` pins and the pnpm version `package.json` pins.
+Dependabot (`.github/dependabot.yml`) opens one pull request a week that brings
+every npm dependency and every pinned action up to date at once; the Node
+runtime itself stays a manual, LTS-aware decision.
 
 The panel reads two JSON files, so it can be developed with no network, no
 credentials and no RetroArch. `pnpm scenario` lists situations on a made-up game
