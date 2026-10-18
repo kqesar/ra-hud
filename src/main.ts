@@ -32,7 +32,7 @@ import { createLogTail, resolveLogPath, verdictMatchesContent } from "./retroarc
 import { LiveLayer } from "./live.ts";
 import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
-import { titlesLikelyMatch } from "./titles.ts";
+import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
 import { IDENTIFY_GRACE_MS, suppressionFor, type Suppression } from "./suppression.ts";
 import { openMediaCache, type MediaCache } from "./media-cache.ts";
 import {
@@ -149,7 +149,14 @@ let nextSentinelAllowedAt = 0;
 let nextGameSetAllowedAt = 0;
 /** Set when something says the achievement set is out of date, right now. */
 let gameSetWanted = false;
-/** Last counters the sentinel saw, to spot the moment they move. */
+/**
+ * Last counters the sentinel saw, to spot the moment they move.
+ *
+ * This, `burstUntil` and `pendingUnlocks` describe the loaded game, yet live
+ * here rather than on `Session`: without the command interface there is never a
+ * session, and the log tap still delivers instant unlocks. `beginSession` resets
+ * them.
+ */
 let lastCounters: GameCounters | null = null;
 let burstUntil = 0;
 let consecutiveFailures = 0;
@@ -199,7 +206,12 @@ const live = new LiveLayer(config, undefined, history);
 let nextMemoryAt = 0;
 /** RetroArch's own RA credentials, needed for the Connect API. Never logged. */
 let connectCredentials: { username: string; token: string } | null = null;
-let liveGameId: number | null = null;
+/**
+ * Mirrors the paused flag inside the live layer's attempt tracker, which
+ * survives `live.clear()`. On `Session` it would reset to false while that flag
+ * stayed true, and the game loaded after one closed while paused would run its
+ * leaderboard clocks frozen.
+ */
 let lastPausedState = false;
 /**
  * Hardcore per retroarch.cfg, or null when the file could not be read -- the
@@ -208,37 +220,13 @@ let lastPausedState = false;
 let hardcoreMode: boolean | null = null;
 let running = true;
 
-/** Current content session, so we can spot RA still describing the last game. */
-let sessionStartedAt: Date | null = null;
-let sessionKey = "";
 /**
- * Which game RA was reporting when this session began. While RA still reports
- * that same id, it has not registered the new game yet and everything it says
- * describes the *previous* one.
+ * The loaded content; null in the menus and with RetroArch closed. Without the
+ * command interface no session ever starts.
  */
-let gameIdBeforeSession: number | null = null;
-/**
- * RA answered for this session's game with an empty set. Latched until the
- * content changes: a set does not grow mid-session, and rcheevos would not load
- * one that did.
- */
-let setIsEmpty = false;
-/**
- * Last suppression decided for this session: holds an unknown-ROM verdict until
- * the content changes, and notices the identification grace running out.
- */
-let lastSuppression: Suppression | null = null;
+let session: Session | null = null;
 
-/**
- * Leaderboard standings owed for the loaded game: when, and how many tries in.
- *
- * Deferred rather than fetched with the game. A game load already fires the
- * summary, the counters, the set and the medians at once, and the standings'
- * two requests on top were the ones RA answered 429 to -- three times in a week,
- * each at a session start. Nothing needs them that early: they decorate a
- * leaderboard clock, and an attempt rarely starts in a game's first seconds.
- */
-let standingsDue: { gameId: number; at: number; attempt: number } | null = null;
+/** How long after the live layer loads a game its standings are fetched. See `Session`. */
 const STANDINGS_DELAY_MS = 10_000;
 /** One entry per retry after a failure; past the last, the game goes without. */
 const STANDINGS_RETRY_MS = [30_000, 120_000];
@@ -257,18 +245,20 @@ const STANDINGS_RETRY_MS = [30_000, 120_000];
  * all costs two small requests, once.
  */
 async function refreshStandings(
+  owner: Session,
   due: { gameId: number; attempt: number },
   signal?: AbortSignal,
 ): Promise<void> {
   if (!config.leaderboards) return;
   const { gameId, attempt } = due;
+  // The requests are out for a while; the session or its game may change meanwhile.
+  const stillWanted = () => session === owner && owner.liveGameId === gameId;
   try {
     const [game, user] = await Promise.all([
       fetchGameLeaderboards(config, gameId, signal),
       fetchUserGameLeaderboards(config, gameId, signal),
     ]);
-    // The requests were out for a while; another game may have loaded since.
-    if (liveGameId !== gameId) return;
+    if (!stillWanted()) return;
     const standings = mergeStandings(game, user);
     live.setStandings(standings);
     if (standings.size > 0) log(`leaderboard standings: ${standings.size} board(s) for game ${gameId}`);
@@ -276,9 +266,9 @@ async function refreshStandings(
     const throttled = error instanceof RaApiError && error.status === 429;
     const retryIn = STANDINGS_RETRY_MS[attempt];
     // Not when a submission has asked for a fresh fetch in the meantime.
-    const retry = retryIn !== undefined && liveGameId === gameId && standingsDue === null;
+    const retry = retryIn !== undefined && stillWanted() && owner.standingsDue === null;
     const delay = Math.max(retryIn ?? 0, throttled ? THROTTLED_BACKOFF_MS : 0);
-    if (retry) standingsDue = { gameId, at: Date.now() + delay, attempt: attempt + 1 };
+    if (retry) owner.standingsDue = { gameId, at: Date.now() + delay, attempt: attempt + 1 };
     log(
       `leaderboard standings unavailable for game ${gameId}: ${(error as Error).message}` +
         (retry ? `; retrying in ${delay / 1000} s` : ""),
@@ -394,11 +384,11 @@ function suppressedState(
     ...hiddenState(true),
     contentLoaded: true,
     detection: "command-interface",
-    session: sessionStartedAt
+    session: session
       ? {
           system: status.system,
           game: status.game,
-          startedAt: sessionStartedAt.toISOString(),
+          startedAt: session.startedAt.toISOString(),
           stats: history?.sessionStats() ?? NO_SESSION_STATS,
         }
       : null,
@@ -476,52 +466,26 @@ function buildState(status: RetroArchStatus): HudState {
 
   if (!lastSummary) return emptyState(true);
 
-  // RA lags a game change. Two independent signals say it has caught up:
-  //   - LastGameID moved off the game it reported when this session began, or
-  //   - its rich presence timestamp is newer than the session start.
-  // Either one is enough. When the daemon starts with no prior data there is no
-  // id baseline at all, so the timestamp carries the decision on its own --
-  // getting that case wrong left the panel showing the *previous* game as if it
-  // were current, with no retry until the next full interval.
-  const richPresenceAt = parseRaDate(lastSummary.RichPresenceMsgDate);
-  const idMovedOn =
-    gameIdBeforeSession !== null &&
-    (lastSummary.LastGameID ?? null) !== gameIdBeforeSession;
-  const presenceIsForThisSession =
-    richPresenceAt !== null &&
-    sessionStartedAt !== null &&
-    richPresenceAt >= sessionStartedAt;
-  // The decisive signal: RA's title matches the ROM RetroArch has loaded.
-  const titleMatches =
-    status.kind === "playing" &&
-    titlesLikelyMatch(lastSummary.LastGame?.Title, status.game);
-
-  // rcheevos' id, when the log has one for this content, settles it outright:
-  // the summary is current exactly when it names that game. Until it does, the
-  // game's own payload -- fetched by that id -- describes it instead, so the
-  // placeholder lasts as long as that one request rather than until RA has
-  // registered the session.
-  const identified = identifiedGameId(status);
-  const raIsCaughtUp =
-    identified !== null
-      ? lastSummary.LastGameID === identified
-      : titleMatches || idMovedOn || presenceIsForThisSession;
-  const payload =
-    identified !== null && !raIsCaughtUp && lastGameProgress?.ID === identified
-      ? lastGameProgress
-      : null;
-  const syncing = contentLoaded && sessionStartedAt !== null && !raIsCaughtUp && payload === null;
+  // RA lags a game change; see `syncVerdict` for how its catching up is judged.
+  const { payload, syncing } = syncVerdict({
+    summary: lastSummary,
+    session,
+    status,
+    identifiedId: identifiedGameId(status),
+    gameProgress: lastGameProgress,
+    contentLoaded,
+  });
 
   const fromSummary = toHudState(lastSummary, config, {
     retroarchRunning: true,
     contentLoaded,
     detection,
     session:
-      playing && sessionStartedAt
+      playing && session
         ? {
             system: status.system,
             game: status.game,
-            startedAt: sessionStartedAt.toISOString(),
+            startedAt: session.startedAt.toISOString(),
             // Memoised in `src/history.ts`; only the elapsed figure is computed
             // here, and it is one subtraction.
             stats: history?.sessionStats() ?? NO_SESSION_STATS,
@@ -684,8 +648,8 @@ async function drainLogTail(): Promise<void> {
     }
     // A submission is the one moment the player's own rank can have moved, and
     // seeing it move is half the reward.
-    if (submitted && liveGameId !== null) {
-      standingsDue = { gameId: liveGameId, at: Date.now(), attempt: 0 };
+    if (submitted && session && session.liveGameId !== null) {
+      session.standingsDue = { gameId: session.liveGameId, at: Date.now(), attempt: 0 };
     }
   }
 
@@ -752,28 +716,6 @@ function identifiedGameId(status: RetroArchStatus): number | null {
 }
 
 /**
- * The RA game id, once the summary is known to describe *this* session's game.
- *
- * Read off the last published state because that is where `syncing` is decided.
- * It has to be this session's state, though: on a session's first tick the last
- * publish still describes the menu or the previous game, says `syncing: false`,
- * and `LastGameID` is still the previous game. Trusting it loaded the previous
- * game's logic against the new game's memory for as long as RA took to catch
- * up -- forever on a ROM RA does not know -- and wrote that wrong id into the
- * session log.
- */
-function caughtUpGameId(): number | null {
-  const published = lastPublished;
-  if (!published || published.syncing || published.suppressed || !published.session) return null;
-  if (!sessionStartedAt) return null;
-  if (published.session.startedAt !== sessionStartedAt.toISOString()) return null;
-  // The game that state describes, not `LastGameID`: a state built from the
-  // game's own payload is not syncing while the summary still names the
-  // previous game.
-  return published.game?.id ?? null;
-}
-
-/**
  * The RAM-driven half: live rich presence, progress trackers, leaderboard clocks.
  *
  * Gated exactly like the sentinel -- nothing in emulated RAM can move while the
@@ -787,25 +729,25 @@ async function refreshLive(
   now: number,
   signal: AbortSignal,
 ): Promise<void> {
-  if (status.kind !== "playing") return;
+  if (status.kind !== "playing" || !session) return;
 
   // Which game the definitions must describe. Without the log's id, the RA id
   // only becomes known once the summary has caught up with the session, which
   // is why this is not done at session start.
-  const gameId = identifiedGameId(status) ?? caughtUpGameId();
-  if (gameId !== null && gameId !== liveGameId) {
-    liveGameId = gameId;
+  const gameId = identifiedGameId(status) ?? caughtUpGameId(lastPublished, session);
+  if (gameId !== null && gameId !== session.liveGameId) {
+    session.liveGameId = gameId;
     history?.noteSessionGame(gameId);
     await live.setGame(gameId, connectCredentials, signal);
-    standingsDue = { gameId, at: now + STANDINGS_DELAY_MS, attempt: 0 };
+    session.standingsDue = { gameId, at: now + STANDINGS_DELAY_MS, attempt: 0 };
   }
 
-  if (standingsDue !== null && standingsDue.gameId === liveGameId && now >= standingsDue.at) {
-    const due = standingsDue;
-    standingsDue = null;
+  const due = session.standingsDue;
+  if (due !== null && due.gameId === session.liveGameId && now >= due.at) {
+    session.standingsDue = null;
     // Not awaited: the timers must start the instant the log says so, and a
     // standing that lands a second later simply appears on the next publish.
-    void refreshStandings(due, signal);
+    void refreshStandings(session, due, signal);
   }
 
   if (status.paused !== lastPausedState) {
@@ -833,14 +775,14 @@ async function refreshLive(
  * primary key on `unlock` makes the second report of the same unlock a no-op.
  */
 function recordServerUnlocks(): void {
-  if (!history || sessionStartedAt === null) return;
+  if (!history || !session) return;
 
   // RA stamps unlocks to the second, in its own clock. A machine a few seconds
   // ahead of the server would drop an unlock earned in the first moments of a
   // session for being "before" it, so the boundary is deliberately soft. Being
   // generous costs nothing: the primary key on `unlock` makes a duplicate free,
   // and the previous session's rows live under a different session id.
-  const floor = sessionStartedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS;
+  const floor = session.startedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS;
 
   for (const achievement of lastAchievements) {
     if (!achievement.unlocked) continue;
@@ -882,6 +824,7 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
       // while the summary describes the loaded script's game, though: the live
       // layer starts on rcheevos' id, before RA has registered the session, and
       // the previous game's string would count against a correct evaluator.
+      const liveGameId = session?.liveGameId ?? null;
       if (liveGameId !== null && summary.LastGameID === liveGameId) {
         live.noteServerRichPresence(summary.RichPresenceMsg);
       }
@@ -1027,6 +970,7 @@ function setKnownEmpty(state: HudState): boolean {
  * ran the previous game's logic against its memory.
  */
 async function suppressIfPointless(
+  current: Session,
   status: Extract<RetroArchStatus, { kind: "playing" }>,
   now: number,
 ): Promise<boolean> {
@@ -1035,20 +979,20 @@ async function suppressIfPointless(
   // presence poll before GET_STATUS reports it, when switching from the quick
   // menu -- would bring the panel back on this one in between.
   const reason: Suppression | null =
-    lastSuppression === "unrecognized"
+    current.suppression === "unrecognized"
       ? "unrecognized"
       : suppressionFor({
           verdict: logTail.verdict(),
           statusGame: status.game,
-          sessionAgeMs: sessionStartedAt ? now - sessionStartedAt.getTime() : 0,
+          sessionAgeMs: now - current.startedAt.getTime(),
           cheevosEnabled: retroarchSettings?.cheevosEnabled ?? null,
-          emptySet: setIsEmpty,
+          emptySet: current.setIsEmpty,
         });
 
   // The grace ran out with rcheevos still silent. Worth a line: the panel now
   // shows on a doubt, and a log format that changed would look exactly like this.
   const graceExpired =
-    lastSuppression === "identifying" &&
+    current.suppression === "identifying" &&
     reason === null &&
     logTail.verdict().kind === "identifying";
   if (graceExpired) {
@@ -1057,15 +1001,61 @@ async function suppressIfPointless(
         "showing the panel rather than hiding it on a guess",
     );
   }
-  lastSuppression = reason;
+  current.suppression = reason;
 
   if (reason === null) return false;
-  if (liveGameId !== null) {
+  if (current.liveGameId !== null) {
     live.clear();
-    liveGameId = null;
+    current.liveGameId = null;
   }
   await publish(suppressedState(status, reason));
   return true;
+}
+
+/**
+ * Close the current session, if there is one. The single place a session ends:
+ * leaving for the menu and loading different content both come through here, so
+ * what a session held cannot outlive it by being forgotten in one of two lists.
+ */
+function endSession(): void {
+  if (!session) return;
+  history?.endSession();
+  if (session.liveGameId !== null) live.clear();
+  session = null;
+}
+
+/** New content loaded: note when, so we can tell RA is still a game behind. */
+async function beginSession(
+  key: string,
+  status: Extract<RetroArchStatus, { kind: "playing" }>,
+  now: number,
+): Promise<void> {
+  endSession();
+  session = newSession(key, new Date(), lastSummary?.LastGameID ?? null);
+  log(`session started: ${key}`);
+  // The RA game id is not known yet -- that is the whole reason `syncing`
+  // exists -- so the row starts without one and `refreshLive` fills it in.
+  // Before the counters reset below: `effectiveHardcore` may still need them.
+  history?.startSession(
+    { gameId: null, system: status.system, game: status.game, hardcore: effectiveHardcore() },
+    session.startedAt.getTime(),
+  );
+  // Daemon-level state describing the previous game; see `lastCounters`.
+  pendingUnlocks = [];
+  lastCounters = null;
+  burstUntil = 0;
+  // The previous game's definitions describe different memory entirely.
+  live.clear();
+  // A timestamped log is created fresh at every RetroArch launch. Waiting out
+  // the recheck interval would leave the tap blind for up to 30 s at the exact
+  // moment a session starts -- and rcheevos says whether RA knows this ROM
+  // within a second or two of the load -- so re-resolve right now.
+  nextLogPathCheckAt = 0;
+  if (retroarchSettings) await refreshLogPath(retroarchSettings, now);
+  // Refresh RA promptly rather than waiting out the current interval.
+  nextSummaryAllowedAt = 0;
+  nextSentinelAllowedAt = 0;
+  nextGameSetAllowedAt = 0;
 }
 
 async function tick(signal: AbortSignal): Promise<void> {
@@ -1091,16 +1081,7 @@ async function tick(signal: AbortSignal): Promise<void> {
 
   // Not running, or sitting in the menus: hide immediately and never call RA.
   if (status.kind === "absent" || status.kind === "menu") {
-    if (sessionKey !== "") history?.endSession();
-    sessionStartedAt = null;
-    sessionKey = "";
-    gameIdBeforeSession = null;
-    setIsEmpty = false;
-    lastSuppression = null;
-    if (liveGameId !== null) {
-      live.clear();
-      liveGameId = null;
-    }
+    endSession();
     await publish(hiddenState(status.kind !== "absent"));
     return;
   }
@@ -1114,40 +1095,9 @@ async function tick(signal: AbortSignal): Promise<void> {
     );
   }
 
-  // New content loaded? Note when, so we can tell RA is still a game behind.
   if (status.kind === "playing") {
     const key = `${status.system}/${status.game}`;
-    if (key !== sessionKey) {
-      sessionKey = key;
-      sessionStartedAt = new Date();
-      gameIdBeforeSession = lastSummary?.LastGameID ?? null;
-      log(`session started: ${key}`);
-      // The RA game id is not known yet -- that is the whole reason `syncing`
-      // exists -- so the row starts without one and `refreshLive` fills it in.
-      history?.startSession(
-        { gameId: null, system: status.system, game: status.game, hardcore: effectiveHardcore() },
-        sessionStartedAt.getTime(),
-      );
-      // A new game invalidates everything we were holding about the last one.
-      pendingUnlocks = [];
-      lastCounters = null;
-      burstUntil = 0;
-      setIsEmpty = false;
-      lastSuppression = null;
-      // The previous game's definitions describe different memory entirely.
-      live.clear();
-      liveGameId = null;
-      // A timestamped log is created fresh at every RetroArch launch. Waiting
-      // out the recheck interval would leave the tap blind for up to 30 s at the
-      // exact moment a session starts -- and rcheevos says whether RA knows this
-      // ROM within a second or two of the load -- so re-resolve right now.
-      nextLogPathCheckAt = 0;
-      if (retroarchSettings) await refreshLogPath(retroarchSettings, now);
-      // Refresh RA promptly rather than waiting out the current interval.
-      nextSummaryAllowedAt = 0;
-      nextSentinelAllowedAt = 0;
-      nextGameSetAllowedAt = 0;
-    }
+    if (key !== session?.key) await beginSession(key, status, now);
   }
 
   // The local tap first: it is free, and it is the only source that can beat
@@ -1155,7 +1105,9 @@ async function tick(signal: AbortSignal): Promise<void> {
   await drainLogTail();
 
   // Before any RA call: a game RA has nothing for must cost nothing.
-  if (status.kind === "playing" && (await suppressIfPointless(status, now))) return;
+  if (status.kind === "playing" && session && (await suppressIfPointless(session, status, now))) {
+    return;
+  }
 
   await runApiTasks(status, signal);
 
@@ -1163,9 +1115,9 @@ async function tick(signal: AbortSignal): Promise<void> {
 
   const state = buildState(status);
 
-  if (status.kind === "playing" && !setIsEmpty && setKnownEmpty(state)) {
-    setIsEmpty = true;
-    if (await suppressIfPointless(status, now)) return;
+  if (status.kind === "playing" && session && !session.setIsEmpty && setKnownEmpty(state)) {
+    session.setIsEmpty = true;
+    if (await suppressIfPointless(session, status, now)) return;
   }
 
   // Still waiting on RA to register the current game: come back in seconds, not

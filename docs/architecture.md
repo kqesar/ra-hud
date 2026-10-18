@@ -223,13 +223,15 @@ exactly**. "Sonic the Hedgehog 2" and "Sonic the Hedgehog 3" share 67 % of their
 words and would otherwise be judged the same game. `pnpm test` covers this.
 
 While syncing, the API is polled every 3 s instead of 60 s, so the placeholder is
-replaced the moment RA agrees.
+replaced the moment RA agrees. The decision itself is `syncVerdict` in
+`src/session.ts`, a pure function covered by `src/session.test.ts`.
 
 **With the log tap, rcheevos' own id settles it.** rcheevos asks RA which game
 the ROM's hash belongs to a second or two after load, and logs the answer
 (`Identified game: 355 "…"`); the summary names the game only once RA has
 registered the session. Same server, same answer, earlier. When the log holds an
-id for the content on screen (`src/main.ts`, `identifiedGameId`):
+id for the content on screen (`src/main.ts`, `identifiedGameId`, fed to
+`syncVerdict`):
 
 - the summary counts as current exactly when its `LastGameID` is that id — the
   title and timestamp heuristics are bypassed;
@@ -358,6 +360,34 @@ same way, since a set does not grow mid-session.
 `achievements-off` gives way to any verdict for this content. RetroArch writes a
 toggle made in its menu back to `retroarch.cfg` on exit only, so rcheevos
 visibly running outranks the file.
+
+### One session, one object
+
+Everything that describes the loaded content and nothing else — when it
+started, which game RA was reporting before it, the RA id the live layer runs,
+the suppression verdict, the empty-set latch, the standings owed — lives on a
+`Session` record (`src/session.ts`). A new content key builds a fresh one;
+leaving for the menu or loading other content goes through a single
+`endSession()`. The previous design reset module variables by hand, in two
+lists that had already drifted apart, and the previous game's state leaking into
+the next one is a bug this project shipped (the live layer once ran the previous
+game's logic against the new game's memory).
+
+Three things are deliberately **not** on it:
+
+- **The unconfirmed local unlocks, the sentinel's counters and the burst
+  window.** Without the command interface no session ever starts, yet the log
+  tap still delivers instant unlocks; on the session they would vanish for that
+  configuration. They stay daemon-level and are reset in `beginSession`.
+- **The paused flag.** It mirrors the live layer's attempt tracker, which
+  survives `live.clear()`. Reset with the session while the tracker's stayed
+  set, the next game would run its leaderboard clocks frozen.
+- **Game-keyed caches** — the achievement list, the medians. They already
+  compare game ids, and stay valid across sessions of the same game.
+
+The two decisions most often gotten wrong live beside it as pure functions with
+their own tests: `syncVerdict` (has RA caught up, and what describes the game
+until it has) and `caughtUpGameId` (which RA id the live layer may trust).
 
 ## Instant unlocks: reading RetroArch's log
 
@@ -1336,7 +1366,8 @@ second instance exits immediately with a clear message.
 | `src/history.ts` | Local session log: sessions, unlocks, leaderboard attempts, and their aggregates |
 | `src/live.ts` | Assembles the four above into the panel-facing view |
 | `src/titles.test.ts` | Its test cases, including the sequel-number trap |
-| `src/main.ts` | The loop: presence gating, backoff, publishing, signal handling |
+| `src/session.ts` | One loaded game's lifetime, and whether RA has caught up with it |
+| `src/main.ts` | The loop: presence gating, session lifecycle, backoff, publishing, signal handling |
 | `src/probe.ts` | One-shot raw payload dump, for confirming field shapes |
 | `shell/HudState.qml` | Singleton: watches both state files, exposes parsed fields |
 | `shell/SideBar.qml` | One pillarbox bar; computes its own width from screen geometry |
