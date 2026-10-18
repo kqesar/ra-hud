@@ -6,7 +6,11 @@
 # Node upgrade. Re-run this script after upgrading Node.
 set -euo pipefail
 
-PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# What the units run: the deployed release, never this working tree. See
+# scripts/deploy.sh -- `current` is swapped atomically on each deploy, so the
+# units name it and stay the same from one deploy to the next.
+PROJECT="${XDG_DATA_HOME:-$HOME/.local/share}/ra-hud/current"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ra-hud/env"
 
@@ -15,7 +19,7 @@ ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ra-hud/env"
 # alone froze whatever version the calling shell happened to have active.
 resolve_node() {
   local spec dir match
-  spec="$(tr -d '[:space:]' < "$PROJECT/.nvmrc" 2>/dev/null || true)"
+  spec="$(tr -d '[:space:]' < "$PROJECT/.nvmrc" 2>/dev/null || tr -d '[:space:]' < "$REPO/.nvmrc" 2>/dev/null || true)"
   spec="${spec#v}"
   dir="${NVM_DIR:-$HOME/.nvm}/versions/node"
   if [[ -n "$spec" && -d "$dir" ]]; then
@@ -35,6 +39,11 @@ QS="$(command -v qs)"
 [[ -x "$NODE" ]] || { echo "node not found in PATH" >&2; exit 1; }
 [[ -x "$QS" ]] || { echo "qs (quickshell) not found in PATH" >&2; exit 1; }
 
+if [[ ! -e "$PROJECT/src/main.ts" ]]; then
+  echo "Nothing deployed at $PROJECT yet: run ./scripts/deploy.sh, which installs the units." >&2
+  exit 1
+fi
+
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "Missing $ENV_FILE. Copy .env.example there and chmod 600 it." >&2
   exit 1
@@ -49,7 +58,7 @@ for unit in ra-hud ra-hud-panel; do
   sed -e "s|@PROJECT@|$PROJECT|g" \
       -e "s|@NODE@|$NODE|g" \
       -e "s|@QS@|$QS|g" \
-      "$PROJECT/systemd/$unit.service.in" > "$UNIT_DIR/$unit.service"
+      "$REPO/systemd/$unit.service.in" > "$UNIT_DIR/$unit.service"
   echo "wrote $UNIT_DIR/$unit.service"
 done
 

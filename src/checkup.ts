@@ -337,3 +337,21 @@ export function checkThrottling(count: number | null): Check {
     fix: "the dashboard's REQUÊTES RA shows which calls; see docs/polling.md (429 is a signal, not a blip)",
   };
 }
+
+/**
+ * Which commit the services run, against origin/main. Behind is normal between
+ * a push and a deploy, so it is information, not a fault; nothing deployed is.
+ */
+export function checkDeployed(deployed: string | null, main: string | null): Check {
+  const name = "deployed release";
+  if (deployed === null) {
+    return { name, status: "fail", detail: "nothing deployed", fix: "./scripts/deploy.sh" };
+  }
+  if (main === null || deployed === main) return { name, status: "ok", detail: deployed.slice(0, 7) };
+  return {
+    name,
+    status: "info",
+    detail: `${deployed.slice(0, 7)}, main is at ${main.slice(0, 7)}`,
+    fix: "./scripts/deploy.sh once CI is green",
+  };
+}

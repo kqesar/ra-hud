@@ -109,12 +109,15 @@ $EDITOR ~/.config/ra-hud/env          # set RA_USERNAME and RA_API_KEY
 cp .env.panel.example ~/.config/ra-hud/panel.env
 kscreen-doctor -o                      # find the output name
 
-./scripts/install-service.sh
+./scripts/deploy.sh                    # needs CI green on origin/main; installs the units
 systemctl --user enable --now ra-hud.service ra-hud-panel.service
 ```
 
-Re-run `./scripts/install-service.sh` after upgrading Node **and after any pull
-that touches `systemd/*.service.in`**. It takes Node from `.nvmrc`, looked up in
+The services run a deployed copy (`~/.local/share/ra-hud/current`), never this
+working tree; `./scripts/deploy.sh --rollback` goes back one release. See
+[docs/deployment.md](docs/deployment.md). Re-run `./scripts/deploy.sh` (which
+re-renders the units) after upgrading Node **and after any change to
+`systemd/*.service.in`**. It takes Node from `.nvmrc`, looked up in
 nvm's install tree, so it installs the same Node from any directory or shell. The units are sandboxed with
 `ProtectHome=read-only` and an explicit `ReadWritePaths`, so a stale installed
 unit does not fail loudly — it silently denies the daemon a directory it expects
@@ -123,8 +126,8 @@ to write, such as its on-disk caches.
 ## Development
 
 ```bash
-pnpm dev                # daemon, tsx watch
-qs -p shell/shell.qml   # panel, hot-reloads QML on save
+pnpm dev                # daemon, tsx watch, state of its own in .dev-state/
+pnpm dev:panel          # panel on that state, hot-reloads QML on save
 pnpm probe              # dump the raw API payload
 pnpm checkup            # is this machine set up right? one line per check, with the fix
 pnpm typecheck

@@ -296,15 +296,15 @@ and the HUD appears.
 sudo pacman -S --needed quickshell
 # RetroArch: set network_cmd_enable = "true" (see the security note above)
 
-# install / re-install the systemd --user units (re-run after a Node upgrade:
-# the node path comes from nvm and carries the version number; the version is
-# the one .nvmrc pins, whatever node the calling shell has active)
-./scripts/install-service.sh
+# deploy what main holds once CI is green; installs the units too (they run
+# ~/.local/share/ra-hud/current, never this tree) -- see docs/deployment.md
+./scripts/deploy.sh
 systemctl --user enable --now ra-hud.service ra-hud-panel.service
+./scripts/deploy.sh --rollback      # back to the previous release
 
-# development, with hot reload on both halves
+# development, with hot reload on both halves, on state of its own (.dev-state/)
 pnpm dev                      # tsx watch on the daemon
-qs -p shell/shell.qml         # Quickshell reloads QML on save
+pnpm dev:panel                # Quickshell reloads QML on save
 
 # the real daemon against a fake RetroAchievements and a fake RetroArch (~10 s)
 pnpm test:e2e

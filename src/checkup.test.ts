@@ -2,6 +2,7 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   checkBackup,
+  checkDeployed,
   checkThrottling,
   checkCommandAnswers,
   checkEnvFile,
@@ -125,4 +126,11 @@ test("throttling is judged on the journal's last day", () => {
   strictEqual(checkThrottling(0).status, "ok");
   strictEqual(checkThrottling(1).status, "info", "one is a blip the backoff absorbs");
   strictEqual(checkThrottling(4).status, "warn");
+});
+
+test("the deployed release is judged against main", () => {
+  strictEqual(checkDeployed(null, "abc1234def").status, "fail");
+  strictEqual(checkDeployed("abc1234def", "abc1234def").status, "ok");
+  strictEqual(checkDeployed("abc1234def", "fff9999aaa").status, "info", "behind between a push and a deploy");
+  strictEqual(checkDeployed("abc1234def", null).status, "ok", "main unknown offline: nothing to compare");
 });

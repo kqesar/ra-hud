@@ -1,4 +1,6 @@
 node_modules/
+# `pnpm dev` / `pnpm dev:panel` state, apart from the deployed services'.
+.dev-state/
 dist/
 *.log
 

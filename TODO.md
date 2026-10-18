@@ -63,7 +63,12 @@ Six proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   filed under its folder (`alttpr`), shown as "alttpr · hors RA" in the
   overview; under 2 min it is a test and dropped. History revision 4,
   backfilled: 11 real seed sittings, three names, one family.
-- [ ] **2. Dev / prod separation** — `scripts/deploy.sh`, atomic `current`, rollback.
+- [x] **2. Dev / prod separation.** `scripts/deploy.sh`: clean tree, HEAD =
+  origin/main, CI green, then `git archive` into `releases/<date>-<sha>`, an
+  atomic switch of `current`, restart, automatic switch back if a service does
+  not come up, five releases kept; `--rollback`. Units name `current`; `pnpm
+  dev` / `dev:panel` use `.dev-state/`. `qs` keeps the symlink path, so the
+  KDE shortcut names `current`. See `docs/deployment.md`.
 - [ ] **3. Security alerts** — Dependabot alerts, `pnpm audit` in CI.
 - [ ] **4. e2e failure paths** — RA down, 429, RetroArch relaunched.
 - [ ] **5. Structured JSON logs** — `src/log.ts`, `pnpm logs`.

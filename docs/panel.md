@@ -241,7 +241,7 @@ session.
 Type=Application
 Name=ra-hud — tableau de bord
 Comment=Ouvre ou ferme le tableau de bord de ra-hud
-Exec=/usr/bin/qs ipc -p /home/<you>/Projets/ra-hud/shell/shell.qml call dashboard toggle
+Exec=/usr/bin/qs ipc -p /home/<you>/.local/share/ra-hud/current/shell/shell.qml call dashboard toggle
 Icon=games-highscores
 Categories=Game;
 Terminal=false

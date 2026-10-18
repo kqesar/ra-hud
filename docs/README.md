@@ -18,6 +18,7 @@ One file per subject; this page is the overview.
 | [`state-contract.md`](state-contract.md) | the two state files the panel reads, and the artwork cache |
 | [`polling.md`](polling.md) | how the RA request budget is spent, and validation at the boundaries |
 | [`panel.md`](panel.md) | rendering, interaction, bar geometry |
+| [`deployment.md`](deployment.md) | how a commit becomes what the services run: releases, atomic switch, rollback, dev state |
 | [`operations.md`](operations.md) | configuration, security, failure handling, known limits, day-to-day commands |
 
 ## Why this exists

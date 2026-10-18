@@ -13,7 +13,8 @@
     }
   },
   "scripts": {
-    "dev": "tsx watch src/main.ts",
+    "dev": "XDG_STATE_HOME=$PWD/.dev-state tsx watch src/main.ts",
+    "dev:panel": "XDG_STATE_HOME=$PWD/.dev-state qs -p shell/shell.qml",
     "start": "tsx src/main.ts",
     "typecheck": "tsc --noEmit",
     "probe": "tsx src/probe.ts",
@@ -22,7 +23,8 @@
     "verify:live": "tsx scripts/verify-live.ts",
     "coverage": "tsx scripts/coverage.ts",
     "checkup": "tsx scripts/checkup.ts",
-    "scenario": "tsx scripts/scenario.ts"
+    "scenario": "tsx scripts/scenario.ts",
+    "deploy": "./scripts/deploy.sh"
   },
   "license": "MIT",
   "dependencies": {

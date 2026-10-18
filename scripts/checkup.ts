@@ -32,6 +32,7 @@ import {
   checkWritableDir,
   checkBackup,
   checkThrottling,
+  checkDeployed,
   type BackupReading,
   nodeOfUnit,
   parseEnvFile,
@@ -44,6 +45,8 @@ import { fetchUserSummary } from "../src/ra-api.ts";
 import { isRetroArchRunning, queryCommandInterface, readCfgValues } from "../src/retroarch.ts";
 
 const PROJECT = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** What the services run: the release `scripts/deploy.sh` last switched to. */
+const DEPLOYED = join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "ra-hud", "current");
 const HOME = homedir();
 const CONFIG_HOME = process.env.XDG_CONFIG_HOME ?? join(HOME, ".config");
 const STATE_HOME = process.env.XDG_STATE_HOME ?? join(HOME, ".local", "state");
@@ -112,7 +115,8 @@ for (const unit of UNITS) {
   const template = await readOrNull(join(PROJECT, "systemd", `${unit}.in`));
   const current = await readOrNull(join(CONFIG_HOME, "systemd", "user", unit));
   if (template && nodeBin) {
-    const rendered = renderUnit(template, { project: PROJECT, node: nodeBin, qs: qsBin });
+    // The units run the deployed release, not this tree; see scripts/deploy.sh.
+    const rendered = renderUnit(template, { project: DEPLOYED, node: nodeBin, qs: qsBin });
     unitChecks.push(checkUnitCurrent(unit, rendered, current));
   }
   if (unit === "ra-hud.service" && current) {
@@ -122,6 +126,16 @@ for (const unit of UNITS) {
   }
   unitChecks.push(checkServiceActive(unit, systemctlIsActive(unit)));
 }
+// Which commit the services run, against what main holds.
+const deployedRevision = (await readOrNull(join(DEPLOYED, "REVISION")))?.trim() ?? null;
+let mainRevision: string | null = null;
+try {
+  mainRevision = execFileSync("git", ["-C", PROJECT, "rev-parse", "origin/main"], { encoding: "utf8" }).trim();
+} catch {
+  mainRevision = null;
+}
+unitChecks.push(checkDeployed(deployedRevision, mainRevision));
+
 sections.push(["Runtime and services", [checkNvmrc(spec, picked), ...unitChecks]]);
 
 // The daemon's own configuration, read the way systemd hands it over.
