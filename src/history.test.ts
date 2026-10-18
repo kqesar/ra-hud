@@ -117,6 +117,7 @@ test("a session with no attempt at a leaderboard reports nothing about it", () =
     bestMs: null,
     medianMs: null,
     recent: [],
+    bestAllMs: null,
   });
   history.close();
 });
@@ -144,7 +145,7 @@ test("a new session starts from zero and does not see the previous one", () => {
   attempt(history, 10_000, 16_100, 966);
   history.recordUnlock({ achievementId: 1, points: 25, hardcore: true }, 11_000);
 
-  history.startSession({ ...SESSION, game: "Other Quest" }, 60_000);
+  history.startSession({ ...SESSION, gameId: 1, game: "Other Quest" }, 60_000);
 
   assert.deepEqual(history.statsFor(BOSS), NO_LEADERBOARD_STATS);
   assert.deepEqual(history.sessionStats(60_000), {
@@ -252,5 +253,42 @@ test("the session's unlocks and attempted boards are there for the recap", () =>
   assert.deepEqual(history.sessionBoards(), [42, BOSS], "in the order first tried");
   history.endSession(400);
   assert.deepEqual(history.sessionUnlocks(), [], "nothing once the session is closed");
+  history.close();
+});
+
+test("a game across evenings: how many, how long, and the best ever on a board", () => {
+  const history = open();
+  const day = (d: number, h: number, m = 0) => new Date(2026, 9, d, h, m).getTime();
+
+  // Two sittings on the 16th count as one evening; the 17th is a second.
+  for (const [start, end] of [[day(16, 20), day(16, 21)], [day(16, 22), day(16, 23)], [day(17, 21), day(17, 21, 30)]]) {
+    history.startSession({ ...SESSION, gameId: 355 }, start!);
+    history.attemptStarted(BOSS, start! + 1000);
+    history.attemptClosed(BOSS, "submitted", { value: 0, valueMs: 40_000 + (start! % 7) * 1000, formatted: "x" }, start! + 2000);
+    history.endSession(end!);
+  }
+  // Another game entirely, which must not count.
+  history.startSession({ ...SESSION, gameId: 1 }, day(17, 22));
+  history.endSession(day(17, 23));
+
+  history.startSession({ ...SESSION, gameId: 355 }, day(18, 20));
+  const totals = history.gameTotals();
+  assert.equal(totals?.evenings, 3, "the 16th, the 17th, and tonight");
+  assert.equal(totals?.pastMs, 2.5 * 3600_000, "finished sittings only; tonight is the caller's to add");
+
+  history.attemptStarted(BOSS, day(18, 20, 1));
+  history.attemptClosed(BOSS, "submitted", { value: 0, valueMs: 45_000, formatted: "x" }, day(18, 20, 2));
+  const stats = history.statsFor(BOSS, true);
+  assert.equal(stats.bestMs, 45_000, "tonight's best");
+  assert.ok(stats.bestAllMs !== null && stats.bestAllMs < 45_000, "an earlier evening was faster");
+  history.close();
+});
+
+test("a session that does not know its game yet claims no totals", () => {
+  const history = open();
+  history.startSession({ ...SESSION, gameId: null }, 0);
+  assert.equal(history.gameTotals(), null);
+  history.noteSessionGame(355);
+  assert.equal(history.gameTotals()?.evenings, 1);
   history.close();
 });

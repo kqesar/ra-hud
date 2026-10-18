@@ -439,7 +439,8 @@ Item {
             noteColor: modelData.newRecord ? Theme.raMastered : Theme.textDim
             note: modelData.newRecord
               ? "RECORD PERSONNEL"
-              : Fmt.attemptNote(modelData.attempts, modelData.bestMs, modelData.medianMs)
+              : Fmt.attemptNote(modelData.attempts, modelData.bestMs, modelData.medianMs,
+                                modelData.bestAllMs)
             extraNote: Fmt.standing(modelData.standing)
             spark: modelData.recent || []
           }
@@ -698,6 +699,69 @@ Item {
     id: bottom
     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
     spacing: Theme.gap
+
+    // ---- this game, across evenings and players ---------------------------
+    // Slow information, so it sits low, beside the library breakdown. Every line
+    // hides when its figure is unknown; the remaining-time estimate is worded as
+    // the median it is, with tonight's own figures a few lines up for contrast.
+    Column {
+      id: gameBlock
+      width: parent.width
+      spacing: 2
+      readonly property var g: HudState.onThisGame
+      visible: !HudState.syncing && !HudState.ended && g !== null && lines.length > 0
+
+      // Minute resolution, like the session line, and for the same reason.
+      property double now: Date.now()
+      Timer {
+        interval: 30000
+        repeat: true
+        running: HudState.active && HudState.session !== null
+        onTriggered: gameBlock.now = Date.now()
+      }
+
+      readonly property var lines: {
+        const g = gameBlock.g;
+        if (!g) return [];
+        const out = [];
+        if (g.evenings !== null && g.pastMs !== null) {
+          const tonight = HudState.session ? gameBlock.now - Date.parse(HudState.session.startedAt) : 0;
+          const nth = g.evenings === 1 ? "1re" : g.evenings + "e";
+          out.push(nth + " soirée · " + Fmt.playtime((g.pastMs + Math.max(0, tonight)) / 1000) + " au total");
+        }
+        if (g.rank !== null)
+          out.push("rang " + Fmt.thousands(g.rank)
+                   + (g.players !== null ? " sur " + Fmt.thousands(g.players) : ""));
+        if (g.share !== null)
+          out.push(g.share.pct + " % des joueurs ont " + g.share.atLeast + " succès ou plus");
+        if (g.remainingSeconds !== null)
+          out.push("~" + Fmt.playtime(g.remainingSeconds) + " restantes au rythme médian");
+        return out;
+      }
+
+      Rectangle { width: parent.width; height: 1; color: Theme.border }
+      Item { width: 1; height: 3 }
+
+      Text {
+        text: "SUR CE JEU"
+        color: Theme.textDim
+        font.pixelSize: Theme.fontTiny
+        font.letterSpacing: 1.2
+      }
+
+      Repeater {
+        model: gameBlock.lines
+
+        Text {
+          required property string modelData
+          width: gameBlock.width
+          text: modelData
+          color: Theme.textDim
+          font.pixelSize: Theme.fontTiny
+          elide: Text.ElideRight
+        }
+      }
+    }
 
     // ---- per-console progression (RA's "Progression Status") --------------
     Column {

@@ -190,7 +190,15 @@ running", or the panel reappears at the next launch showing last night's recap.
 Files: `src/retroarch.ts`, `src/main.ts`, `src/history.ts` (migration + the recap
 query), `src/state.ts`, `shell/HudState.qml`, `shell/GamePanel.qml`.
 
-### 4. D — Long memory  *(medium)*
+### 4. D — Long memory  *(medium)* — **done 2026-10-18**
+
+"SUR CE JEU": evenings and total time (finished sittings + tonight on the panel's
+clock), rank among the game's players, share with at least your count, time left
+to master at the median pace. All-evenings best on each board's note. The two
+RA calls are deferred 20 s and once per game. The pace compares nothing against
+tonight's rate — deliberately, see `docs/history.md#across-evenings`. Measured on
+ALttP: 3rd evening, 5 h 31, rank 4,358 of 48,916, 10.2 % with 74+, ~10 h 24 left.
+
 
 The SQLite file has kept `session`, `unlock` and `attempt` since the first
 evening, with `game_id` on each session. **Nothing reads across sessions.** Three

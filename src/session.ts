@@ -59,6 +59,12 @@ export type Session = {
    * leaderboard clock, and an attempt rarely starts in a game's first seconds.
    */
   standingsDue: { gameId: number; at: number; attempt: number } | null;
+  /**
+   * Your rank and the distribution of achievements on this game: owed once per
+   * game, later still than the standings, for the same reason -- RA answers a
+   * burst of requests at a game load with 429.
+   */
+  placementDue: { gameId: number; at: number; attempt: number } | null;
 };
 
 export function newSession(key: string, startedAt: Date, gameIdBefore: number | null): Session {
@@ -71,6 +77,7 @@ export function newSession(key: string, startedAt: Date, gameIdBefore: number | 
     setIsEmpty: false,
     suppression: null,
     standingsDue: null,
+    placementDue: null,
   };
 }
 

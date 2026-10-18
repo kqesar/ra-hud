@@ -100,6 +100,29 @@ than letting the loop pay for a query it cannot change. The session totals are
 memoised the same way; only the elapsed figure is computed each time, and it is
 one subtraction.
 
+### Across evenings
+
+Every session row carries its `game_id`, so the log answers questions about a
+game rather than an evening, and the "SUR CE JEU" block reads them:
+
+- **how many evenings, how long in total** (`gameTotals`): distinct local
+  calendar days with a session of this game, and the time in finished sessions.
+  The open session's time is added by the panel off `session.startedAt`, on its
+  own clock — published, a figure that grows every tick would rewrite
+  `state.json` four times a second;
+- **your best on a board, all evenings** (`bestAllMs` on each board's stats):
+  shown beside tonight's record only when an earlier evening was better.
+
+Both are memoised like the session aggregates: they only move when a session
+opens, closes, learns its game, or an attempt closes. The same block carries two
+RA figures fetched once per game load — your rank among the game's players and
+how its players' unlock counts are spread ("10.2 % des joueurs ont 74 succès ou
+plus", in the mode played) — and the time left at the median pace: RA's median
+time to master, minus your position on that clock (the missable radar's). It is
+worded as the median it is. Tonight's own rate is deliberately *not* turned into
+a projection: one evening of boss retries and exploration is noise, and its
+figures are already on screen a few lines up for the player to compare.
+
 ### What it refuses to claim
 
 A single result is a reading, not a distribution. `medianMs` stays null until

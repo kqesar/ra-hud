@@ -76,6 +76,8 @@ Singleton {
     && ((data.contentLoaded === true && !data.suppressed) || !!data.recap)
   /** What the sitting that just finished produced. Null while a game is loaded. */
   readonly property var recap: hasData && data.recap ? data.recap : null
+  /** This game across sittings and players. Null until its list has arrived. */
+  readonly property var onThisGame: hasData && data.onThisGame ? data.onThisGame : null
   readonly property bool ended: recap !== null && data.contentLoaded !== true
   readonly property bool stale: hasData && data.stale === true
 
@@ -249,7 +251,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 16) return parsed;
+      if (parsed && parsed.schemaVersion === 17) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

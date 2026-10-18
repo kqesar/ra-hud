@@ -932,6 +932,7 @@ export class LiveLayer {
           bestMs: stats.bestMs,
           medianMs: stats.medianMs,
           recent: stats.recent,
+          bestAllMs: stats.bestAllMs,
           standing: this.standings.get(attempt.id) ?? null,
           newRecord: attempt.newRecord,
         };

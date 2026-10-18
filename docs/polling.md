@@ -57,7 +57,10 @@ the summary (with the console icons and the library breakdown when those are
 due), the counters, the set, the medians when uncached, and the two standings
 calls. The standings, last in that burst, drew a 429 three times in one week,
 each at a session start; they now wait 10 s (see *Standings*), which spreads the
-load over two moments without delaying anything the panel shows first.
+load over two moments without delaying anything the panel shows first. The
+placement calls (`API_GetUserGameRankAndScore`, `API_GetAchievementDistribution`,
+for the "SUR CE JEU" block) wait 20 s for the same reason, run once per game
+load, and follow the standings' retry and 429 policy.
 
 The practical consequence for anything added from here: **caching is mandatory,
 not an optimisation.** Both on-disk caches (the Connect patch, the progression

@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 
 export type HudAchievement = {
   id: number | null;
@@ -144,6 +144,8 @@ export type HudLeaderboard = {
   medianMs: number | null;
   /** Raw submitted values this session, oldest first, for the sparkline. */
   recent: number[];
+  /** Your best on this board across every evening of this game, from the session log. */
+  bestAllMs: number | null;
   /**
    * Where the board stands on RA: your best, your rank, the current #1.
    *
@@ -359,6 +361,28 @@ export type HudState = {
    * has passed. While it is set the panel stays up with RetroArch closed.
    */
   recap: HudRecap | null;
+  /**
+   * This game rather than this evening: how many sittings, how long in all,
+   * where you rank among its players, and what is left at the median pace.
+   * Null until the achievement list for the game on screen has arrived. See
+   * `src/placement.ts` and `History.gameTotals`.
+   */
+  onThisGame: HudOnThisGame | null;
+};
+
+export type HudOnThisGame = {
+  /** Distinct days with a sitting of this game, today's included. Null without a session log. */
+  evenings: number | null;
+  /** Time in finished sittings; the panel adds the open one off `session.startedAt`. */
+  pastMs: number | null;
+  /** Your rank among this game's players on RA, by score. */
+  rank: number | null;
+  /** Distinct players of this game, RA's own count. */
+  players: number | null;
+  /** The share of players with at least as many achievements as you, in the mode played. */
+  share: { atLeast: number; pct: number } | null;
+  /** Seconds still to master at the median pace; see `remainingToMaster`. */
+  remainingSeconds: number | null;
 };
 
 export type HudRecap = {
@@ -518,6 +542,7 @@ export function toSlowState(
     logTap: state.logTap,
     latestCapture: state.latestCapture,
     recap: state.recap,
+    onThisGame: state.onThisGame,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -690,6 +715,7 @@ export function toHudState(
     logTap: false,
     latestCapture: null,
     recap: null,
+    onThisGame: null,
     consoles: [],
   };
 }
@@ -1034,6 +1060,8 @@ export function slowFingerprint(state: HudState): string {
     logTap: state.logTap,
     capture: state.latestCapture?.url ?? null,
     recap: state.recap?.until ?? null,
+    // Every figure in it moves a few times an evening at most.
+    onThisGame: state.onThisGame,
   });
 }
 

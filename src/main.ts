@@ -8,13 +8,16 @@ import {
   fetchGameProgress,
   fetchGameProgression,
   fetchUserGameLeaderboards,
+  fetchAchievementDistribution,
   fetchUserGameProgress,
+  fetchUserGameRank,
   fetchUserSummary,
   parseRaDate,
   RaApiError,
   type GameCounters,
   type GameProgress,
   type GameProgression,
+  type UserGameRank,
   type UserSummary,
 } from "./ra-api.ts";
 import {
@@ -37,6 +40,7 @@ import { History, NO_SESSION_STATS } from "./history.ts";
 import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
+import { remainingToMaster, shareAtLeast } from "./placement.ts";
 import {
   ApiSchedule,
   CONSOLE_ICONS_POLL_MS,
@@ -60,6 +64,7 @@ import {
   writeSlowState,
   type HudConsole,
   type HudGameAchievement,
+  type HudOnThisGame,
   type HudRecap,
   type HudState,
   type PendingUnlock,
@@ -266,6 +271,45 @@ async function refreshStandings(
   }
 }
 
+/** Placement is owed after the standings, so the two never share a burst. */
+const PLACEMENT_DELAY_MS = 20_000;
+
+/**
+ * Your rank on this game and how its players' unlock counts are spread, for
+ * the game it was fetched for. Near-static, so fetched once per game load.
+ */
+let placement: {
+  gameId: number;
+  rank: UserGameRank | null;
+  distribution: Map<number, number>;
+} | null = null;
+
+/** Same shape and same retry policy as `refreshStandings`. */
+async function refreshPlacement(
+  owner: Session,
+  due: { gameId: number; attempt: number },
+  signal?: AbortSignal,
+): Promise<void> {
+  const { gameId, attempt } = due;
+  const stillWanted = () => session === owner && owner.liveGameId === gameId;
+  try {
+    const rank = await fetchUserGameRank(config, gameId, signal);
+    const distribution = await fetchAchievementDistribution(config, gameId, effectiveHardcore(), signal);
+    if (!stillWanted()) return;
+    placement = { gameId, rank, distribution };
+  } catch (error) {
+    const throttled = error instanceof RaApiError && error.status === 429;
+    const retryIn = STANDINGS_RETRY_MS[attempt];
+    const retry = retryIn !== undefined && stillWanted() && owner.placementDue === null;
+    const delay = Math.max(retryIn ?? 0, throttled ? THROTTLED_BACKOFF_MS : 0);
+    if (retry) owner.placementDue = { gameId, at: Date.now() + delay, attempt: attempt + 1 };
+    log(
+      `placement unavailable for game ${gameId}: ${(error as Error).message}` +
+        (retry ? `; retrying in ${delay / 1000} s` : ""),
+    );
+  }
+}
+
 function log(message: string): void {
   console.log(`${new Date().toISOString()} ${message}`);
 }
@@ -331,6 +375,31 @@ function emptyState(retroarchRunning: boolean): HudState {
     logTap: logTapActive(),
     latestCapture: null,
     recap: null,
+    onThisGame: null,
+  };
+}
+
+/** This game across sittings and players; see `HudOnThisGame`. */
+function onThisGame(
+  gameId: number,
+  achievements: HudGameAchievement[],
+  missables: HudState["missables"],
+  hardcore: boolean,
+): HudOnThisGame {
+  const totals = history?.gameTotals() ?? null;
+  const here = placement && placement.gameId === gameId ? placement : null;
+  const earned = achievements.filter((a) => a.unlocked && (!hardcore || a.hardcore)).length;
+  return {
+    evenings: totals?.evenings ?? null,
+    pastMs: totals?.pastMs ?? null,
+    rank: here?.rank?.rank ?? null,
+    players: lastGameProgress?.ID === gameId ? (lastGameProgress.NumDistinctPlayers ?? null) : null,
+    share: here ? shareAtLeast(here.distribution, earned) : null,
+    remainingSeconds: remainingToMaster(
+      lastProgression?.MedianTimeToMaster ?? null,
+      missables.positionSeconds,
+      achievements.length - earned,
+    ),
   };
 }
 
@@ -566,6 +635,10 @@ function buildState(status: RetroArchStatus): HudState {
   // exactly the behaviour that existed before this layer.
   const reading = live.reading(placed, state.hardcore);
 
+  const missables = listIsCurrent
+    ? toHudMissables(placed, lastProgression, state.hardcore)
+    : NO_MISSABLES;
+
   const withList: HudState = {
     ...state,
     achievements: placed,
@@ -578,9 +651,11 @@ function buildState(status: RetroArchStatus): HudState {
     here: reading.here,
     // Computed from the merged list, so an unlock RetroArch has announced but RA
     // has not confirmed already counts towards your position on the clock.
-    missables: listIsCurrent
-      ? toHudMissables(placed, lastProgression, state.hardcore)
-      : NO_MISSABLES,
+    missables,
+    onThisGame:
+      listIsCurrent && state.game?.id != null
+        ? onThisGame(state.game.id, placed, missables, state.hardcore)
+        : null,
     memory: reading.memory,
     paused: status.kind === "playing" && status.paused,
     richPresenceFallback: reading.richPresenceFallback,
@@ -763,6 +838,13 @@ async function refreshLive(
     history?.noteSessionGame(gameId);
     await live.setGame(gameId, connectCredentials, signal);
     session.standingsDue = { gameId, at: now + STANDINGS_DELAY_MS, attempt: 0 };
+    session.placementDue = { gameId, at: now + PLACEMENT_DELAY_MS, attempt: 0 };
+  }
+
+  const owed = session.placementDue;
+  if (owed !== null && owed.gameId === session.liveGameId && now >= owed.at) {
+    session.placementDue = null;
+    void refreshPlacement(session, owed, signal);
   }
 
   const due = session.standingsDue;

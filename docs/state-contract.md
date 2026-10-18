@@ -65,6 +65,9 @@ than a tick of *wrong* ones.
   // The sitting that just ended, held ~20 s after the game closes; null while a
   // game is loaded and once `until` passes. While set, the panel stays up.
   "recap": null,
+  // This game across evenings and players -- see *Across evenings* in history.md.
+  "onThisGame": { "evenings": 3, "pastMs": 19835944, "rank": 4358, "players": 48916,
+                  "share": { "atLeast": 74, "pct": 10.2 }, "remainingSeconds": 37440 },
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "retroarch-config",   // | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -150,6 +153,7 @@ than a tick of *wrong* ones.
       "bestMs": 16100,         // null off a time-formatted board
       "medianMs": 17250,       // null until there are two results
       "recent": [966, 1102, 1035],    // raw submitted values, oldest first
+      "bestAllMs": 15800,      // your best on this board, every evening of this game
       // Where the board stands on RA. Strings are RA's own FormattedScore;
       // bestMs is a comparison value for tinting the clock, never displayed.
       "standing": { "best": "0:16.10", "rank": 445, "bestMs": 16100,

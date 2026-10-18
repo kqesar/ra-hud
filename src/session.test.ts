@@ -60,6 +60,7 @@ test("a fresh session starts with nothing inherited", () => {
     setIsEmpty: false,
     suppression: null,
     standingsDue: null,
+    placementDue: null,
   });
 });
 

@@ -437,6 +437,56 @@ export async function fetchUserGameLeaderboards(
   return parseOrThrow(userGameLeaderboardsSchema, body, "user game leaderboards");
 }
 
+/**
+ * Your rank among everyone who has played this game, and your score on it.
+ * RA answers an empty array, not an error, when you have no progress there.
+ */
+const userGameRankSchema = z.array(
+  z.object({ UserRank: numeric, TotalScore: numeric }).loose(),
+);
+
+export type UserGameRank = { rank: number | null; score: number | null };
+
+export async function fetchUserGameRank(
+  config: Config,
+  gameId: number,
+  signal?: AbortSignal,
+): Promise<UserGameRank | null> {
+  const url = new URL(`${API_BASE}/API_GetUserGameRankAndScore.php`);
+  url.searchParams.set("u", config.username);
+  url.searchParams.set("g", String(gameId));
+  url.searchParams.set("y", config.apiKey);
+  const [row] = parseOrThrow(userGameRankSchema, await getJson(url.toString(), signal), "user game rank");
+  return row ? { rank: row.UserRank ?? null, score: row.TotalScore ?? null } : null;
+}
+
+/**
+ * How many players earned exactly N achievements, for every N. Players with
+ * none are absent. `hardcore` counts hardcore unlocks only (`h=1`), which is
+ * the population a hardcore player is measured against.
+ */
+const distributionSchema = phpMap(numeric);
+
+export async function fetchAchievementDistribution(
+  config: Config,
+  gameId: number,
+  hardcore: boolean,
+  signal?: AbortSignal,
+): Promise<Map<number, number>> {
+  const url = new URL(`${API_BASE}/API_GetAchievementDistribution.php`);
+  url.searchParams.set("i", String(gameId));
+  url.searchParams.set("h", hardcore ? "1" : "0");
+  url.searchParams.set("f", "3");
+  url.searchParams.set("y", config.apiKey);
+  const body = parseOrThrow(distributionSchema, await getJson(url.toString(), signal), "achievement distribution");
+  const out = new Map<number, number>();
+  for (const [earned, players] of Object.entries(body)) {
+    const n = Number(earned);
+    if (Number.isInteger(n) && n > 0 && typeof players === "number") out.set(n, players);
+  }
+  return out;
+}
+
 export async function fetchGameProgression(
   config: Config,
   gameId: number,

@@ -31,11 +31,15 @@ Singleton {
    * on the row, and calling it a record would dress the first try of the evening
    * up as an achievement. The median needs two.
    */
-  function attemptNote(attempts, bestMs, medianMs) {
+  function attemptNote(attempts, bestMs, medianMs, bestAllMs) {
     if (!attempts || attempts < 2) return "";
     let line = attempts + " essais";
     if (bestMs !== null && bestMs !== undefined) line += " · record " + clock(bestMs);
     if (medianMs !== null && medianMs !== undefined) line += " · médiane " + clock(medianMs);
+    // An earlier evening was better than anything tonight: worth knowing while
+    // chasing it. Equal or absent says nothing the evening's record does not.
+    if (bestAllMs !== null && bestAllMs !== undefined && bestAllMs !== bestMs)
+      line += " · toutes soirées " + clock(bestAllMs);
     return line;
   }
 

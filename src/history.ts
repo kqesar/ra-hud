@@ -59,6 +59,12 @@ export type LeaderboardStats = {
   medianMs: number | null;
   /** Raw submitted values, oldest first, for the sparkline. */
   recent: number[];
+  /**
+   * Best submitted time on this board across every session of this game, this
+   * one included -- "best Moldorm 0:41, all evenings". Null off a timed board,
+   * or before the session knows which game it is.
+   */
+  bestAllMs: number | null;
 };
 
 export const NO_LEADERBOARD_STATS: LeaderboardStats = {
@@ -66,6 +72,15 @@ export const NO_LEADERBOARD_STATS: LeaderboardStats = {
   bestMs: null,
   medianMs: null,
   recent: [],
+  bestAllMs: null,
+};
+
+/** One game, across every sitting the log holds. See `History.gameTotals`. */
+export type GameTotals = {
+  /** Distinct calendar days with a session of this game, today's included. */
+  evenings: number;
+  /** Time in finished sessions of this game; the open one is the caller's to add. */
+  pastMs: number;
 };
 
 export type SessionStats = {
@@ -168,9 +183,15 @@ export class History {
     sessionTotals: StatementSync;
     sessionUnlocks: StatementSync;
     sessionBoards: StatementSync;
+    gameTotals: StatementSync;
+    bestAll: StatementSync;
   };
 
   private sessionId: number | null = null;
+  /** The RA game the open session is, once known; see `noteSessionGame`. */
+  private sessionGameId: number | null = null;
+  /** `gameTotals` changes only when a session opens, closes or learns its game. */
+  private totalsByGame: GameTotals | null = null;
   private sessionStartedAt = 0;
   /**
    * Aggregates are recomputed only when an attempt closes or an unlock lands,
@@ -252,6 +273,19 @@ export class History {
         `SELECT leaderboard_id FROM attempt WHERE session_id = ?
           GROUP BY leaderboard_id ORDER BY MIN(started_at)`,
       ),
+      // Days in local time: an evening that runs past midnight is still one
+      // evening to the player, but a session that *starts* the next day is not.
+      gameTotals: db.prepare(
+        `SELECT COUNT(DISTINCT date(started_at / 1000, 'unixepoch', 'localtime')) AS evenings,
+                COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN ended_at - started_at END), 0) AS past
+           FROM session WHERE game_id = ?`,
+      ),
+      bestAll: db.prepare(
+        `SELECT MIN(a.value_ms) AS low, MAX(a.value_ms) AS high
+           FROM attempt a JOIN session s ON s.id = a.session_id
+          WHERE s.game_id = ? AND a.leaderboard_id = ?
+            AND a.outcome = 'submitted' AND a.value_ms IS NOT NULL`,
+      ),
     };
 
     this.statements.endDangling.run();
@@ -289,8 +323,10 @@ export class History {
     );
     this.sessionId = Number(result.lastInsertRowid);
     this.sessionStartedAt = now;
+    this.sessionGameId = info.gameId;
     this.boardCache.clear();
     this.totalsCache = null;
+    this.totalsByGame = null;
   }
 
   /**
@@ -304,14 +340,36 @@ export class History {
   noteSessionGame(gameId: number): void {
     if (this.sessionId === null) return;
     this.statements.setSessionGame.run(gameId, this.sessionId);
+    this.sessionGameId = gameId;
+    this.totalsByGame = null;
+    this.boardCache.clear();
+  }
+
+  /**
+   * This game across every sitting: how many evenings, and how long in total.
+   *
+   * Memoised: it is read on every publish and only moves when a session opens,
+   * closes or is told its game. Null before the open session knows its game.
+   */
+  gameTotals(): GameTotals | null {
+    if (this.sessionId === null || this.sessionGameId === null) return null;
+    if (!this.totalsByGame) {
+      const row = this.statements.gameTotals.get(this.sessionGameId) as
+        | { evenings: number; past: number }
+        | undefined;
+      this.totalsByGame = { evenings: Number(row?.evenings ?? 0), pastMs: Number(row?.past ?? 0) };
+    }
+    return this.totalsByGame;
   }
 
   endSession(now = Date.now()): void {
     if (this.sessionId === null) return;
     this.statements.endSession.run(now, this.sessionId);
     this.sessionId = null;
+    this.sessionGameId = null;
     this.boardCache.clear();
     this.totalsCache = null;
+    this.totalsByGame = null;
   }
 
   /**
@@ -415,9 +473,18 @@ export class History {
       .map((row) => Number(row.value))
       .reverse();
 
+    const all =
+      this.sessionGameId === null
+        ? undefined
+        : (this.statements.bestAll.get(this.sessionGameId, leaderboardId) as
+            | { low: number | null; high: number | null }
+            | undefined);
+    const bestAll = lowerIsBetter ? all?.low : all?.high;
+
     const stats: LeaderboardStats = {
       attempts,
       bestMs: times.length === 0 ? null : (lowerIsBetter ? times[0]! : times.at(-1)!),
+      bestAllMs: bestAll === null || bestAll === undefined ? null : Number(bestAll),
       // One result is a reading, not a distribution: publishing it as a median
       // would put an authoritative-looking figure next to the run that produced
       // it and say nothing the figure itself did not already say.

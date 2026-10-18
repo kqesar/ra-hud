@@ -227,6 +227,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     logTap: true,
     latestCapture: null,
     recap: null,
+    onThisGame: null,
     ...overrides,
   };
 }
@@ -319,7 +320,7 @@ test("a running leaderboard clock does not republish on its own", () => {
     id: 65174, title: "Boss Rush Speedrun", description: "", format: "FRAMES",
     anchorAt: "2026-08-19T11:59:00.000Z", running: true, elapsedMs: 0,
     value: null, exact: false,
-    attempts: 1, bestMs: null, medianMs: null, recent: [], standing: null, newRecord: false,
+    attempts: 1, bestMs: null, medianMs: null, recent: [], bestAllMs: null, standing: null, newRecord: false,
   };
   strictEqual(
     liveFingerprint(hudState({ leaderboards: [leaderboard] })),
