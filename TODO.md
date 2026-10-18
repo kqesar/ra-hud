@@ -81,7 +81,11 @@ Order: foundations first, so every later contract change is checked.
   list is fetched on its own schedule. Tested for real on A Link to the Past:
   Low% 0/14 beside 74/109, 123 triggers in the same 4 spans, standings and
   placement unaffected. Schema 19. See `docs/subsets.md`.
-- [ ] **5. Hardcore followed live from the log** (#3).
+- [x] **5. Hardcore followed live from the log** (#3). Lines observed on a real
+  softcore launch, a switch on in Settings, a pause and a resume from the Quick
+  Menu; the log outranks retroarch.cfg while its verdict describes the content.
+  Verified end to end: `softcore (log)` against a hardcore config, then
+  HARDCORE within seconds of the switch. `hardcoreSource` gains `"log"`.
 - [ ] **6. Achievement of the week** (#4).
 - [ ] **7. French console legend** (#5) — "Beaten / Mastered" and the rest.
 - [ ] **8. Scenario harness** (#9) — `scripts/scenario.ts`, synthetic fixtures.

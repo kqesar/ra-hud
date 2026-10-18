@@ -82,7 +82,7 @@ than a tick of *wrong* ones.
   "subsets": [ { "gameId": 38565, "title": "Low%", "earned": 0, "total": 14,
                  "url": "https://retroachievements.org/game/38565" } ],
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
-  "hardcoreSource": "retroarch-config",   // | "unlock-heuristic"
+  "hardcoreSource": "log",    // | "retroarch-config" | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
                "rank": 153974, "rankTotal": 159036, "topPct": 96.82,
                "avatarUrl": "…", "url": "https://retroachievements.org/user/…" },

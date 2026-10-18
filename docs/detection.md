@@ -284,8 +284,29 @@ figure downstream keys off it:
 ### Where the mode comes from
 
 The web API never reports the mode of the *current session* — only per-mode
-counts of past unlocks. `cheevos_hardcore_mode_enable` in `retroarch.cfg` does,
-so the daemon reads it, probing the native, Flatpak and portable-AppImage layouts
+counts of past unlocks. Two local sources do, read in this order
+(`sessionMode` in `src/main.ts`):
+
+1. **RetroArch's log**, which rcheevos writes to at every change of mode
+   (`applyModeLines` in `src/retroarch-log.ts`). Observed on 1.22.2:
+
+   | Moment | Line |
+   | :-- | :-- |
+   | launch, setting off | `Hardcore disabled` |
+   | game load | `Load started, hardcore active` / `… hardcore not active` |
+   | game loaded | `Game 355 loaded, hardcore enabled` / `… hardcore disabled` |
+   | switched on mid-game (Settings, or *Resume* in the Quick Menu) | `Hardcore enabled, waiting for reset`, then the core resets |
+   | paused mid-game (Quick Menu > Achievements) | `Hardcore disabled` |
+
+   It follows a mid-session switch within a poll: verified end to end on
+   2026-10-18, a softcore launch read `softcore (log)` while `retroarch.cfg`
+   said hardcore, and switching it on in the menu turned the panel's badge to
+   HARDCORE within seconds. The log's mode is trusted only while its verdict
+   describes the content on screen, which keeps a log from the previous launch
+   (followed until the next path recheck) from speaking for this one; the
+   backlog is read when the tail attaches, like the verdict.
+2. **`cheevos_hardcore_mode_enable` in `retroarch.cfg`**, without the log tap.
+   The daemon reads it, probing the native, Flatpak and portable-AppImage layouts
 in that order (`RA_RETROARCH_CONFIG` overrides the probe). The read is cached on
 the file's mtime: the presence loop runs every two seconds forever, so the
 steady-state cost has to be a single `stat`, not a read and a regex.
@@ -294,11 +315,11 @@ When no config file is found, the state falls back to the old heuristic
 (`NumAchievedHardcore > 0`) and says so in `hardcoreSource`, so a wrong-looking
 panel can be diagnosed from the state file alone.
 
-Two caveats, both inherent to the source:
+Two caveats of the config file, the reason it comes second:
 
 - RetroArch keeps the toggle in memory and writes the file on exit (subject to
-  `config_save_on_exit`). Flipping the mode mid-session is picked up at the next
-  launch, not immediately.
+  `config_save_on_exit`). Without the log tap, flipping the mode mid-session is
+  picked up at the next launch, not immediately.
 - The file is read for exactly one key. It also holds `cheevos_token`, an
   account credential — it must never be logged or echoed.
 

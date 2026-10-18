@@ -240,10 +240,11 @@ export async function getStatus(port: number): Promise<RetroArchStatus> {
  * freshly started hardcore run softcore until its first unlock, and with it the
  * whole panel: rarity figures, the progress bar, the points line.
  *
- * `cheevos_hardcore_mode_enable` in retroarch.cfg is the authoritative answer.
- * Caveat worth knowing: RetroArch keeps the toggle in memory and only writes the
- * file on exit (with `config_save_on_exit`), so flipping the mode mid-session is
- * picked up at the next launch, not immediately.
+ * `cheevos_hardcore_mode_enable` in retroarch.cfg answers it without the log
+ * tap. Caveat worth knowing: RetroArch keeps the toggle in memory and only
+ * writes the file on exit (with `config_save_on_exit`), so flipping the mode
+ * mid-session is picked up at the next launch. With the log tap, the log's own
+ * mode lines come first (`applyModeLines`, `sessionMode` in main.ts).
  */
 const HARDCORE_KEY = "cheevos_hardcore_mode_enable";
 

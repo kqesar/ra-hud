@@ -138,10 +138,11 @@ minutes instead of two seconds. `RA_RP_FRESHNESS_MS` tunes that trade-off.
   comes only from RetroArch's log; without it the core set runs alone. A
   subset's leaderboards get no standings, and a newly created subset shows up
   within a week. See [subsets](subsets.md#limits).
-- **Hardcore lags a mid-session toggle.** The mode comes from `retroarch.cfg`,
-  which RetroArch only rewrites on exit; see *Hardcore vs softcore*. Without a
-  readable config the daemon falls back to inferring it from unlock counts, which
-  calls a freshly started hardcore run softcore until its first unlock.
+- **Without the log tap, hardcore lags a mid-session toggle.** The log follows
+  it within a poll; `retroarch.cfg`, the fallback, is rewritten only on exit.
+  See *Hardcore vs softcore*. Without either, the daemon infers the mode from
+  unlock counts, which calls a freshly started hardcore run softcore until its
+  first unlock.
 - **Library breakdown is capped at 500 games.** `API_GetUserCompletionProgress`
   is paginated and only the first page is fetched; beyond that the per-console
   counts would under-report. Deliberate: this is a HUD, not a library browser.

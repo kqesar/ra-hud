@@ -426,3 +426,62 @@ test("a line still being written at attach is read whole on the next poll", asyn
 
   await rm(join(path, ".."), { recursive: true, force: true });
 });
+
+// ---------------------------------------------------------------------------
+// The session's mode, from the lines observed on 2026-10-18 (see applyModeLines)
+// ---------------------------------------------------------------------------
+
+import { applyModeLines } from "./retroarch-log.ts";
+
+const SOFTCORE_LOAD = [
+  "[INFO] [RCHEEVOS] Hardcore disabled",
+  "[INFO] [RCHEEVOS] Unofficial disabled",
+  "[INFO] [RCHEEVOS] Load started, hardcore not active",
+  '[INFO] [RCHEEVOS] Identified game: 355 "The Legend of Zelda: A Link to the Past" (608c22b8ff930c62dc2de54bcd6eba72)',
+  "[INFO] [RCHEEVOS] Game 355 loaded, hardcore disabled",
+  "[INFO] [RCHEEVOS] Set 368: 35/109 achievements active, 16 leaderboards",
+].join("\n");
+
+test("a softcore launch reads softcore, a hardcore one hardcore", () => {
+  strictEqual(applyModeLines(null, SOFTCORE_LOAD), false);
+  strictEqual(applyModeLines(null, CART_SESSION), true);
+});
+
+test("switching hardcore on mid-game reads hardcore at once", () => {
+  const on = [
+    "[INFO] Mode Hardcore activé pour les succès, la sauvegarde instantanée et le rembobinage ont été désactivés.",
+    "[INFO] [RCHEEVOS] Hardcore enabled, waiting for reset",
+    "[INFO] [Core] Réinitialisation.",
+    "[INFO] [RCHEEVOS] Resetting runtime",
+  ].join("\n");
+  strictEqual(applyModeLines(false, on), true);
+});
+
+test("pausing hardcore from the Quick Menu reads softcore", () => {
+  strictEqual(applyModeLines(true, "[INFO] [RCHEEVOS] Hardcore disabled"), false);
+});
+
+test("lines that say nothing about the mode keep it, and other subsystems are ignored", () => {
+  strictEqual(applyModeLines(true, "[INFO] [RCHEEVOS] Set 368: 35/109 achievements active"), true);
+  strictEqual(applyModeLines(null, "[INFO] [Core] Hardcore disabled"), null);
+  strictEqual(applyModeLines(false, "[INFO] [RCHEEVOS] Unloading game 355"), false, "the setting outlives the content");
+});
+
+test("an unknown ROM ends in softcore, as rcheevos runs it", () => {
+  strictEqual(applyModeLines(null, RANDO_SESSION), false);
+});
+
+test("the tail follows the mode, from the backlog on and through a switch", async () => {
+  const path = await scratchLog(); // opens with "Load started, hardcore active"
+  const tail = createLogTail();
+  await tail.poll(path);
+  strictEqual(tail.hardcore(), true, "read from the file's backlog when attaching");
+
+  await appendFile(path, "[INFO] [RCHEEVOS] Hardcore disabled\n");
+  await tail.poll(path);
+  strictEqual(tail.hardcore(), false);
+
+  await tail.poll(null);
+  strictEqual(tail.hardcore(), null, "detached: a new launch says nothing yet");
+  await rm(join(path, ".."), { recursive: true, force: true });
+});

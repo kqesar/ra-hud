@@ -265,6 +265,39 @@ function nextVerdict(verdict: RcheevosVerdict, line: string): RcheevosVerdict {
 }
 
 /**
+ * The session's mode, as rcheevos logs it. Observed in RetroArch 1.22.2
+ * (snes9x, A Link to the Past, 2026-10-18), with the setting off at launch, then
+ * switched on in Settings > Achievements, then paused and resumed from the Quick
+ * Menu's achievement list:
+ *
+ *   Hardcore disabled                          the setting, read at launch
+ *   Load started, hardcore not active          | hardcore active
+ *   Game 355 loaded, hardcore disabled         | hardcore enabled
+ *   Hardcore enabled, waiting for reset        switched on mid-game: the core resets
+ *   Hardcore disabled                          paused mid-game
+ *
+ * Unlike retroarch.cfg, which RetroArch rewrites only on exit, these follow a
+ * mid-session switch within a poll. An unknown ROM logs "pausing hardcore" then
+ * "Hardcore disabled", which is right: nothing can be earned on it.
+ */
+const HARDCORE_OFF = /\bLoad started, hardcore not active\b|\bloaded, hardcore disabled\b|\bHardcore disabled\b/;
+const HARDCORE_ON = /\bLoad started, hardcore active\b|\bloaded, hardcore enabled\b|\bHardcore enabled\b/;
+
+/**
+ * Fold a block of complete log lines into the mode: true for hardcore, false for
+ * softcore, `mode` unchanged when no line says -- null until one does.
+ */
+export function applyModeLines(mode: boolean | null, chunk: string): boolean | null {
+  for (const line of chunk.split("\n")) {
+    if (!line.includes("[RCHEEVOS]")) continue;
+    // Off first: "hardcore not active" also reads "hardcore ... active".
+    if (HARDCORE_OFF.test(line)) mode = false;
+    else if (HARDCORE_ON.test(line)) mode = true;
+  }
+  return mode;
+}
+
+/**
  * Fold a block of complete log lines into the verdict.
  *
  * Pure, like the parsers above, and for the same reason: it is the part a
@@ -358,6 +391,8 @@ export type LogTail = {
   poll(path: string | null): Promise<LogEvents>;
   /** rcheevos' latest verdict on the loaded content, as of the last poll. */
   verdict(): RcheevosVerdict;
+  /** The mode rcheevos last logged for this RetroArch run, or null. See `applyModeLines`. */
+  hardcore(): boolean | null;
 };
 
 const NO_EVENTS: LogEvents = { unlocks: [], leaderboards: [] };
@@ -365,19 +400,19 @@ const NO_EVENTS: LogEvents = { unlocks: [], leaderboards: [] };
 const NEWLINE = 0x0a;
 
 /**
- * The verdict already written to a file the tail is only now attaching to, and
- * where the complete lines end.
+ * The verdict and mode already written to a file the tail is only now
+ * attaching to, and where the complete lines end.
  *
- * Only the verdict is taken from this backlog -- unlocks in it are history and
+ * Only state is taken from this backlog -- unlocks in it are history and
  * must not be replayed. It cannot be skipped like they are, though: rcheevos
  * settles a ROM a second or two after it loads, and the daemon attaches to a
  * new timestamped log about as late (2.1 s in the session that motivated this),
  * so starting at the end routinely missed the one line that mattered.
  */
-async function readBacklogVerdict(
+async function readBacklogState(
   path: string,
   size: number,
-): Promise<{ verdict: RcheevosVerdict; end: number }> {
+): Promise<{ verdict: RcheevosVerdict; hardcore: boolean | null; end: number }> {
   const start = Math.max(0, size - MAX_CHUNK);
   const buffer = Buffer.allocUnsafe(size - start);
   let handle;
@@ -385,7 +420,7 @@ async function readBacklogVerdict(
     handle = await open(path, "r");
     await handle.read(buffer, 0, buffer.length, start);
   } catch {
-    return { verdict: UNKNOWN_VERDICT, end: size };
+    return { verdict: UNKNOWN_VERDICT, hardcore: null, end: size };
   } finally {
     await handle?.close().catch(() => {});
   }
@@ -393,10 +428,14 @@ async function readBacklogVerdict(
   // Whole lines only: a window starting mid-file opens on a fragment, and a
   // line still being written is left for the next poll to read in one piece.
   const last = buffer.lastIndexOf(NEWLINE);
-  if (last === -1) return { verdict: UNKNOWN_VERDICT, end: size };
+  if (last === -1) return { verdict: UNKNOWN_VERDICT, hardcore: null, end: size };
   const first = start > 0 ? buffer.indexOf(NEWLINE) + 1 : 0;
   const text = first <= last ? buffer.subarray(first, last).toString("utf8") : "";
-  return { verdict: applyGameLines(UNKNOWN_VERDICT, text), end: start + last + 1 };
+  return {
+    verdict: applyGameLines(UNKNOWN_VERDICT, text),
+    hardcore: applyModeLines(null, text),
+    end: start + last + 1,
+  };
 }
 
 export function createLogTail(): LogTail {
@@ -406,22 +445,27 @@ export function createLogTail(): LogTail {
   let carry = "";
   let decoder = new StringDecoder("utf8");
   let verdict: RcheevosVerdict = UNKNOWN_VERDICT;
+  // Per RetroArch run, like the verdict: a new file is a new launch.
+  let hardcore: boolean | null = null;
 
   function rewind(): void {
     offset = 0;
     carry = "";
     decoder = new StringDecoder("utf8");
     verdict = UNKNOWN_VERDICT;
+    hardcore = null;
   }
 
   return {
     verdict: () => verdict,
+    hardcore: () => hardcore,
 
     async poll(path: string | null): Promise<LogEvents> {
       if (!path) {
         current = null;
         offset = -1;
         verdict = UNKNOWN_VERDICT;
+        hardcore = null;
         return NO_EVENTS;
       }
 
@@ -432,6 +476,7 @@ export function createLogTail(): LogTail {
         carry = "";
         decoder = new StringDecoder("utf8");
         verdict = UNKNOWN_VERDICT;
+        hardcore = null;
       }
 
       let size: number;
@@ -444,6 +489,7 @@ export function createLogTail(): LogTail {
         // Not created yet, or removed. Re-attach from scratch when it returns.
         offset = -1;
         verdict = UNKNOWN_VERDICT;
+        hardcore = null;
         return NO_EVENTS;
       }
 
@@ -451,10 +497,11 @@ export function createLogTail(): LogTail {
       // already happened would resurrect old unlocks as if they were fresh. The
       // verdict is the exception -- it is state, not an event.
       if (offset < 0) {
-        const backlog = await readBacklogVerdict(path, size);
+        const backlog = await readBacklogState(path, size);
         offset = backlog.end;
         ino = inode;
         verdict = backlog.verdict;
+        hardcore = backlog.hardcore;
         return NO_EVENTS;
       }
 
@@ -493,6 +540,7 @@ export function createLogTail(): LogTail {
       if (carry.length > MAX_CARRY) carry = "";
       const lines = text.slice(0, lastBreak);
       verdict = applyGameLines(verdict, lines);
+      hardcore = applyModeLines(hardcore, lines);
       return parseRcheevosEvents(lines);
     },
   };

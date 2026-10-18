@@ -216,8 +216,8 @@ let connectCredentials: { username: string; token: string } | null = null;
  */
 let lastPausedState = false;
 /**
- * Hardcore per retroarch.cfg, or null when the file could not be read -- the
- * signal `toHudState` needs to decide whether to fall back to the heuristic.
+ * Hardcore per retroarch.cfg, or null when the file could not be read. The log
+ * outranks it while it describes the content on screen; see `sessionMode`.
  */
 let hardcoreMode: boolean | null = null;
 let running = true;
@@ -306,7 +306,29 @@ function richPresenceLooksLive(summary: UserSummary | null): boolean {
   return Date.now() - at.getTime() <= config.richPresenceFreshnessMs;
 }
 
+/**
+ * The session's mode, and where it was read: RetroArch's log while its verdict
+ * describes the content on screen -- it follows a mid-session switch within a
+ * poll -- else retroarch.cfg, which RetroArch rewrites only on exit. The verdict
+ * check is what keeps a log from the previous launch, still followed for up to
+ * a path recheck, from speaking for this one. Null when neither says.
+ */
+function sessionMode(): { hardcore: boolean | null; source: "log" | "retroarch-config" } {
+  const fromLog = logTail.hardcore();
+  const verdict = logTail.verdict();
+  if (
+    fromLog !== null &&
+    lastStatus.kind === "playing" &&
+    verdict.kind !== "unknown" &&
+    verdictMatchesContent(verdict, lastStatus.game)
+  ) {
+    return { hardcore: fromLog, source: "log" };
+  }
+  return { hardcore: hardcoreMode, source: "retroarch-config" };
+}
+
 function emptyState(retroarchRunning: boolean): HudState {
+  const mode = sessionMode();
   return {
     schemaVersion: SCHEMA_VERSION,
     updatedAt: new Date().toISOString(),
@@ -317,8 +339,8 @@ function emptyState(retroarchRunning: boolean): HudState {
     syncing: false,
     suppressed: null,
     stale: false,
-    hardcore: hardcoreMode ?? false,
-    hardcoreSource: hardcoreMode === null ? "unlock-heuristic" : "retroarch-config",
+    hardcore: mode.hardcore ?? false,
+    hardcoreSource: mode.hardcore === null ? "unlock-heuristic" : mode.source,
     profile: {
       user: config.username,
       totalPoints: 0,
@@ -565,6 +587,7 @@ function buildState(status: RetroArchStatus): HudState {
     contentLoaded,
   });
 
+  const mode = sessionMode();
   const fromSummary = toHudState(lastSummary, config, {
     retroarchRunning: true,
     contentLoaded,
@@ -581,7 +604,8 @@ function buildState(status: RetroArchStatus): HudState {
           }
         : null,
     syncing,
-    hardcore: hardcoreMode,
+    hardcore: mode.hardcore,
+    hardcoreSource: mode.source,
   });
   const state = payload
     ? withGameFromProgress(fromSummary, payload, lastAchievements, config.recentCount)
@@ -749,11 +773,11 @@ async function drainLogTail(): Promise<void> {
     if (known.unlocked) continue;
     if (pendingUnlocks.some((p) => p.id === event.achievementId)) continue;
 
-    pendingUnlocks.push(pendingUnlockFrom(known, hardcoreMode ?? false, new Date()));
+    pendingUnlocks.push(pendingUnlockFrom(known, sessionMode().hardcore ?? false, new Date()));
     history?.recordUnlock({
       achievementId: known.id,
       points: known.points,
-      hardcore: hardcoreMode ?? false,
+      hardcore: sessionMode().hardcore ?? false,
     });
     log(`local unlock: ${known.title} (#${known.id}, ${known.points} pts${known.set ? `, ${known.set}` : ""})`);
     // A subset unlock is confirmed on the subset's own list; refetching the core
@@ -1064,7 +1088,7 @@ async function refreshSubset(gameId: number, signal: AbortSignal): Promise<void>
  * `buildState` concludes so the radar never quotes the other population.
  */
 function effectiveHardcore(): boolean {
-  return hardcoreMode ?? (lastCounters?.NumAchievedHardcore ?? 0) > 0;
+  return sessionMode().hardcore ?? (lastCounters?.NumAchievedHardcore ?? 0) > 0;
 }
 
 /**

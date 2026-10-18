@@ -297,8 +297,12 @@ export type HudState = {
    * the achievement list needs it even when the summary carries no award entry.
    */
   hardcore: boolean;
-  /** How `hardcore` was determined, for debugging. */
-  hardcoreSource: "retroarch-config" | "unlock-heuristic";
+  /**
+   * How `hardcore` was determined: RetroArch's log (follows a mid-session
+   * switch), retroarch.cfg (rewritten only on exit), or the unlock counts when
+   * neither answers.
+   */
+  hardcoreSource: "log" | "retroarch-config" | "unlock-heuristic";
   profile: {
     user: string;
     totalPoints: number;
@@ -673,7 +677,9 @@ export function toHudState(
     detection: HudState["detection"];
     session: HudState["session"];
     syncing: boolean;
+    /** The session's mode, null when neither the log nor retroarch.cfg says. */
     hardcore: boolean | null;
+    hardcoreSource: "log" | "retroarch-config";
   },
 ): HudState {
   const gameId = summary.LastGameID;
@@ -709,9 +715,9 @@ export function toHudState(
     // Decided in main.ts, from signals the RA payload does not carry.
     suppressed: null,
     stale: false,
-    // Only fall back to the unlock heuristic when retroarch.cfg had no answer.
+    // Only fall back to the unlock heuristic when neither source had an answer.
     hardcore: presence.hardcore ?? (awarded?.NumAchievedHardcore ?? 0) > 0,
-    hardcoreSource: presence.hardcore === null ? "unlock-heuristic" : "retroarch-config",
+    hardcoreSource: presence.hardcore === null ? "unlock-heuristic" : presence.hardcoreSource,
     profile: {
       user: summary.User ?? config.username,
       totalPoints: summary.TotalPoints ?? 0,
@@ -825,7 +831,7 @@ export function withGameFromProgress(
         hardcore: a.hardcore,
       })),
     // The no-session-yet unlock heuristic would read the previous game's counts.
-    hardcore: state.hardcoreSource === "retroarch-config" ? state.hardcore : hardcore.length > 0,
+    hardcore: state.hardcoreSource !== "unlock-heuristic" ? state.hardcore : hardcore.length > 0,
   };
 }
 
