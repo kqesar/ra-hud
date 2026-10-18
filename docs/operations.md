@@ -209,10 +209,18 @@ minutes instead of two seconds. `RA_RP_FRESHNESS_MS` tunes that trade-off.
 - **Locked badge art**: RA serves the unlocked badge through this endpoint, so
   locked achievements reuse it at reduced opacity rather than showing the true
   greyed-out artwork.
-- **Memory**: measured, not estimated — the daemon sits at ~129 MB with a game's
-  definitions compiled (~63 MB idle) and the Quickshell panel at ~119-134 MB
-  (Qt6 plus decoded badge images), so roughly 250 MB together. That is fine on a desktop; it would not be on the 2 GB VPS
-  envelope used elsewhere in these projects.
+- **Memory**: measured, not estimated — and measured as *private* memory, because
+  RSS misleads here. Re-measured 2026-10-18 (NVIDIA driver, Quickshell 0.3.2,
+  Qt 6.12): the panel shows **~340–390 MB RSS but ~96 MB private anonymous**;
+  the rest is shared libraries mapped into every GL process, chiefly NVIDIA's
+  shader compiler (`libnvidia-gpucomp`, ~70 MB), `libnvidia-eglcore`, LLVM and
+  Mesa. The daemon: ~148 MB RSS, ~56 MB private, the rest Node's own binary and
+  libraries. The dashboard adds ~40 MB while open and keeps ~27 MB of Qt caches
+  after its first close, flat across further cycles — no leak. A long session
+  of QML hot reloads does accumulate (388 MB RSS after a day of them), a
+  development artefact a panel restart clears. Fine on a desktop; it would not
+  be on the 2 GB VPS envelope used elsewhere in these projects. Measure with
+  `grep -E '^(Rss|Pss|Anonymous)' /proc/<pid>/smaps_rollup`, not RSS alone.
 - **CPU**: **0.20 % of one core measured over 40 s idle** with RetroArch closed,
   unchanged by the live layer — every RAM read is gated on a game being loaded
   and unpaused, so an idle daemon does none. With RetroArch closed the presence
