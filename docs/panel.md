@@ -260,6 +260,15 @@ closed the dashboard. It is also an entry in the application menu, under Games.
 To change the keys: System Settings > Keyboard > Shortcuts > *ra-hud — tableau
 de bord*. This is desktop configuration, outside the repository.
 
+Changing the launcher's `Exec` is not picked up by a cache rebuild alone: the
+shortcut daemon, inside KWin, keeps the launcher it registered in memory, and
+went on running the old command -- `No running instances for
+".../Projets/ra-hud/shell/shell.qml"` in the user journal -- after the panel
+moved to the deployed release (2026-10-18). Removing the file, running
+`kbuildsycoca6`, putting it back and running it again re-registers the
+component with the new command. The `Exec` now names `current`, which never
+changes, so this was needed once.
+
 An `IpcHandler` added to a running panel is not registered by a hot reload:
 restart `ra-hud-panel.service` once after pulling it in (observed with
 Quickshell 0.3.2). Opening and closing it mid-game moves neither the bars nor

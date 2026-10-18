@@ -92,5 +92,9 @@ RetroAchievements budget, so stop the service for long sessions of daemon work.
 `qs` keeps the configuration path exactly as given, symlinks included
 (verified: `qs ipc -p …/current/shell/shell.qml` reaches a panel started with
 that path; the release's own path does not). The KDE launcher therefore names
-`current` and survives every deploy. See *The KDE shortcut* in
-[panel](panel.md).
+`current` and survives every deploy; switching it from the working tree needed
+the launcher re-registered once, see *The KDE shortcut* in [panel](panel.md).
+
+Verified on the real machine, 2026-10-18: a deploy, a second deploy, a
+rollback to the first, a redeploy -- the services up after each, `pnpm checkup`
+green ("deployed release — 68e2453"), the shortcut opening the dashboard.
