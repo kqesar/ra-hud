@@ -1174,8 +1174,24 @@ async function main(): Promise<void> {
       `state=${config.statePath} live=${config.livePath}`,
   );
 
+  // One failing tick must not take the daemon down: systemd would restart it
+  // ten seconds later and cut the session log in two. Every job re-derives its
+  // state on its own cadence, so the next tick is a clean retry. The same error
+  // repeating four times a second is logged once a minute, not each time.
+  let lastTickError = "";
+  let lastTickErrorAt = 0;
   while (running) {
-    await tick(controller.signal);
+    try {
+      await tick(controller.signal);
+    } catch (error) {
+      const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      const now = Date.now();
+      if (message !== lastTickError || now - lastTickErrorAt >= 60_000) {
+        log(`tick failed: ${message}`);
+        lastTickError = message;
+        lastTickErrorAt = now;
+      }
+    }
     if (!running) break;
     await sleep(LOOP_MS, controller.signal);
   }

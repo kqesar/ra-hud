@@ -103,7 +103,8 @@ systemctl --user enable --now ra-hud.service ra-hud-panel.service
 ```
 
 Re-run `./scripts/install-service.sh` after upgrading Node **and after any pull
-that touches `systemd/*.service.in`**. The units are sandboxed with
+that touches `systemd/*.service.in`**. It takes Node from `.nvmrc`, looked up in
+nvm's install tree, so it installs the same Node from any directory or shell. The units are sandboxed with
 `ProtectHome=read-only` and an explicit `ReadWritePaths`, so a stale installed
 unit does not fail loudly — it silently denies the daemon a directory it expects
 to write, such as its on-disk caches.

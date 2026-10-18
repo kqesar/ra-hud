@@ -10,7 +10,26 @@ PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ra-hud/env"
 
-NODE="$(command -v node)"
+# The Node .nvmrc pins, looked up in nvm's install tree, so the unit gets the
+# same Node whichever directory or shell this runs from. Taking `node` off PATH
+# alone froze whatever version the calling shell happened to have active.
+resolve_node() {
+  local spec dir match
+  spec="$(tr -d '[:space:]' < "$PROJECT/.nvmrc" 2>/dev/null || true)"
+  spec="${spec#v}"
+  dir="${NVM_DIR:-$HOME/.nvm}/versions/node"
+  if [[ -n "$spec" && -d "$dir" ]]; then
+    match="$(ls -1 "$dir" | grep -E "^v${spec//./\\.}(\.|$)" | sort -V | tail -n 1 || true)"
+    if [[ -n "$match" && -x "$dir/$match/bin/node" ]]; then
+      echo "$dir/$match/bin/node"
+      return
+    fi
+    echo "Warning: .nvmrc asks for Node $spec, which nvm has not installed; using node from PATH." >&2
+  fi
+  command -v node
+}
+
+NODE="$(resolve_node)"
 QS="$(command -v qs)"
 
 [[ -x "$NODE" ]] || { echo "node not found in PATH" >&2; exit 1; }

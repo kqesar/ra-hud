@@ -167,7 +167,12 @@ three probes is chosen accordingly, cheapest first:
    whenever `network_cmd_enable` is on, so an unbound port answers "not running"
    for free, and no socket is created at all.
 2. **`GET_STATUS` over UDP**, only when the port is bound. Bound but silent means
-   RetroArch is there but busy or still starting: `unknown`, not `absent`.
+   RetroArch is there but busy, starting up or shutting down. If it answered
+   within the last 10 s, the silence keeps meaning that last answer
+   (`statusDuringSilence`); otherwise it is `unknown`, never `absent`. Reading a
+   shutdown's two silent seconds as `unknown` used to drop the daemon onto the
+   rich presence heuristic and flash the "syncing" placeholder just as the game
+   closed; reading a busy load as `absent` would end the session mid-game.
 3. **A full `/proc` scan**, at most every 15 s. The only case this catches is
    RetroArch running with the command interface *off*, so it does not need to be
    frequent — and it is by far the most expensive of the three.
@@ -1337,6 +1342,15 @@ abstract-namespace UNIX socket: no filesystem presence, so it cannot be left
 stale by `kill -9`, and the kernel releases it the instant the process dies. A
 second instance exits immediately with a clear message.
 
+## A failing tick is logged, not fatal
+
+An exception escaping one 250 ms tick is caught in the main loop, logged with
+its stack, and the next tick runs as usual. Letting it through would have
+systemd restart the daemon ten seconds later — a blank panel meanwhile, and the
+session log cut in two. Retrying is safe because every job re-derives what it
+needs on its own cadence. The same error repeating is logged once a minute, so a
+persistent fault cannot fill the journal at four lines a second.
+
 ## Components
 
 | File | Responsibility |
@@ -1855,6 +1869,11 @@ sudo firewall-cmd --permanent --add-rich-rule=\
 sudo firewall-cmd --reload
 ```
 
+On the machine this was built on, none of that is needed: `ufw` is active with
+a default **deny (incoming)** policy and allows only KDE Connect, which already
+keeps 55355 off the network (`sudo ufw status verbose`, checked 2026-10-18). The
+`firewall-cmd` recipe above is for systems running firewalld instead.
+
 If you would rather not open the port at all, leave `network_cmd_enable` off and
 accept the slower rich-presence fallback: menu/game detection then reacts in
 minutes instead of two seconds. `RA_RP_FRESHNESS_MS` tunes that trade-off.
@@ -2067,7 +2086,8 @@ sudo pacman -S --needed quickshell
 # RetroArch: set network_cmd_enable = "true" (see the security note above)
 
 # install / re-install the systemd --user units (re-run after a Node upgrade:
-# the node path comes from nvm and carries the version number)
+# the node path comes from nvm and carries the version number; the version is
+# the one .nvmrc pins, whatever node the calling shell has active)
 ./scripts/install-service.sh
 systemctl --user enable --now ra-hud.service ra-hud-panel.service
 

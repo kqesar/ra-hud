@@ -176,16 +176,44 @@ async function isCommandPortBound(port: number): Promise<boolean> {
 const PROC_RECHECK_MS = 15_000;
 let lastProcCheck = 0;
 
+/**
+ * How long a silent command interface keeps meaning what it last said.
+ *
+ * RetroArch stops answering for a couple of seconds while it shuts down, port
+ * still bound, and while its main loop is busy -- loading a large ROM, say.
+ * Reading that silence as `unknown` dropped the daemon onto the rich presence
+ * heuristic, which on a fresh ping flashed the "syncing" placeholder just as
+ * the game closed. Reading it as `absent` would be worse: a busy moment would
+ * end the session and start a new one. Holding the last answer is right for
+ * both, as long as the silence is short.
+ */
+export const SILENCE_GRACE_MS = 10_000;
+
+export type LastAnswer = { status: RetroArchStatus; at: number };
+
+/** What a bound but silent command interface means, given what it last said. */
+export function statusDuringSilence(last: LastAnswer | null, now: number): RetroArchStatus {
+  if (last && now - last.at <= SILENCE_GRACE_MS) return last.status;
+  return { kind: "unknown" };
+}
+
+let lastAnswer: LastAnswer | null = null;
+
 export async function getStatus(port: number): Promise<RetroArchStatus> {
   // Cheapest question first: is the port even bound? When it is not, there is
   // no point creating a socket only to wait out the timeout.
   if (await isCommandPortBound(port)) {
     const answer = await queryCommandInterface(port);
-    if (answer) return answer;
-    // Bound but not answering: RetroArch is there, just busy or starting up.
-    return { kind: "unknown" };
+    if (answer) {
+      lastAnswer = { status: answer, at: Date.now() };
+      return answer;
+    }
+    // Bound but not answering: RetroArch is there, busy or on its way out.
+    return statusDuringSilence(lastAnswer, Date.now());
   }
 
+  // Unbound: whatever RetroArch last said belonged to a run that has ended.
+  lastAnswer = null;
   if (Date.now() - lastProcCheck < PROC_RECHECK_MS) return { kind: "absent" };
 
   lastProcCheck = Date.now();
