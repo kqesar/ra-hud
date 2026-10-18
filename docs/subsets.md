@@ -51,8 +51,8 @@ sequenceDiagram
 
 - **The live layer compiles every set together** (`compile` in `src/live.ts`):
   a subset's counters, radar rows and places are drawn like the core's.
-- **The list is the core's rows, then each subset's** (`allAchievements` in
-  `src/main.ts`). A subset row carries `set: "Low%"`, and its display order starts
+- **The list is the core's rows, then each subset's** (`GameData.all` in
+  `src/game-data.ts`). A subset row carries `set: "Low%"`, and its display order starts
   at 100 000 times the subset's rank, so RA's order shows the core set first. RA
   leaves a subset's own display orders at 0 more often than not (all fourteen on
   Low%); ids, which follow creation order, break the tie.

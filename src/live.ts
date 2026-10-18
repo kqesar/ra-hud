@@ -212,7 +212,7 @@ export class LiveLayer {
   private codeNotes = new Map<number, string>();
   private leaderboards = new Map<number, CompiledLeaderboard>();
   /**
-   * Standings from RA, keyed by board. Filled by `main.ts` on a game load and
+   * Standings from RA, keyed by board. Filled from `src/api-tasks.ts` on a game load and
    * after a submission -- they move on other players' schedules, so polling them
    * would be spending requests to watch paint dry.
    */

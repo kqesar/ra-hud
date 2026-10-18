@@ -72,7 +72,10 @@ Order: data safety, then the test net, then the refactor, then features.
   daemon against a fake RA and a fake RetroArch, one evening in six steps, ~10 s.
   Needed `RA_SERVER` (https or loopback http only) and a lock keyed on the
   state path. A mutation of the subset-refetch rule made it fail, as it should.
-- [ ] **4. Split main.ts** (#5).
+- [x] **4. Split main.ts** (#5). 1 500 → 819 lines, in three committed steps:
+  `GameData` (per-game state, one method per reset), `build-state.ts` (the
+  assembly from explicit inputs, now unit-tested), `api-tasks.ts` (every RA
+  call). Behaviour unchanged: unit and e2e suites green at each step.
 - [ ] **5. Beaten / mastered** (#2).
 - [ ] **6. "Last time"** (#1).
 - [ ] **7. Overview across games** (#3).

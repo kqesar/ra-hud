@@ -769,7 +769,7 @@ export function toHudState(
           iconUrl: mediaUrl(game.ImageIcon) ?? null,
           richPresence: summary.RichPresenceMsg ?? "",
           richPresenceAt: summary.RichPresenceMsgDate ?? null,
-          // Overridden in main.ts when the local evaluator has a fresher answer.
+          // Overridden in src/build-state.ts when the local evaluator has a fresher answer.
           richPresenceSource: "server",
           url: (game.ID ?? gameId) ? gamePageUrl((game.ID ?? gameId)!) : null,
         }

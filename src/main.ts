@@ -2,24 +2,6 @@ import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.ts";
-import {
-  fetchCompletionProgress,
-  fetchConsoleIcons,
-  fetchGameLeaderboards,
-  fetchGameProgress,
-  fetchGameProgression,
-  fetchUserGameLeaderboards,
-  fetchAchievementDistribution,
-  fetchAchievementOfTheWeek,
-  fetchUserProgress,
-  fetchUserGameRank,
-  fetchUserSummary,
-  parseRaDate,
-  RaApiError,
-  type GameProgress,
-  type UserSummary,
-} from "./ra-api.ts";
-import { readCachedProgression, writeCachedProgression } from "./missables.ts";
 import { acquireSingleInstanceLock } from "./lock.ts";
 import {
   getStatus,
@@ -29,22 +11,20 @@ import {
 } from "./retroarch.ts";
 import { createLogTail, resolveLogPath, verdictMatchesContent } from "./retroarch-log.ts";
 import { LiveLayer } from "./live.ts";
-import { mergeStandings } from "./leaderboards.ts";
 import { History } from "./history.ts";
 import { caughtUpGameId, newSession, type Session } from "./session.ts";
-import { runOwed, type OwedContext, type OwedJob } from "./owed.ts";
-import { GameData, PENDING_TTL_MS, type Placement } from "./game-data.ts";
-import { buildState, hiddenState, suppressedState, type StateInputs } from "./build-state.ts";
+import { runOwed } from "./owed.ts";
+import { GameData, PENDING_TTL_MS } from "./game-data.ts";
+import {
+  buildState,
+  hiddenState,
+  suppressedState,
+  type StateInputs,
+} from "./build-state.ts";
+import { ApiTasks, PLACEMENT_DELAY_MS, STANDINGS_DELAY_MS } from "./api-tasks.ts";
 import { BACKUP_CHECK_MS, backupIfDue } from "./backup.ts";
-import { readCachedWeekly, toHudWeekly, weeklyDueAt, writeCachedWeekly } from "./weekly.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
-import {
-  ApiSchedule,
-  CONSOLE_ICONS_POLL_MS,
-  CONSOLES_POLL_MS,
-  THROTTLED_BACKOFF_MS,
-} from "./api-schedule.ts";
 import { IDENTIFY_GRACE_MS, suppressionFor, type Suppression } from "./suppression.ts";
 import { openMediaCache, type MediaCache } from "./media-cache.ts";
 import {
@@ -52,14 +32,10 @@ import {
   mediaUrlsOf,
   pendingUnlockFrom,
   slowFingerprint,
-  toHudAchievements,
-  toHudConsoles,
   writeLiveState,
   writeSlowState,
-  type HudConsole,
   type HudRecap,
   type HudState,
-  type HudWeekly,
 } from "./state.ts";
 
 const config = loadConfig();
@@ -85,8 +61,6 @@ const LOOP_MS = 250;
 /** Memory cadence while the emulator is stopped: a heartbeat, not a poll. */
 const PAUSED_MEMORY_INTERVAL_MS = 1_000;
 const PRESENCE_POLL_MS = 2_000;
-/** How far before a session's start an RA-stamped unlock may still belong to it. */
-const CLOCK_SKEW_TOLERANCE_MS = 60_000;
 /** A timestamped log rotates per RetroArch launch; re-resolve occasionally. */
 const LOG_PATH_RECHECK_MS = 30_000;
 /**
@@ -96,13 +70,8 @@ const LOG_PATH_RECHECK_MS = 30_000;
  */
 const SYNCING_POLL_MS = 3_000;
 
-let lastSummary: UserSummary | null = null;
 /** The game being played: its lists, counters, subsets and pending unlocks. */
 const game = new GameData();
-/** A set with no progression data will not grow one this session. Ask rarely. */
-const PROGRESSION_RETRY_MS = 10 * 60_000;
-let lastConsoles: HudConsole[] = [];
-let consoleIcons = new Map<number, string>();
 let lastPublished: HudState | null = null;
 let lastSlowFingerprint = "";
 let lastLiveFingerprint = "";
@@ -117,8 +86,6 @@ let mediaCache: MediaCache | null = null;
 /** Set when a prefetch burst actually landed files, so the URLs are worth rewriting. */
 let mediaArrived = false;
 let lastMediaSize = 0;
-/** When each RA call may next go out, and the shared backoff. */
-const api = new ApiSchedule(config.pollIntervalMs, config.sentinelIntervalMs);
 let warnedAboutCommandInterface = false;
 
 /** Presence is checked on its own cadence, so the answer has to survive ticks. */
@@ -182,49 +149,19 @@ let running = true;
  */
 let session: Session | null = null;
 
-/** How long after the live layer loads a game its standings are fetched. See `Session`. */
-const STANDINGS_DELAY_MS = 10_000;
-/** Placement is owed after the standings, so the two never share a burst. */
-const PLACEMENT_DELAY_MS = 20_000;
-
-const owedContext: OwedContext = { current: () => session, clock: Date.now, log };
-
-/**
- * RA's view of this game's leaderboards: the #1 on each, and the player's own
- * best and rank. Owed once per game and again after a submission. Standings
- * move on other people's schedules rather than the player's, so putting them
- * on a poll would be spending requests to watch paint dry. A game with no
- * leaderboards at all costs two small requests, once.
- */
-const standingsJob: OwedJob<ReturnType<typeof mergeStandings>> = {
-  key: "standingsDue",
-  label: "leaderboard standings",
-  fetch: async (gameId, signal) => {
-    const [game, user] = await Promise.all([
-      fetchGameLeaderboards(config, gameId, signal),
-      fetchUserGameLeaderboards(config, gameId, signal),
-    ]);
-    return mergeStandings(game, user);
-  },
-  apply: (standings, gameId) => {
-    live.setStandings(standings);
-    if (standings.size > 0) log(`leaderboard standings: ${standings.size} board(s) for game ${gameId}`);
-  },
-};
-
-/** Your rank and the spread of unlock counts, for "SUR CE JEU". */
-const placementJob: OwedJob<Placement> = {
-  key: "placementDue",
-  label: "placement",
-  fetch: async (gameId, signal) => {
-    const rank = await fetchUserGameRank(config, gameId, signal);
-    const distribution = await fetchAchievementDistribution(config, gameId, effectiveHardcore(), signal);
-    return { gameId, rank, distribution };
-  },
-  apply: (result) => {
-    game.placement = result;
-  },
-};
+/** Every RetroAchievements call, on its own schedules; see `src/api-tasks.ts`. */
+const tasks = new ApiTasks({
+  config,
+  game,
+  live,
+  history,
+  log,
+  session: () => session,
+  credentials: () => connectCredentials,
+  mode: () => sessionMode().hardcore,
+  identified: (status) => identifiedGameId(status),
+  reconcilePending: () => reconcilePending(),
+});
 
 function log(message: string): void {
   console.log(`${new Date().toISOString()} ${message}`);
@@ -271,18 +208,18 @@ function stateInputs(status: RetroArchStatus): StateInputs {
     config,
     now: Date.now(),
     status,
-    summary: lastSummary,
+    summary: tasks.summary,
     session,
     identifiedId: identifiedGameId(status),
     mode: sessionMode(),
     game,
     history,
     live,
-    consoles: lastConsoles,
-    weekly: weekly?.weekly ?? null,
+    consoles: tasks.consoles,
+    weekly: tasks.weekly?.weekly ?? null,
     capture: capture?.url != null ? { achievementId: capture.achievementId, url: capture.url } : null,
     logTap: logTapActive(),
-    apiFailing: api.apiFailing,
+    apiFailing: tasks.schedule.apiFailing,
     previous: lastPublished,
     recap: heldRecap(),
   };
@@ -383,14 +320,6 @@ async function publish(state: HudState): Promise<void> {
   lastPublished = state;
 }
 
-/** Push every polled RA call out by the shared backoff; see `ApiSchedule.failed`. */
-function backOffAfterFailure(error: unknown, what: string): void {
-  const throttled = error instanceof RaApiError && error.status === 429;
-  api.failed(throttled, Date.now());
-  const reason = error instanceof RaApiError ? error.message : String(error);
-  log(`${what} failed (${api.consecutiveFailures}): ${reason}`);
-}
-
 /** Which log file to follow, re-resolved on its own slow cadence. */
 async function refreshLogPath(settings: RetroarchSettings, now: number): Promise<void> {
   if (!config.logTail || now < nextLogPathCheckAt) return;
@@ -479,7 +408,7 @@ async function drainLogTail(): Promise<void> {
   if (detected) {
     // Confirm against the server, and expect neighbours to follow.
     game.setWanted = true;
-    api.burst(Date.now());
+    tasks.schedule.burst(Date.now());
   }
 }
 
@@ -545,13 +474,13 @@ async function refreshLive(
     session.standingsDue = { gameId, at: now + STANDINGS_DELAY_MS, attempt: 0 };
     session.placementDue = { gameId, at: now + PLACEMENT_DELAY_MS, attempt: 0 };
     // The web set usually arrives first, at the same game change.
-    if (game.achievementsGameId === gameId) await checkSetRevision(gameId, signal);
+    if (game.achievementsGameId === gameId) await tasks.checkSetRevision(gameId, signal);
   }
 
   // Not awaited: the timers must start the instant the log says so, and a
   // standing that lands a second later simply appears on the next publish.
-  void runOwed(session, placementJob, now, signal, owedContext);
-  if (config.leaderboards) void runOwed(session, standingsJob, now, signal, owedContext);
+  void runOwed(session, tasks.placementJob, now, signal, tasks.owedContext);
+  if (config.leaderboards) void runOwed(session, tasks.standingsJob, now, signal, tasks.owedContext);
 
   if (status.paused !== lastPausedState) {
     lastPausedState = status.paused;
@@ -566,286 +495,6 @@ async function refreshLive(
   if (now < nextMemoryAt) return;
   nextMemoryAt = now + (status.paused ? PAUSED_MEMORY_INTERVAL_MS : config.memoryIntervalMs);
   await live.poll(now);
-}
-
-/**
- * Log unlocks the server reports for the current session.
- *
- * The log tap is the fast path and normally gets there first, but it is optional
- * -- `RA_LOG_TAIL=false`, or RetroArch not logging to a file at all. Without this
- * backstop the session line would sit at zero for anyone in that configuration,
- * which is a broken feature rather than a degraded one. Duplicates are free: the
- * primary key on `unlock` makes the second report of the same unlock a no-op.
- */
-function recordServerUnlocks(): void {
-  if (!history || !session) return;
-
-  // RA stamps unlocks to the second, in its own clock. A machine a few seconds
-  // ahead of the server would drop an unlock earned in the first moments of a
-  // session for being "before" it, so the boundary is deliberately soft. Being
-  // generous costs nothing: the primary key on `unlock` makes a duplicate free,
-  // and the previous session's rows live under a different session id.
-  const floor = session.startedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS;
-
-  for (const achievement of game.all()) {
-    if (!achievement.unlocked) continue;
-    const at = parseRaDate(achievement.unlockedAt);
-    // Earned in an earlier sitting: not this session's doing.
-    if (!at || at.getTime() < floor) continue;
-    history.recordUnlock(
-      {
-        achievementId: achievement.id,
-        points: achievement.points,
-        hardcore: achievement.hardcore,
-      },
-      at.getTime(),
-    );
-  }
-}
-
-/** The three RA calls, each on its own schedule. */
-async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promise<void> {
-  const now = Date.now();
-
-  if (now >= api.summaryAt) {
-    try {
-      // These three are independent, so issue them together: the panel's first
-      // paint waits on the slowest, not on their sum.
-      const wantIcons = now >= api.consoleIconsAt;
-      const wantConsoles = now >= api.consolesAt;
-
-      const [summary, icons, completion] = await Promise.all([
-        fetchUserSummary(config, signal),
-        wantIcons ? fetchConsoleIcons(config, signal) : Promise.resolve(null),
-        wantConsoles ? fetchCompletionProgress(config, signal) : Promise.resolve(null),
-      ]);
-
-      lastSummary = summary;
-      // RA is a free oracle for the local evaluator: it publishes the string
-      // real rcheevos computed, a couple of minutes late. Persistent
-      // disagreement means our address space is wrong for this console. Only
-      // while the summary describes the loaded script's game, though: the live
-      // layer starts on rcheevos' id, before RA has registered the session, and
-      // the previous game's string would count against a correct evaluator.
-      const liveGameId = session?.liveGameId ?? null;
-      if (liveGameId !== null && summary.LastGameID === liveGameId) {
-        live.noteServerRichPresence(summary.RichPresenceMsg);
-      }
-
-      if (icons) {
-        consoleIcons = icons;
-        api.consoleIconsAt = Date.now() + CONSOLE_ICONS_POLL_MS;
-      }
-      if (completion) {
-        lastConsoles = toHudConsoles(completion, consoleIcons);
-        api.consolesAt = Date.now() + CONSOLES_POLL_MS;
-      }
-
-      api.succeeded();
-      api.summaryAt = Date.now() + config.pollIntervalMs;
-    } catch (error) {
-      backOffAfterFailure(error, "summary poll");
-      return;
-    }
-  }
-
-  const gameId = identifiedGameId(status) ?? lastSummary?.LastGameID;
-  if (typeof gameId !== "number") return;
-
-  // The sentinel only makes sense while a game is actually being played: paused
-  // or menu-bound, nothing can move, and the request would be pure noise.
-  const playing = status.kind === "playing" && !status.paused;
-  if (playing && Date.now() >= api.sentinelAt) {
-    try {
-      // The subsets ride on the same request: the endpoint takes a list.
-      const subsetIds = game.subsets.parent() === gameId ? game.subsets.ids() : [];
-      const all = await fetchUserProgress(config, [gameId, ...subsetIds], signal);
-      const counters = all.get(gameId) ?? null;
-      api.succeeded();
-      api.sentinelAt = Date.now() + api.sentinelInterval(Date.now());
-
-      for (const id of subsetIds) {
-        const current = all.get(id);
-        const before = game.subsetCounters.get(id);
-        if (
-          current &&
-          before &&
-          (current.NumAchieved !== before.NumAchieved || current.NumAchievedHardcore !== before.NumAchievedHardcore)
-        ) {
-          game.subsets.want(id, Date.now());
-        }
-        if (current) game.subsetCounters.set(id, current);
-      }
-
-      const moved =
-        counters !== null &&
-        game.counters !== null &&
-        (counters.NumAchieved !== game.counters.NumAchieved ||
-          counters.NumAchievedHardcore !== game.counters.NumAchievedHardcore);
-
-      game.counters = counters;
-      if (moved) {
-        game.setWanted = true;
-        api.burst(Date.now());
-      }
-    } catch (error) {
-      backOffAfterFailure(error, "sentinel poll");
-      return;
-    }
-  }
-
-  // The expensive call: the full set, needed for the "still missing" list. Spent
-  // only when something says it moved, or once per slow interval as a backstop.
-  const gameChanged = gameId !== game.achievementsGameId;
-  if (game.setWanted || gameChanged || Date.now() >= api.gameSetAt) {
-    try {
-      const progress: GameProgress = await fetchGameProgress(config, gameId, signal);
-      game.achievements = toHudAchievements(progress);
-      game.achievementsGameId = gameId;
-      game.progress = progress;
-      recordServerUnlocks();
-      game.setWanted = false;
-      api.succeeded();
-      api.gameSetAt = Date.now() + config.pollIntervalMs;
-      reconcilePending();
-      await checkSetRevision(gameId, signal);
-    } catch (error) {
-      backOffAfterFailure(error, "game set poll");
-    }
-  }
-
-  await refreshSubset(gameId, signal);
-
-  await refreshProgression(gameId, signal);
-}
-
-/**
- * Reload the live layer's logic when the web set says the cached logic is out
- * of date. Judged once per game load and free in the normal case: both id lists
- * are already in hand. See src/set-revision.ts.
- */
-async function checkSetRevision(gameId: number, signal: AbortSignal): Promise<void> {
-  if (game.achievementsGameId !== gameId) return;
-  const web = new Map([[gameId, game.achievements.map((a) => a.id)]]);
-  if (game.subsets.parent() === gameId) for (const [id, ids] of game.subsets.webIds()) web.set(id, ids);
-  const reloaded = await live.checkRevision(gameId, web, connectCredentials, signal);
-  // Reloading dropped the standings; owe them again rather than wait for a submission.
-  if (reloaded && session && session.liveGameId === gameId) {
-    session.standingsDue = { gameId, at: Date.now() + STANDINGS_DELAY_MS, attempt: 0 };
-  }
-}
-
-/**
- * One subset's web list, when its turn has come (see `Subsets`). Outside the
- * shared backoff, like the medians: a subset decorates the panel, and its
- * failure must not slow the polls the rest of the panel depends on.
- */
-async function refreshSubset(gameId: number, signal: AbortSignal): Promise<void> {
-  if (game.subsets.parent() !== gameId) return;
-  const due = game.subsets.due(Date.now());
-  if (due === null) return;
-  try {
-    const progress = await fetchGameProgress(config, due, signal);
-    if (game.subsets.parent() !== gameId) return;
-    game.subsets.fetched(due, toHudAchievements(progress), Date.now());
-    recordServerUnlocks();
-    reconcilePending();
-    await checkSetRevision(gameId, signal);
-  } catch (error) {
-    const throttled = error instanceof RaApiError && error.status === 429;
-    game.subsets.failed(due, throttled ? THROTTLED_BACKOFF_MS : 0, Date.now());
-    log(`subset ${due} list unavailable: ${(error as Error).message}`);
-  }
-}
-
-/** The achievement of the week as last fetched or read from disk; see `src/weekly.ts`. */
-let weekly: { fetchedAt: number; weekly: HudWeekly } | null = null;
-let weeklyLoaded = false;
-let nextWeeklyAt = 0;
-/** Kept out of the game-load burst, like the standings. */
-const WEEKLY_DELAY_MS = 30_000;
-/** After a failure; a 429 waits the throttle floor. */
-const WEEKLY_RETRY_MS = 60 * 60_000;
-
-/**
- * The achievement of the week: from the disk cache while it is current, else
- * one request, a day at most. Only while a game has been loaded for a while --
- * the panel only shows then, and the game-load burst is the moment RA answers
- * 429. Outside the shared backoff: a missing weekly line costs nothing else.
- */
-async function refreshWeekly(now: number, signal: AbortSignal): Promise<void> {
-  if (!session || now - session.startedAt.getTime() < WEEKLY_DELAY_MS || now < nextWeeklyAt) return;
-  if (!weeklyLoaded) {
-    weeklyLoaded = true;
-    weekly = await readCachedWeekly(config.patchCacheDir);
-  }
-  if (now < weeklyDueAt(weekly)) {
-    nextWeeklyAt = weeklyDueAt(weekly);
-    return;
-  }
-  try {
-    const fresh = toHudWeekly(await fetchAchievementOfTheWeek(config, signal), config.username);
-    weekly = { fetchedAt: Date.now(), weekly: fresh };
-    nextWeeklyAt = weeklyDueAt(weekly);
-    log(`achievement of the week: ${fresh.title} (${fresh.gameTitle})`);
-    try {
-      await writeCachedWeekly(config.patchCacheDir, fresh, weekly.fetchedAt);
-    } catch (error) {
-      log(`achievement of the week not cached: ${String(error)}`);
-    }
-  } catch (error) {
-    const throttled = error instanceof RaApiError && error.status === 429;
-    nextWeeklyAt = Date.now() + Math.max(WEEKLY_RETRY_MS, throttled ? THROTTLED_BACKOFF_MS : 0);
-    log(`achievement of the week unavailable: ${(error as Error).message}`);
-  }
-}
-
-/**
- * The mode the medians must describe.
- *
- * `retroarch.cfg` answers this outright in the normal case; the unlock heuristic
- * only carries the first moments after a cold start, and mirrors what
- * `buildState` concludes so the radar never quotes the other population.
- */
-function effectiveHardcore(): boolean {
-  return sessionMode().hardcore ?? (game.counters?.NumAchievedHardcore ?? 0) > 0;
-}
-
-/**
- * Median unlock times for the current game, for the missable radar.
- *
- * Deliberately outside the shared backoff: this is an optional embellishment on
- * one game, and a set RA has no progression data for must not slow down the
- * summary and sentinel polls the rest of the panel depends on. A failure costs
- * the radar and nothing else, and is retried on the next cadence.
- */
-async function refreshProgression(gameId: number, signal: AbortSignal): Promise<void> {
-  const hardcore = effectiveHardcore();
-  const key = `${gameId}:${hardcore}`;
-  if (key === game.progressionKey || Date.now() < game.nextProgressionAt) return;
-
-  const cached = await readCachedProgression(config.patchCacheDir, gameId, hardcore);
-  if (cached) {
-    game.progression = cached;
-    game.progressionKey = key;
-    return;
-  }
-
-  try {
-    const progression = await fetchGameProgression(config, gameId, hardcore, signal);
-    game.progression = progression;
-    game.progressionKey = key;
-    log(`progression: ${progression.Achievements?.length ?? 0} medians for game ${gameId}`);
-    try {
-      await writeCachedProgression(config.patchCacheDir, gameId, hardcore, progression);
-    } catch (error) {
-      // The radar works without the cache; only the next start pays for it.
-      log(`progression cache not written: ${String(error)}`);
-    }
-  } catch (error) {
-    game.nextProgressionAt = Date.now() + PROGRESSION_RETRY_MS;
-    log(`progression unavailable for game ${gameId}: ${String(error)}`);
-  }
 }
 
 /**
@@ -974,13 +623,13 @@ async function beginSession(
   endSession();
   // New content straight away: the previous game's recap is moot.
   recap = null;
-  session = newSession(key, new Date(), lastSummary?.LastGameID ?? null);
+  session = newSession(key, new Date(), tasks.summary?.LastGameID ?? null);
   log(`session started: ${key}`);
   // The RA game id is not known yet -- that is the whole reason `syncing`
   // exists -- so the row starts without one and `refreshLive` fills it in.
   // Before the counters reset below: `effectiveHardcore` may still need them.
   history?.startSession(
-    { gameId: null, system: status.system, game: status.game, hardcore: effectiveHardcore() },
+    { gameId: null, system: status.system, game: status.game, hardcore: tasks.effectiveHardcore() },
     session.startedAt.getTime(),
   );
   // What described the previous content's play; see `GameData.newContent`.
@@ -994,7 +643,7 @@ async function beginSession(
   nextLogPathCheckAt = 0;
   if (retroarchSettings) await refreshLogPath(retroarchSettings, now);
   // Refresh RA promptly rather than waiting out the current interval.
-  api.newContent();
+  tasks.schedule.newContent();
 }
 
 /** When to next ask whether the session log is due a copy; see `src/backup.ts`. */
@@ -1065,8 +714,8 @@ async function tick(signal: AbortSignal): Promise<void> {
     return;
   }
 
-  await runApiTasks(status, signal);
-  if (status.kind === "playing") await refreshWeekly(now, signal);
+  await tasks.run(status, signal);
+  if (status.kind === "playing") await tasks.refreshWeekly(now, signal);
 
   await refreshLive(status, now, signal);
 
@@ -1082,8 +731,8 @@ async function tick(signal: AbortSignal): Promise<void> {
 
   // Still waiting on RA to register the current game: come back in seconds, not
   // a minute. Without this the "syncing" placeholder lingered far too long.
-  if (state.syncing && !api.apiFailing) {
-    api.summaryAt = Math.min(api.summaryAt, Date.now() + SYNCING_POLL_MS);
+  if (state.syncing && !tasks.schedule.apiFailing) {
+    tasks.schedule.summaryAt = Math.min(tasks.schedule.summaryAt, Date.now() + SYNCING_POLL_MS);
   }
 
   // Publish every tick: the fingerprint check makes an unchanged state free,

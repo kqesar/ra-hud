@@ -8,7 +8,7 @@
  * loading new content -- the two had already drifted apart, and the previous
  * game's state leaking into the next one is a bug this project has shipped.
  *
- * What is *not* here is deliberate; see the daemon-level state in `main.ts`.
+ * What is *not* here is deliberate; see `GameData` in `src/game-data.ts`.
  */
 
 import { parseRaDate, type GameProgress, type UserSummary } from "./ra-api.ts";

@@ -106,7 +106,7 @@ large requests than the old flat 60 s cadence did.
 
 ```mermaid
 sequenceDiagram
-    participant M as main.ts (500 ms tick)
+    participant M as main.ts (250 ms tick)
     participant L as retroarch-log.ts
     participant P as retroarch.ts
     participant A as ra-api.ts
@@ -125,7 +125,7 @@ sequenceDiagram
         M->>L: poll(logPath)
         L-->>M: unlock ids appended since last tick
         opt unlock detected
-            M->>M: pendingUnlocks += entry, request game set, start burst
+            M->>M: GameData.pending += entry, request game set, start burst
         end
 
         opt sentinel due (playing, not paused)
@@ -142,7 +142,7 @@ sequenceDiagram
 
         opt game set requested or backstop elapsed
             M->>A: fetchGameProgress(gameId)
-            M->>M: reconcile pendingUnlocks against the payload
+            M->>M: reconcile GameData.pending against the payload
         end
 
         alt any failure
@@ -150,7 +150,7 @@ sequenceDiagram
             M->>M: exponential backoff on all three, cap 10 min, mark stale
         end
 
-        M->>S: publish(buildState() + pending overlay)
+        M->>S: publish(buildState(inputs) + pending overlay)
         Note over S: fingerprint dedupes; unchanged state costs nothing
         S-->>Q: panel repaints only on real change
     end
@@ -196,7 +196,10 @@ sequenceDiagram
 | `src/owed.ts` | Per-game fetches deferred off the game-load burst, and their shared retry policy |
 | `src/api-schedule.ts` | When each RA call may next go out: due times, the shared backoff, the 429 floor, the post-unlock burst |
 | `src/checkup.ts` | The verdicts behind `pnpm checkup` (`scripts/checkup.ts`) |
-| `src/main.ts` | The loop: presence gating, session lifecycle, publishing, signal handling |
+| `src/main.ts` | The loop: presence gating, session lifecycle, the log tap, publishing, signal handling |
+| `src/game-data.ts` | What the daemon holds about the game being played, with one method per reset |
+| `src/build-state.ts` | Assembles the published `HudState` from explicit inputs; unit-tested on its own |
+| `src/api-tasks.ts` | Every RetroAchievements call on its own schedule: the polls, their shared backoff, the decorations |
 | `src/probe.ts` | One-shot raw payload dump, for confirming field shapes |
 | `shell/HudState.qml` | Singleton: watches both state files, exposes parsed fields |
 | `shell/SideBar.qml` | One pillarbox bar; computes its own width from screen geometry |
