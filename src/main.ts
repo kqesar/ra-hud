@@ -578,7 +578,8 @@ async function suppressIfPointless(
     const verdict = logTail.verdict();
     const family = familyOf(verdict.kind === "unrecognized" ? verdict.content : null, status.game);
     history.noteSessionFamily(family);
-    log.info("content.unknown", `unknown to RetroAchievements: ${status.game}, kept under "${family}" if it lasts`, { family });
+    const kept = current.testLaunch ? "not kept: test launch" : `kept under "${family}" if it lasts`;
+    log.info("content.unknown", `unknown to RetroAchievements: ${status.game}, ${kept}`, { family });
   }
   current.suppression = reason;
 
