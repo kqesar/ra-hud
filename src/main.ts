@@ -36,6 +36,7 @@ import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
 import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
+import { assembleRecap } from "./recap.ts";
 import {
   ApiSchedule,
   CONSOLE_ICONS_POLL_MS,
@@ -59,6 +60,7 @@ import {
   writeSlowState,
   type HudConsole,
   type HudGameAchievement,
+  type HudRecap,
   type HudState,
   type PendingUnlock,
 } from "./state.ts";
@@ -328,6 +330,7 @@ function emptyState(retroarchRunning: boolean): HudState {
     richPresenceFallback: null,
     logTap: logTapActive(),
     latestCapture: null,
+    recap: null,
   };
 }
 
@@ -389,10 +392,14 @@ function hiddenState(retroarchRunning: boolean): HudState {
       // run, and a warning about a door you may already have walked past is
       // exactly the kind of stale claim the rest of this block exists to avoid.
       missables: NO_MISSABLES,
+      // What is within reach describes emulated RAM that is no longer being
+      // emulated -- and with the recap holding the panel up, it would show.
+      here: null,
       memory: { available: false, reason: "no game loaded" },
       paused: false,
       richPresenceFallback: null,
       logTap: logTapActive(),
+      recap: heldRecap(),
     };
   }
   return emptyState(retroarchRunning);
@@ -580,6 +587,8 @@ function buildState(status: RetroArchStatus): HudState {
     logTap: logTapActive(),
     latestCapture:
       capture?.url != null ? { achievementId: capture.achievementId, url: capture.url } : null,
+    // A game is loaded: the last one's recap has nothing more to say.
+    recap: null,
     game:
       state.game && reading.richPresence !== null
         ? {
@@ -1026,6 +1035,33 @@ async function suppressIfPointless(
   return true;
 }
 
+/** The finished sitting's recap, while it is still to be shown. */
+let recap: HudRecap | null = null;
+
+/** The recap, until its `until` passes; then nothing, which hides the panel. */
+function heldRecap(): HudRecap | null {
+  if (recap && Date.now() >= Date.parse(recap.until)) recap = null;
+  return recap;
+}
+
+/** What the session that just ended produced; see `src/recap.ts`. */
+function recapOf(ended: Session, now: number): HudRecap | null {
+  const log = history;
+  if (!log) return null;
+  const boards = log.sessionBoards().map((id) => {
+    const info = live.leaderboardInfo(id);
+    return { id, title: info?.title ?? `#${id}`, stats: log.statsFor(id, info?.lowerIsBetter ?? true) };
+  });
+  return assembleRecap({
+    game: lastPublished?.game?.title || ended.key.slice(ended.key.indexOf("/") + 1),
+    startedAt: ended.startedAt.getTime(),
+    endedAt: now,
+    unlocks: log.sessionUnlocks(),
+    achievements: lastAchievements,
+    boards,
+  });
+}
+
 /**
  * Close the current session, if there is one. The single place a session ends:
  * leaving for the menu and loading different content both come through here, so
@@ -1033,6 +1069,8 @@ async function suppressIfPointless(
  */
 function endSession(): void {
   if (!session) return;
+  // Before the log closes the session: it is what the recap reads.
+  recap = recapOf(session, Date.now());
   history?.endSession();
   if (session.liveGameId !== null) live.clear();
   session = null;
@@ -1045,6 +1083,8 @@ async function beginSession(
   now: number,
 ): Promise<void> {
   endSession();
+  // New content straight away: the previous game's recap is moot.
+  recap = null;
   session = newSession(key, new Date(), lastSummary?.LastGameID ?? null);
   log(`session started: ${key}`);
   // The RA game id is not known yet -- that is the whole reason `syncing`

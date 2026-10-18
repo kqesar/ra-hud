@@ -638,6 +638,12 @@ export class LiveLayer {
     return gameId !== null && gameId === this.gameId ? this.places : NO_PLACES;
   }
 
+  /** A compiled leaderboard's title and direction, for the end-of-session recap. */
+  leaderboardInfo(id: number): { title: string; lowerIsBetter: boolean } | null {
+    const board = this.leaderboards.get(id);
+    return board ? { title: board.title, lowerIsBetter: board.lowerIsBetter } : null;
+  }
+
   /** Hand the layer RA's view of this game's boards. See `mergeStandings`. */
   setStandings(standings: Map<number, LeaderboardStanding>): void {
     this.standings = standings;

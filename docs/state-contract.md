@@ -59,6 +59,12 @@ than a tick of *wrong* ones.
   "suppressed": null,
   "stale": false,             // true = API unreachable, values are the last good ones
   "logTap": true,             // RetroArch's log is followed; false = unlocks land a poll late
+  // RetroArch's own picture of the latest unlock, by achievement id; null when
+  // it took none (cheevos_auto_screenshot off) -- see *The moment of the unlock*.
+  "latestCapture": { "achievementId": 2368, "url": "file:///…/Zelda…-cheevo-2368.png" },
+  // The sitting that just ended, held ~20 s after the game closes; null while a
+  // game is loaded and once `until` passes. While set, the panel stays up.
+  "recap": null,
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "retroarch-config",   // | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -148,7 +154,10 @@ than a tick of *wrong* ones.
       // bestMs is a comparison value for tinting the clock, never displayed.
       "standing": { "best": "0:16.10", "rank": 445, "bestMs": 16100,
                     "top": "0:07.93", "topUser": "th3g3ntlemen",
-                    "rankAsc": true } }
+                    "rankAsc": true },
+      // The submission just shown beat the best RA held for you when it
+      // landed -- judged then, so the standings refetch cannot undo it.
+      "newRecord": false }
   ],
   // What is within reach: the rows the set ties to the place you are standing
   // in, then what the proximity radar puts one condition away elsewhere. Null

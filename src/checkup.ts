@@ -182,6 +182,7 @@ export const RETROARCH_KEYS = [
   "log_to_file",
   "log_verbosity",
   "cheevos_enable",
+  "cheevos_auto_screenshot",
 ] as const;
 
 /** RetroArch's side of the setup. Set through its menu: it rewrites the file on exit. */
@@ -221,6 +222,14 @@ export function checkRetroarchConfig(path: string | null, values: Map<string, st
           fix: `Settings → Achievements; ${viaMenu}`,
         }
       : { name: "achievements", status: "ok", detail: "enabled" },
+    on("cheevos_auto_screenshot")
+      ? { name: "unlock pictures", status: "ok", detail: "cheevos_auto_screenshot on" }
+      : {
+          name: "unlock pictures",
+          status: "info",
+          detail: "cheevos_auto_screenshot off: no picture beside the latest unlock or in the recap",
+          fix: `Settings → Achievements → Automatic Screenshot; ${viaMenu}`,
+        },
   ];
 }
 

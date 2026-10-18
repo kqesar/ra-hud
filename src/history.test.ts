@@ -236,3 +236,21 @@ test("a revision-1 database upgrades in place and keeps its unlocks", async () =
   ]);
   assert.equal(version.v, 2);
 });
+
+test("the session's unlocks and attempted boards are there for the recap", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+  history.recordUnlock({ achievementId: 2, points: 5, hardcore: true }, 200);
+  history.recordUnlock({ achievementId: 1, points: 10, hardcore: false }, 100);
+  history.noteScreenshot(2, "/shots/x-cheevo-2.png");
+  history.attemptStarted(BOSS, 300);
+  history.attemptStarted(42, 50);
+  assert.deepEqual(history.sessionUnlocks(), [
+    { achievementId: 1, points: 10, hardcore: false, at: 100, screenshot: null },
+    { achievementId: 2, points: 5, hardcore: true, at: 200, screenshot: "/shots/x-cheevo-2.png" },
+  ]);
+  assert.deepEqual(history.sessionBoards(), [42, BOSS], "in the order first tried");
+  history.endSession(400);
+  assert.deepEqual(history.sessionUnlocks(), [], "nothing once the session is closed");
+  history.close();
+});

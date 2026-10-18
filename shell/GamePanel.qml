@@ -159,7 +159,7 @@ Item {
         color: Theme.surface
         border.color: Theme.border
         border.width: 1
-        visible: rpText.text !== ""
+        visible: rpText.text !== "" && !HudState.ended
 
         Rectangle {
           width: 3
@@ -232,6 +232,93 @@ Item {
         }
       }
 
+      // ---- the sitting that just ended ----------------------------------------
+      // Held for a few seconds after the game closes -- the moment the evening's
+      // tally becomes interesting, and the moment the panel used to vanish. The
+      // daemon assembles it from its session log (src/recap.ts) and lets go of
+      // it on its own clock.
+      Column {
+        id: recapBlock
+        width: parent.width
+        spacing: 6
+        visible: HudState.ended
+
+        Item { width: 1; height: 2 }
+
+        Text {
+          width: parent.width
+          text: HudState.recap
+            ? "SESSION TERMINÉE · " + Fmt.playtime(HudState.recap.elapsedMs / 1000)
+            : ""
+          color: Theme.accent
+          font.pixelSize: Theme.fontTiny
+          font.letterSpacing: 1.2
+          elide: Text.ElideRight
+        }
+
+        Text {
+          width: parent.width
+          readonly property int count: HudState.recap ? HudState.recap.unlocks.length : 0
+          text: count === 0
+            ? "Aucun succès cette fois."
+            : count + " succès · " + HudState.recap.points + " pts"
+          color: Theme.text
+          font.pixelSize: Theme.fontSmall
+        }
+
+        Repeater {
+          model: HudState.recap ? HudState.recap.unlocks : []
+
+          TrackerRow {
+            width: recapBlock.width
+            badgeUrl: modelData.badgeUrl || ""
+            title: modelData.title
+            accent: Theme.modeColor(modelData.hardcore)
+            figure: modelData.points + " pts"
+            fraction: -1
+          }
+        }
+
+        Repeater {
+          model: HudState.recap ? HudState.recap.boards : []
+
+          TrackerRow {
+            width: recapBlock.width
+            title: modelData.title
+            accent: Theme.raBarHardcoreEnd
+            figure: modelData.bestMs !== null ? Fmt.clock(modelData.bestMs) : ""
+            note: modelData.attempts + (modelData.attempts > 1 ? " essais" : " essai")
+            fraction: -1
+          }
+        }
+
+        // RetroArch's own pictures of the evening's unlocks. A click opens one.
+        Flow {
+          width: recapBlock.width
+          spacing: 4
+          visible: children.length > 1
+
+          Repeater {
+            model: HudState.recap ? HudState.recap.unlocks.filter(u => u.capture) : []
+
+            Image {
+              required property var modelData
+              height: 48
+              width: Math.round(height * 256 / 224)
+              fillMode: Image.PreserveAspectFit
+              smooth: false
+              source: modelData.capture
+
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: Links.open(modelData.capture)
+              }
+            }
+          }
+        }
+      }
+
       // ---- the evening's goal ------------------------------------------------
       // Pinned by right-clicking a row of the list. Answers "what did I sit down
       // to get tonight", which neither the room nor the radar can. A row leaves
@@ -240,7 +327,7 @@ Item {
         id: goalBlock
         width: parent.width
         spacing: 6
-        visible: !HudState.syncing && HudState.pinnedAchievements.length > 0
+        visible: !HudState.syncing && !HudState.ended && HudState.pinnedAchievements.length > 0
 
         Item { width: 1; height: 2 }
 
@@ -337,15 +424,19 @@ Item {
              * gave us a best in the same unit -- otherwise the row keeps its
              * ordinary colour rather than implying a comparison nobody made.
              */
+            // "transparent", never "": an empty string becomes an *invalid* color,
+            // which QML renders opaque black -- the figure then went black on
+            // every submitted result and every clock past your best.
             figureColor: {
               const st = modelData.standing;
-              if (!st || !st.rankAsc || st.bestMs === null || !modelData.running) return "";
+              if (!st || !st.rankAsc || st.bestMs === null || !modelData.running) return "transparent";
               const elapsed = liveBlock.now - Date.parse(modelData.anchorAt);
-              return elapsed < st.bestMs ? Theme.ok : "";
+              return elapsed < st.bestMs ? Theme.ok : "transparent";
             }
             // How this attempt sits against the evening's others, then where the
             // board stands on RA. The daemon keeps the evening's log; RA only
             // ever knew your all-time best and the world's.
+            noteColor: modelData.newRecord ? Theme.raMastered : Theme.textDim
             note: modelData.newRecord
               ? "RECORD PERSONNEL"
               : Fmt.attemptNote(modelData.attempts, modelData.bestMs, modelData.medianMs)

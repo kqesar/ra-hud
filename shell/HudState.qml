@@ -70,7 +70,13 @@ Singleton {
   // Visibility is keyed off contentLoaded, not retroarchRunning: no HUD while
   // the user is sitting in the RetroArch menus. Nor while a game RetroAchievements
   // has nothing for is loaded -- an unknown ROM, an empty set (`suppressed`).
-  readonly property bool active: hasData && data.contentLoaded === true && !data.suppressed
+  // The one exception is the end-of-session recap, held for a few seconds after
+  // the game closes: the daemon clears it, and the panel goes with it.
+  readonly property bool active: hasData
+    && ((data.contentLoaded === true && !data.suppressed) || !!data.recap)
+  /** What the sitting that just finished produced. Null while a game is loaded. */
+  readonly property var recap: hasData && data.recap ? data.recap : null
+  readonly property bool ended: recap !== null && data.contentLoaded !== true
   readonly property bool stale: hasData && data.stale === true
 
   readonly property var game: hasData && data.game ? data.game : null
@@ -243,7 +249,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 15) return parsed;
+      if (parsed && parsed.schemaVersion === 16) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

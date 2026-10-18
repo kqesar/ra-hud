@@ -26,6 +26,8 @@ Item {
    * screen space of its own, a description is not.
    */
   property string note: ""
+  /** The note's colour; dim unless the note is the news (a personal best). */
+  property color noteColor: Theme.textDim
   /**
    * A second dim line, below `note`.
    *
@@ -145,7 +147,7 @@ Item {
     Text {
       width: parent.width
       text: row.note
-      color: Theme.textDim
+      color: row.noteColor
       font.pixelSize: Theme.fontTiny
       // Wraps rather than elides: on a radar row this line carries the actual
       // answer ("Bombs possessed ↑"), and half of it is not an answer. Two lines

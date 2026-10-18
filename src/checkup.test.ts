@@ -67,12 +67,17 @@ test("RetroArch's settings each say what turning them off costs", () => {
     ["log_to_file", "true"],
     ["log_verbosity", "true"],
     ["cheevos_enable", "true"],
+    ["cheevos_auto_screenshot", "true"],
   ]);
-  deepStrictEqual(checkRetroarchConfig("/cfg", all).map((c) => c.status), ["ok", "ok", "ok"]);
+  deepStrictEqual(checkRetroarchConfig("/cfg", all).map((c) => c.status), ["ok", "ok", "ok", "ok"]);
 
   const noLog = new Map(all);
   noLog.set("log_verbosity", "false");
-  deepStrictEqual(checkRetroarchConfig("/cfg", noLog).map((c) => c.status), ["ok", "warn", "ok"]);
+  deepStrictEqual(checkRetroarchConfig("/cfg", noLog).map((c) => c.status), ["ok", "warn", "ok", "ok"]);
+  const noPictures = new Map(all);
+  noPictures.set("cheevos_auto_screenshot", "false");
+  // Optional: a missing picture is information, not a fault.
+  strictEqual(checkRetroarchConfig("/cfg", noPictures)[3]?.status, "info");
 
   strictEqual(checkRetroarchConfig(null, null)[0]?.status, "warn");
 });

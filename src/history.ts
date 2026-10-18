@@ -76,6 +76,15 @@ export type SessionStats = {
 
 export const NO_SESSION_STATS: SessionStats = { unlocks: 0, points: 0, elapsedMs: 0 };
 
+export type SessionUnlock = {
+  achievementId: number;
+  points: number;
+  hardcore: boolean;
+  at: number;
+  /** RetroArch's capture of it, when one was found; see `src/captures.ts`. */
+  screenshot: string | null;
+};
+
 /**
  * Schema revisions, applied in order. Append only -- see the header.
  *
@@ -157,6 +166,8 @@ export class History {
     submittedValues: StatementSync;
     recentValues: StatementSync;
     sessionTotals: StatementSync;
+    sessionUnlocks: StatementSync;
+    sessionBoards: StatementSync;
   };
 
   private sessionId: number | null = null;
@@ -232,6 +243,14 @@ export class History {
       sessionTotals: db.prepare(
         `SELECT COUNT(*) AS unlocks, COALESCE(SUM(points), 0) AS points
            FROM unlock WHERE session_id = ?`,
+      ),
+      sessionUnlocks: db.prepare(
+        `SELECT achievement_id, points, hardcore, at, screenshot
+           FROM unlock WHERE session_id = ? ORDER BY at`,
+      ),
+      sessionBoards: db.prepare(
+        `SELECT leaderboard_id FROM attempt WHERE session_id = ?
+          GROUP BY leaderboard_id ORDER BY MIN(started_at)`,
       ),
     };
 
@@ -408,6 +427,32 @@ export class History {
 
     this.boardCache.set(leaderboardId, stats);
     return stats;
+  }
+
+  /** This session's unlocks, oldest first, for the end-of-session recap. */
+  sessionUnlocks(): SessionUnlock[] {
+    if (this.sessionId === null) return [];
+    return (this.statements.sessionUnlocks.all(this.sessionId) as {
+      achievement_id: number;
+      points: number;
+      hardcore: number;
+      at: number;
+      screenshot: string | null;
+    }[]).map((row) => ({
+      achievementId: Number(row.achievement_id),
+      points: Number(row.points),
+      hardcore: Number(row.hardcore) === 1,
+      at: Number(row.at),
+      screenshot: row.screenshot ?? null,
+    }));
+  }
+
+  /** Leaderboards this session made any attempt at, in the order first tried. */
+  sessionBoards(): number[] {
+    if (this.sessionId === null) return [];
+    return (this.statements.sessionBoards.all(this.sessionId) as { leaderboard_id: number }[]).map(
+      (row) => Number(row.leaderboard_id),
+    );
   }
 
   /** Unlocks, points and wall time for the current session. */

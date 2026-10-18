@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 export type HudAchievement = {
   id: number | null;
@@ -353,6 +353,32 @@ export type HudState = {
    * never shows one unlock's picture under another's title.
    */
   latestCapture: { achievementId: number; url: string } | null;
+  /**
+   * What the sitting just finished produced, held for a moment after the game
+   * closes; see `src/recap.ts`. Null while a game is loaded, and once `until`
+   * has passed. While it is set the panel stays up with RetroArch closed.
+   */
+  recap: HudRecap | null;
+};
+
+export type HudRecap = {
+  /** The game's title, as the panel last showed it. */
+  game: string;
+  elapsedMs: number;
+  points: number;
+  unlocks: {
+    id: number;
+    title: string;
+    badgeUrl: string | null;
+    points: number;
+    hardcore: boolean;
+    /** RetroArch's picture of the unlock, as a `file://` URL, when it took one. */
+    capture: string | null;
+  }[];
+  /** Leaderboards attempted: tries, and the session's best when the board is timed. */
+  boards: { id: number; title: string; attempts: number; bestMs: number | null }[];
+  /** When the panel lets go of it, ISO 8601. */
+  until: string;
 };
 
 /**
@@ -491,6 +517,7 @@ export function toSlowState(
     stale: state.stale,
     logTap: state.logTap,
     latestCapture: state.latestCapture,
+    recap: state.recap,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -662,6 +689,7 @@ export function toHudState(
     richPresenceFallback: null,
     logTap: false,
     latestCapture: null,
+    recap: null,
     consoles: [],
   };
 }
@@ -1005,6 +1033,7 @@ export function slowFingerprint(state: HudState): string {
     hardcore: state.hardcore,
     logTap: state.logTap,
     capture: state.latestCapture?.url ?? null,
+    recap: state.recap?.until ?? null,
   });
 }
 

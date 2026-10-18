@@ -147,7 +147,16 @@ Files: `src/here.ts` (export the value → name table), `src/state.ts`
 (`HudGameAchievement.places`), `src/live.ts`, `shell/AchievementPanel.qml`,
 `shell/AchievementRow.qml`, `shell/GamePanel.qml`.
 
-### 3. C — The moment of the unlock  *(medium)*
+### 3. C — The moment of the unlock  *(medium)* — **done 2026-10-18**
+
+C1 changed mechanism, for the better: RetroArch already saves every unlock as
+`<content>-cheevo-<id>.png` (`cheevos_auto_screenshot`), so the daemon looks the
+file up by id — no `SCREENSHOT` command, no timing correlation, no ambiguity to
+refuse. Migration 2 keeps the path per unlock. C2 judges a record when the
+submission lands, before the standings refetch. C3 holds a recap 20 s after the
+game closes. Found on the way: every submitted figure rendered black (`""` as a
+QML colour). Docs: `docs/panel.md#the-moment-of-the-unlock`.
+
 
 **C1 — Automatic capture.** Send `SCREENSHOT` over the UDP command interface the
 moment the log tap announces the unlock, and keep the image. `src/retroarch.ts`

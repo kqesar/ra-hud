@@ -92,6 +92,10 @@ interface silent — and hovering it says what each costs. All three used to fai
 silently: the panel looked the same while showing staler data. In the normal
 case the line is absent.
 
+**A figure's colour** is `"transparent"` when nothing overrides it, never `""`:
+an empty string becomes an *invalid* colour, which QML draws opaque black. That
+was how every submitted result, and every clock past your best, went black.
+
 **A rare unlock** — under 5 % of players in the mode played — sweeps brighter and
 slower than an ordinary one, still exactly once, and the header reads
 "DERNIER SUCCÈS · RARE, 2.9 %".
@@ -110,6 +114,35 @@ never do mid-game.
 
 The achievement list is a `ListView`, so delegates are recycled and only the
 badges of visible rows are ever downloaded — the list is routinely 100+ entries.
+
+## The moment of the unlock
+
+**The picture.** With `cheevos_auto_screenshot` on, RetroArch saves a capture of
+every unlock, named `<content>-cheevo-<achievementId>.png`. The daemon looks the
+latest unlock's file up by that id (`src/captures.ts`) and the panel shows it
+beside DERNIER SUCCÈS; a click opens it full size. The original plan was to
+send `SCREENSHOT` over UDP and claim whichever file appeared next — timing
+correlation, wrong the moment two unlocks cascade or the player takes a capture
+of their own. The id in the name makes the association exact, so the daemon
+never asks for a picture, only finds one. Off, there is simply no picture, and
+`pnpm checkup` says so.
+
+**A personal best.** A submission is judged against the best RA held for you
+the moment it lands, and the row says RECORD PERSONNEL in gold with one sweep,
+for fifteen seconds instead of eight. Judged then and frozen, because the
+standings are refetched right after a submission and the new best would
+otherwise erase the comparison it came from. Timed boards only: they are the
+ones RA gives a best in milliseconds for.
+
+**The recap.** The panel used to vanish the instant RetroArch closed — exactly
+when the evening's tally becomes interesting. When a session ends, the daemon
+assembles a recap from its session log before closing it (`src/recap.ts`): time,
+unlocks with their pictures, points, attempts per board with the session's
+best. It publishes it with an `until` twenty seconds out; `HudState.active` keeps
+the bars up while it is set, and the daemon clears it on its own clock, which
+hides them. Loading other content clears it at once, so the next game never
+shows the last one's recap, and a sitting that produced nothing in under a
+minute gets none.
 
 ## Bar geometry
 

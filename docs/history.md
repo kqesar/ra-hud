@@ -36,7 +36,8 @@ report a no-op instead of doubling the evening's point total.
 
 ```sql
 session(id, started_at, ended_at, game_id, system, game, hardcore)
-unlock (session_id, achievement_id, at, points, hardcore)   -- PK on the pair
+unlock (session_id, achievement_id, at, points, hardcore,  -- PK on the pair
+        screenshot)                                         -- revision 2
 attempt(id, session_id, leaderboard_id, started_at, ended_at,
         outcome, value, value_ms, formatted)
 ```
@@ -55,6 +56,11 @@ once the summary has caught up. A ROM RA does not know keeps it null.
 the board uses; `value_ms` is the same figure in milliseconds, and only exists
 for a time-formatted board. A best and a median need one unit to be comparable;
 a score board contributes attempt counts and a sparkline, but no "record".
+
+`unlock.screenshot` (revision 2) is the path of RetroArch's own capture of the
+unlock, when it took one — never image data. It is what the end-of-session
+recap's gallery reads; see *The moment of the unlock* in `panel.md`. The upgrade
+from revision 1 is tested against a file database holding rows, which it keeps.
 
 ### Migration discipline
 
