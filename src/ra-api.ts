@@ -503,7 +503,7 @@ export async function fetchGameProgression(
 }
 
 /**
- * Counters for one game, and nothing else -- the cheapest question RA answers.
+ * Counters per game, and nothing else -- the cheapest question RA answers.
  *
  * This is the sentinel of the polling layer: a few hundred bytes asking "did
  * anything move?", so that the heavy `API_GetGameInfoAndUserProgress` is only
@@ -514,20 +514,27 @@ export async function fetchGameProgression(
  * The response is a map keyed by game id as a string, and its entries have the
  * exact shape of the `Awarded` map in the user summary -- hence the schema reuse.
  */
-export async function fetchUserGameProgress(
+export async function fetchUserProgress(
   config: Config,
-  gameId: number,
+  gameIds: number[],
   signal?: AbortSignal,
-): Promise<GameCounters | null> {
+): Promise<Map<number, GameCounters>> {
   const url = new URL(`${API_BASE}/API_GetUserProgress.php`);
   url.searchParams.set("u", config.username);
   url.searchParams.set("y", config.apiKey);
-  url.searchParams.set("i", String(gameId));
+  // A CSV: the loaded game and its subsets in one request (observed
+  // 2026-10-18, "355,38565" answered both), so subsets cost the sentinel nothing.
+  url.searchParams.set("i", gameIds.join(","));
 
   const body = await getJson(url.toString(), signal);
   const map = parseOrThrow(userProgressSchema, body, "user game progress");
   // A game RA has no record of yields an entry-less map rather than an error.
-  return map[String(gameId)] ?? null;
+  const out = new Map<number, GameCounters>();
+  for (const id of gameIds) {
+    const counters = map[String(id)];
+    if (counters) out.set(id, counters);
+  }
+  return out;
 }
 
 /**

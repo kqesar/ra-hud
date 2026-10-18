@@ -7,7 +7,7 @@ import type { HudGameAchievement } from "./state.ts";
 const ROW = {
   id: 2192, title: "Bested Blind", description: "", points: 10, trueRatio: 0, type: "",
   badgeUrl: "file:///badges/2192.png", url: "", unlocked: true, unlockedAt: null, hardcore: true,
-  rarityPct: null, rarityHardcorePct: null, displayOrder: 0, places: [],
+  rarityPct: null, rarityHardcorePct: null, displayOrder: 0, places: [], set: null,
 } satisfies HudGameAchievement;
 
 function input(overrides: Partial<RecapInput> = {}): RecapInput {

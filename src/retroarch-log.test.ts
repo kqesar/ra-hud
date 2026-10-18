@@ -256,8 +256,19 @@ test("the original cartridge is identified, archive path and parentheses intact"
   deepStrictEqual(applyGameLines(UNKNOWN_VERDICT, CART_SESSION), {
     kind: "identified",
     gameId: 355,
+    hash: "0123456789abcdef0123456789abcdef",
     content: CART_PATH,
   });
+});
+
+test("the hash is the last parenthesis, whatever the title holds", () => {
+  const verdict = applyGameLines(
+    UNKNOWN_VERDICT,
+    '[INFO] [RCHEEVOS] Identified game: 11240 "Castlevania (Prototype) (Beta)" (ABCDEF0123456789ABCDEF0123456789)',
+  );
+  deepStrictEqual(verdict.kind === "identified" ? verdict.hash : null, "abcdef0123456789abcdef0123456789");
+  const bare = applyGameLines(UNKNOWN_VERDICT, "[INFO] [RCHEEVOS] Identified game: 355");
+  deepStrictEqual(bare.kind === "identified" ? bare.hash : undefined, null, "no hash, still identified");
 });
 
 test("between the hash and RA's answer, the content is still being identified", () => {
@@ -371,7 +382,12 @@ test("the tail follows the verdict as new content loads", async () => {
 
   await appendFile(path, `[INFO] [RCHEEVOS] Unloading game 0\n${CART_SESSION}\n`);
   await tail.poll(path);
-  deepStrictEqual(tail.verdict(), { kind: "identified", gameId: 355, content: CART_PATH });
+  deepStrictEqual(tail.verdict(), {
+    kind: "identified",
+    gameId: 355,
+    hash: "0123456789abcdef0123456789abcdef",
+    content: CART_PATH,
+  });
 
   await rm(join(path, ".."), { recursive: true, force: true });
 });

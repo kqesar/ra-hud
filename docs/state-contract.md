@@ -47,7 +47,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 10,
+  "schemaVersion": 19,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -77,6 +77,10 @@ than a tick of *wrong* ones.
   // FormattedScore strings; null where you have no entry.
   "boards": [ { "id": 65174, "title": "Moldorm Speedrun", "description": "…",
                 "best": "0:16.10", "rank": 476, "top": "0:07.93", "topUser": "…" } ],
+  // The bonus sets the content runs beside its core set, earned in the mode
+  // played; [] without the log tap -- see subsets.md. `progress` stays the core's.
+  "subsets": [ { "gameId": 38565, "title": "Low%", "earned": 0, "total": 14,
+                 "url": "https://retroachievements.org/game/38565" } ],
   "hardcore": true,           // mode of the *session*, per retroarch.cfg
   "hardcoreSource": "retroarch-config",   // | "unlock-heuristic"
   "profile": { "user": "…", "totalPoints": 270,
@@ -90,7 +94,7 @@ than a tick of *wrong* ones.
                "earnedHardcore": 0, "pointsHardcore": 0 },
   "recent":  [ { "id": 10035, "title": "…", "points": 3, "badgeUrl": "…",
                  "unlockedAt": "…", "hardcore": true } ],
-  "achievements": [            // full set for the current game, locked included
+  "achievements": [            // full set for the current game, locked included, subsets after
     { "id": 10035, "title": "Cong-Napped", "description": "…",
       "points": 3, "trueRatio": 3, "type": "progression",
       "badgeUrl": "…", "url": "https://retroachievements.org/achievement/10035",
@@ -99,7 +103,10 @@ than a tick of *wrong* ones.
       // Where the set ties it, in the set author's words; [] when the set names
       // no places. Arrives once the set's logic is loaded, a little after the
       // list itself -- see *Places, everywhere*.
-      "places": ["In Thieves' Town"] }
+      "places": ["In Thieves' Town"],
+      // The subset it belongs to ("Low%"), null for the core set. A subset's rows
+      // follow the core's, display orders from 100000 up.
+      "set": null }
   ],
   "consoles": [                // RA's per-console "Progression Status"
     { "id": 3, "name": "SNES", "fullName": "SNES/Super Famicom",
@@ -127,7 +134,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 10,
+  "schemaVersion": 19,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   // Which game these rows describe. A mismatch against state.json means the
   // pair was caught mid-swap; the panel drops this payload for that tick.

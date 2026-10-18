@@ -75,7 +75,12 @@ Order: foundations first, so every later contract change is checked.
   against the cached logic's; a difference refetches and recompiles. Free in the
   normal case, checked on three real sets with no false drift. See
   `docs/live-memory.md#when-the-set-is-revised`.
-- [ ] **4. Subsets** (#1) — `r=achievementsets`, bonus sets on the panel.
+- [x] **4. Subsets** (#1). The log's hash names the content's sets
+  (`r=achievementsets`, cached a week); the live layer compiles them with the
+  core, the sentinel asks for every set in one request, and each subset's web
+  list is fetched on its own schedule. Tested for real on A Link to the Past:
+  Low% 0/14 beside 74/109, 123 triggers in the same 4 spans, standings and
+  placement unaffected. Schema 19. See `docs/subsets.md`.
 - [ ] **5. Hardcore followed live from the log** (#3).
 - [ ] **6. Achievement of the week** (#4).
 - [ ] **7. French console legend** (#5) — "Beaten / Mastered" and the rest.

@@ -31,6 +31,7 @@ function achievement(
     rarityHardcorePct: null,
     displayOrder: id,
     places: [],
+    set: null,
   };
 }
 

@@ -83,9 +83,13 @@ import {
 import {
   type ConnectCredentials,
   fetchPatch,
+  fetchSubsets,
   type PatchData,
   readCachedPatch,
+  readCachedSubsets,
+  type Subset,
   writeCachedPatch,
+  writeCachedSubsets,
 } from "./ra-connect.ts";
 import { officialIds, setDrift } from "./set-revision.ts";
 import type { LeaderboardEvent } from "./retroarch-log.ts";
@@ -236,12 +240,17 @@ export class LiveLayer {
   private hereReading: HereReading | null = null;
   private available = false;
   private reason: string | null = "no game loaded";
-  /** The official achievement ids of the loaded logic, for `checkRevision`. */
-  private logicIds: Set<number> = new Set();
-  /** Whether the loaded logic came from the disk cache rather than RA this run. */
-  private logicFromCache = false;
-  /** Whether `checkRevision` has already judged this game load. */
-  private revisionChecked = false;
+  /** The content's RA hash, which names its subsets; null without the log tap. */
+  private hash: string | null = null;
+  /** The bonus sets compiled beside the core one. */
+  private subsetList: Subset[] = [];
+  /** The official achievement ids of the loaded logic per set game id, for `checkRevision`. */
+  private logicIds: Map<number, Set<number>> = new Map();
+  /** Whether each half of the logic came from the disk cache rather than RA this run. */
+  private coreFromCache = false;
+  private subsetsFromCache = false;
+  /** The sets `checkRevision` has already judged this game load. */
+  private revisionChecked: Set<number> = new Set();
   /**
    * Frames are not advancing. The panel then becomes a reading surface: the
    * player is looking at it rather than at the game, so the row caps that keep
@@ -288,13 +297,14 @@ export class LiveLayer {
     gameId: number,
     credentials: ConnectCredentials | null,
     signal?: AbortSignal,
+    hash: string | null = null,
   ): Promise<void> {
     if (this.gameId === gameId) return;
     this.clear();
     this.gameId = gameId;
 
     let patch = await readCachedPatch(this.config.patchCacheDir, gameId);
-    this.logicFromCache = patch !== null;
+    this.coreFromCache = patch !== null;
     if (!patch) {
       if (!credentials) {
         this.reason = "no RetroAchievements credentials in retroarch.cfg";
@@ -307,7 +317,11 @@ export class LiveLayer {
         return;
       }
     }
-    await this.compile(gameId, patch, credentials, signal);
+    this.hash = hash;
+    const subsets = await this.loadSubsets(credentials, signal);
+    // The game may have changed while the set list was out.
+    if (this.gameId !== gameId) return;
+    await this.compile(gameId, patch, subsets, credentials, signal);
   }
 
   /** Fetch a game's logic from the Connect API and cache it; throws on a failed fetch only. */
@@ -329,62 +343,137 @@ export class LiveLayer {
   }
 
   /**
-   * Compare the web set with the logic loaded from the disk cache, once per
-   * game load, and refetch the logic if the set was revised since it was cached
+   * The loaded content's subsets, by its hash: from the disk cache within its
+   * week, else from RA, else last week's, else none. Without a hash (no log
+   * tap) there is no way to ask, and the content runs its core set alone here.
+   */
+  private async loadSubsets(credentials: ConnectCredentials | null, signal?: AbortSignal): Promise<Subset[]> {
+    const hash = this.hash;
+    if (hash === null) return [];
+    const cached = await readCachedSubsets(this.config.patchCacheDir, hash);
+    this.subsetsFromCache = cached !== null;
+    if (cached?.fresh) return cached.subsets;
+    if (!credentials) return cached?.subsets ?? [];
+    try {
+      const subsets = await this.fetchSubsetsAndCache(hash, credentials, signal);
+      this.subsetsFromCache = false;
+      return subsets;
+    } catch (error) {
+      log(`live: subsets unavailable for this content: ${(error as Error).message}`);
+      return cached?.subsets ?? [];
+    }
+  }
+
+  private async fetchSubsetsAndCache(
+    hash: string,
+    credentials: ConnectCredentials,
+    signal?: AbortSignal,
+  ): Promise<Subset[]> {
+    const subsets = await fetchSubsets(hash, credentials, signal);
+    try {
+      await writeCachedSubsets(this.config.patchCacheDir, hash, subsets);
+    } catch (error) {
+      log(`subset cache not written: ${String(error)}`);
+    }
+    return subsets;
+  }
+
+  /** The bonus sets compiled beside the core one, in RA's order. */
+  subsets(): { gameId: number; title: string }[] {
+    return this.subsetList.map((s) => ({ gameId: s.gameId, title: s.title }));
+  }
+
+  /**
+   * Compare the web sets with the logic loaded from the disk cache, once per set
+   * per game load, and refetch what was revised since it was cached
    * (src/set-revision.ts). RetroArch fetches the logic fresh at every load, so
    * this brings the layer back to what the emulator is actually evaluating.
    *
-   * Only cached logic is ever questioned: logic fetched during this run is what
-   * RA serves now, and a web set that still disagrees with it must not cause a
-   * refetch on every poll. A failed refetch keeps the logic already compiled.
+   * `web` holds the official ids of each set whose web list is in hand, keyed by
+   * that set's game id (the core game's, or a subset's); a set whose list has
+   * not arrived yet is judged when it does. Only cached logic is ever
+   * questioned: logic fetched during this run is what RA serves now, and a web
+   * set that still disagrees with it must not cause a refetch on every poll. A
+   * failed refetch keeps the logic already compiled.
    *
    * True when the logic was reloaded, which also dropped the standings.
    */
   async checkRevision(
     gameId: number,
-    webIds: number[],
+    web: ReadonlyMap<number, number[]>,
     credentials: ConnectCredentials | null,
     signal?: AbortSignal,
   ): Promise<boolean> {
-    if (this.gameId !== gameId || this.revisionChecked || !this.logicFromCache) return false;
-    const drift = setDrift(webIds, this.logicIds);
-    if (drift === null) {
-      this.revisionChecked = true;
-      return false;
+    if (this.gameId !== gameId) return false;
+    let core = false;
+    let subsets = false;
+    for (const [setId, webIds] of web) {
+      const logic = this.logicIds.get(setId);
+      if (logic === undefined || this.revisionChecked.has(setId)) continue;
+      this.revisionChecked.add(setId);
+      const isCore = setId === gameId;
+      if (isCore ? !this.coreFromCache : !this.subsetsFromCache) continue;
+      const drift = setDrift(webIds, logic);
+      if (drift === null) continue;
+      log(
+        `live: set ${setId} revised since its logic was cached ` +
+          `(${drift.added.length} added, ${drift.removed.length} removed); refetching`,
+      );
+      if (isCore) core = true;
+      else subsets = true;
     }
-    log(
-      `live: set ${gameId} revised since its logic was cached ` +
-        `(${drift.added.length} added, ${drift.removed.length} removed); refetching`,
-    );
-    this.revisionChecked = true;
-    if (!credentials) return false;
-    let patch: PatchData;
+    if ((!core && !subsets) || !credentials) return false;
+
+    let patch: PatchData | null = null;
+    let subsetList = this.subsetList;
     try {
-      patch = await this.fetchAndCache(gameId, credentials, signal);
+      if (core) patch = await this.fetchAndCache(gameId, credentials, signal);
+      if (subsets && this.hash !== null) subsetList = await this.fetchSubsetsAndCache(this.hash, credentials, signal);
     } catch (error) {
       log(`live: refetching the logic of game ${gameId} failed, keeping the cached one: ${(error as Error).message}`);
       return false;
     }
-    // The game may have changed while the request was out.
+    // The game may have changed while the requests were out.
     if (this.gameId !== gameId) return false;
-    const after = setDrift(webIds, officialIds(patch.Achievements));
-    if (after !== null) log(`live: the refetched logic of game ${gameId} still differs from the web set; keeping it`);
+    patch ??= await readCachedPatch(this.config.patchCacheDir, gameId);
+    if (patch === null) return false;
+
+    const checked = this.revisionChecked;
+    const coreFromCache = this.coreFromCache && !core;
+    const subsetsFromCache = this.subsetsFromCache && !subsets;
+    const hash = this.hash;
     this.clear();
     this.gameId = gameId;
-    this.logicFromCache = false;
-    this.revisionChecked = true;
-    await this.compile(gameId, patch, credentials, signal);
+    this.hash = hash;
+    this.coreFromCache = coreFromCache;
+    this.subsetsFromCache = subsetsFromCache;
+    this.revisionChecked = checked;
+    await this.compile(gameId, patch, subsetList, credentials, signal);
+    for (const [setId, webIds] of web) {
+      const logic = this.logicIds.get(setId);
+      if (logic !== undefined && setDrift(webIds, logic) !== null) {
+        log(`live: the refetched logic of set ${setId} still differs from the web set; keeping it`);
+      }
+    }
     return true;
   }
 
-  /** Compile a game's definitions into the readers and evaluators below. */
+  /** Compile a game's definitions, core and subsets together, into the readers and evaluators below. */
   private async compile(
     gameId: number,
     patch: PatchData,
+    subsets: Subset[],
     credentials: ConnectCredentials | null,
     signal?: AbortSignal,
   ): Promise<void> {
-    this.logicIds = officialIds(patch.Achievements);
+    this.subsetList = subsets;
+    this.logicIds = new Map([[gameId, officialIds(patch.Achievements)]]);
+    for (const subset of subsets) this.logicIds.set(subset.gameId, officialIds(subset.achievements));
+    // rcheevos runs every set of the content in one runtime, and so does this
+    // layer: a subset's counters, radar rows and places are drawn like the
+    // core's, and its unlocks arrive on the same log lines.
+    const achievements = [...patch.Achievements, ...subsets.flatMap((s) => s.achievements)];
+    const leaderboards = [...patch.Leaderboards, ...subsets.flatMap((s) => s.leaderboards)];
     const addresses = new Map<number, number>();
 
     if (this.config.localRichPresence && patch.RichPresencePatch) {
@@ -395,19 +484,19 @@ export class LiveLayer {
     }
 
     if (this.config.trackers) {
-      this.trackables = compileTrackers(patch.Achievements);
+      this.trackables = compileTrackers(achievements);
       trackerAddresses(this.trackables, addresses);
     }
 
     // The radar is a superset of the challenge indicators and reports them from
     // the same pass, so exactly one of the two paths compiles.
     if (this.config.proximity) {
-      this.proximities = compileProximity(patch.Achievements);
+      this.proximities = compileProximity(achievements);
       proximityAddresses(this.proximities, addresses);
       // Only the radar renders conditions, so only the radar pays for the notes.
       await this.loadCodeNotes(gameId, credentials, signal);
     } else if (this.config.challenges) {
-      this.challengeables = compileChallenges(patch.Achievements);
+      this.challengeables = compileChallenges(achievements);
       challengeAddresses(this.challengeables, addresses);
     }
 
@@ -415,13 +504,13 @@ export class LiveLayer {
     // point is that a set's own place selector is something every location-bound
     // trigger already gates on.
     if (this.config.here) {
-      this.hereSet = compileHere(patch.Achievements);
+      this.hereSet = compileHere(achievements);
       hereAddresses(this.hereSet, addresses);
       this.places = placesOf(this.hereSet, this.script);
     }
 
     if (this.config.leaderboards) {
-      const compiled = compileLeaderboards(patch.Leaderboards);
+      const compiled = compileLeaderboards(leaderboards);
       for (const entry of compiled) this.leaderboards.set(entry.id, entry);
       // Only RAM-backed leaderboards contribute addresses; the clock-driven ones
       // read nothing at all.
@@ -553,9 +642,12 @@ export class LiveLayer {
     this.strikes = 0;
     this.distrusted = false;
     this.attempts.clear();
-    this.logicIds = new Set();
-    this.logicFromCache = false;
-    this.revisionChecked = false;
+    this.hash = null;
+    this.subsetList = [];
+    this.logicIds = new Map();
+    this.coreFromCache = false;
+    this.subsetsFromCache = false;
+    this.revisionChecked = new Set();
   }
 
   /**

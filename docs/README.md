@@ -13,6 +13,7 @@ One file per subject; this page is the overview.
 | [`log-tap.md`](log-tap.md) | RetroArch's log as the sub-second event source: unlocks, leaderboard brackets |
 | [`live-memory.md`](live-memory.md) | the trigger engine, pointer chains, trackers, leaderboard timers, the server oracle |
 | [`radars.md`](radars.md) | the missable radar, what is playable here, the proximity radar |
+| [`subsets.md`](subsets.md) | bonus sets beside the core set: from the content's hash to a line on the panel |
 | [`history.md`](history.md) | the SQLite session log |
 | [`state-contract.md`](state-contract.md) | the two state files the panel reads, and the artwork cache |
 | [`polling.md`](polling.md) | how the RA request budget is spent, and validation at the boundaries |
@@ -187,6 +188,7 @@ sequenceDiagram
 | `src/titles.test.ts` | Its test cases, including the sequel-number trap |
 | `src/session.ts` | One loaded game's lifetime, and whether RA has caught up with it |
 | `src/set-revision.ts` | Whether the set was revised since its logic was cached: the web set's ids against the patch's |
+| `src/subsets.ts` | The loaded content's subsets on the web side: their lists and when each is fetched |
 | `src/owed.ts` | Per-game fetches deferred off the game-load burst, and their shared retry policy |
 | `src/api-schedule.ts` | When each RA call may next go out: due times, the shared backoff, the 429 floor, the post-unlock burst |
 | `src/checkup.ts` | The verdicts behind `pnpm checkup` (`scripts/checkup.ts`) |

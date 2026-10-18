@@ -238,6 +238,30 @@ Item {
       }
     }
 
+    // The bonus sets, one line each under the core set's bar: RA counts them
+    // apart, and folding them into 74/109 would misstate both. Clicking opens
+    // the subset's own page.
+    Repeater {
+      model: HudState.syncing ? [] : HudState.subsets
+
+      Text {
+        required property var modelData
+        width: parent.width
+        text: modelData.title.toUpperCase() + " · " + modelData.earned + "/" + modelData.total
+        color: subsetArea.containsMouse ? Theme.accent : Theme.textDim
+        font.pixelSize: Theme.fontSmall
+        elide: Text.ElideRight
+
+        MouseArea {
+          id: subsetArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: Links.open(modelData.url)
+        }
+      }
+    }
+
     // ---- latest unlock ----------------------------------------------------
     Rectangle { width: parent.width; height: 1; color: Theme.border }
 

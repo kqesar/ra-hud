@@ -82,6 +82,11 @@ Singleton {
   readonly property var onThisGame: hasData && data.onThisGame ? data.onThisGame : null
   /** Every leaderboard of the game with where you stand; for the dashboard. */
   readonly property var boards: hasData && data.boards ? data.boards : []
+  /**
+   * The bonus sets the game runs beside its core set ("Low%"), each with its own
+   * count in the mode played. `progress` stays the core set's.
+   */
+  readonly property var subsets: hasData && data.subsets ? data.subsets : []
   readonly property bool ended: recap !== null && data.contentLoaded !== true
   readonly property bool stale: hasData && data.stale === true
 
@@ -222,7 +227,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 18) return parsed;
+      if (parsed && parsed.schemaVersion === 19) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

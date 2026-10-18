@@ -34,6 +34,7 @@ function achievement(
     rarityHardcorePct: 25,
     displayOrder: id,
     places: [],
+    set: null,
     ...overrides,
   };
 }
@@ -229,6 +230,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     recap: null,
     onThisGame: null,
     boards: [],
+    subsets: [],
     ...overrides,
   };
 }

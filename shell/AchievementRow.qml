@@ -46,6 +46,8 @@ Item {
       default: return "";
     }
   }
+  /** The subset it belongs to ("LOW%"), empty for the core set. */
+  readonly property string setLabel: achievement && achievement.set ? achievement.set.toUpperCase() : ""
 
   implicitHeight: achievement ? Math.max(badge.height, texts.implicitHeight) : 0
   visible: achievement !== null
@@ -115,6 +117,29 @@ Item {
           anchors.centerIn: parent
           text: row.typeLabel
           color: parent.tint
+          font.pixelSize: Theme.fontTiny - 1
+          font.bold: true
+          font.letterSpacing: 0.5
+        }
+      }
+
+      // Which subset, in the neutral grey of everything that is context rather
+      // than state: the type's colour already carries the meaning.
+      Rectangle {
+        anchors.verticalCenter: parent.verticalCenter
+        width: setText.implicitWidth + 8
+        height: setText.implicitHeight + 2
+        radius: 2
+        visible: row.setLabel !== ""
+        color: "transparent"
+        border.width: 1
+        border.color: Theme.border
+
+        Text {
+          id: setText
+          anchors.centerIn: parent
+          text: row.setLabel
+          color: Theme.textDim
           font.pixelSize: Theme.fontTiny - 1
           font.bold: true
           font.letterSpacing: 0.5

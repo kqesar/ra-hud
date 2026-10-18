@@ -201,8 +201,11 @@ export type RcheevosVerdict =
   | { kind: "unknown" }
   /** rcheevos is hashing the content and asking RA about it. */
   | { kind: "identifying"; content: string | null }
-  /** RA knows the hash. */
-  | { kind: "identified"; gameId: number; content: string | null }
+  /**
+   * RA knows the hash. `hash` is the ROM's RA hash, which is what asks RA for
+   * every set the content loads -- core and subsets (`fetchAchievementSets`).
+   */
+  | { kind: "identified"; gameId: number; hash: string | null; content: string | null }
   /** RA does not know the hash. */
   | { kind: "unrecognized"; content: string | null };
 
@@ -227,6 +230,8 @@ const IDENTIFYING = /\bIdentifying game:\s*(.*?)\s*$/;
 /** The buffer form wraps the path in parentheses; the path itself may contain some. */
 const IDENTIFYING_BUFFER = /^\d+ bytes at \S+ \((.*)\)$/;
 const IDENTIFIED = /\bIdentified game:\s*(\d+)\b/;
+/** The hash closes the line, after a title that may hold parentheses of its own. */
+const IDENTIFIED_HASH = /\(([0-9a-f]{32})\)\s*$/i;
 const UNRECOGNIZED = /\bUnknown game\b|\bGame not recognized\b/;
 const LOAD_FAILED = /\bLoad failed\b/;
 const UNLOADING = /\bUnloading game\b/;
@@ -248,7 +253,9 @@ function nextVerdict(verdict: RcheevosVerdict, line: string): RcheevosVerdict {
   const identified = IDENTIFIED.exec(line);
   if (identified) {
     const gameId = validId(identified[1]);
-    return gameId === null ? verdict : { kind: "identified", gameId, content: contentOf(verdict) };
+    if (gameId === null) return verdict;
+    const hash = IDENTIFIED_HASH.exec(line)?.[1]?.toLowerCase() ?? null;
+    return { kind: "identified", gameId, hash, content: contentOf(verdict) };
   }
 
   // Before LOAD_FAILED: the rcheevos line is "Load failed (-29): Unknown game".

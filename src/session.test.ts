@@ -56,6 +56,7 @@ test("a fresh session starts with nothing inherited", () => {
     startedAt: STARTED_AT,
     gameIdBefore: 1,
     identifiedId: null,
+    identifiedHash: null,
     liveGameId: null,
     setIsEmpty: false,
     suppression: null,

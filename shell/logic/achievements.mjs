@@ -92,24 +92,37 @@ export function sortAchievements(rows, all, key, ascending, hardcore) {
 }
 
 /**
- * The achievements still to earn, grouped by their first place, places in
- * play order and the unplaced last: the dashboard's list. Each group says how
- * many the place holds in all, earned or not.
+ * The achievements still to earn, as the dashboard lists them: the core set's
+ * grouped by their first place, places in play order and the unplaced last,
+ * then each subset as a group of its own, in the order the list carries them.
+ * Each group says how many it holds in all, earned or not; `set` is the
+ * subset's title, null for the core's groups.
  */
-export function groupByPlace(achievements, hardcore) {
-  const rank = placeOrder(achievements);
+export function groupForDashboard(achievements, hardcore) {
+  const core = achievements.filter(a => !a.set);
+  const rank = placeOrder(core);
   const missing = {};
   const total = {};
-  for (const a of achievements) {
+  for (const a of core) {
     const p = firstPlace(a);
     total[p] = (total[p] || 0) + 1;
     if (!earnedInMode(a, hardcore)) (missing[p] = missing[p] || []).push(a);
   }
-  return Object.keys(missing)
+  const groups = Object.keys(missing)
     .sort((x, y) => (x === "" ? 1 : y === "" ? -1 : rank[x] - rank[y]))
     .map(p => ({
+      set: null,
       place: p,
       rows: missing[p].sort((a, b) => a.displayOrder - b.displayOrder),
       total: total[p],
     }));
+
+  const sets = [];
+  for (const a of achievements) if (a.set && sets.indexOf(a.set) < 0) sets.push(a.set);
+  for (const set of sets) {
+    const mine = achievements.filter(a => a.set === set);
+    const rows = mine.filter(a => !earnedInMode(a, hardcore)).sort((a, b) => a.displayOrder - b.displayOrder);
+    if (rows.length > 0) groups.push({ set, place: "", rows, total: mine.length });
+  }
+  return groups;
 }

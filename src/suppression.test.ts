@@ -25,7 +25,7 @@ function input(overrides: Partial<SuppressionInput> = {}): SuppressionInput {
 
 const unrecognized: RcheevosVerdict = { kind: "unrecognized", content: SEED };
 const identifying: RcheevosVerdict = { kind: "identifying", content: SEED };
-const identified: RcheevosVerdict = { kind: "identified", gameId: 355, content: SEED };
+const identified: RcheevosVerdict = { kind: "identified", gameId: 355, hash: null, content: SEED };
 
 test("an ordinary game shows the panel", () => {
   strictEqual(suppressionFor(input({ verdict: identified })), null);

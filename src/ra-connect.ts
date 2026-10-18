@@ -178,3 +178,147 @@ export async function writeCachedPatch(
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, `${gameId}.json`), JSON.stringify(patch), "utf8");
 }
+
+/**
+ * Every set the loaded content runs, from its RA hash: `r=achievementsets`, the
+ * call rcheevos itself makes at game load since 1.22.
+ *
+ * Shape observed 2026-10-18 for A Link to the Past (hash 608c22b8...):
+ * `{Success, GameId, Title, RichPresencePatch, Sets: [{Title, Type,
+ * AchievementSetId, GameId, Achievements, Leaderboards}]}`. The core set has
+ * `Type: "core"` and a null title; each bonus set ("Low%", `Type: "bonus"`) has
+ * its own `GameId` on the web API (38565), which is how its progress is read.
+ * Achievements and leaderboards have the same shape as `r=patch`.
+ */
+const achievementSetSchema = z
+  .object({
+    Title: z.string().nullish(),
+    Type: z.string().default("core"),
+    AchievementSetId: z.coerce.number(),
+    GameId: z.coerce.number(),
+    Achievements: z.array(achievementSchema).default([]),
+    Leaderboards: z.array(leaderboardSchema).default([]),
+  })
+  .loose();
+
+const achievementSetsSchema = z
+  .object({
+    Success: z.boolean().optional(),
+    GameId: z.coerce.number(),
+    Sets: z.array(achievementSetSchema).default([]),
+  })
+  .loose();
+
+/** A set the content loads beside its core set: a bonus set, or another kind RA adds. */
+export type Subset = {
+  /** The web API's id for this set, distinct from the core game's. */
+  gameId: number;
+  title: string;
+  type: string;
+  achievements: PatchData["Achievements"];
+  leaderboards: PatchData["Leaderboards"];
+};
+
+/**
+ * The subsets of the content with this hash -- every set but the core one, which
+ * keeps coming from `r=patch` and its cache. Empty for the many games with none.
+ */
+export async function fetchSubsets(
+  hash: string,
+  credentials: ConnectCredentials,
+  signal?: AbortSignal,
+): Promise<Subset[]> {
+  const body = new URLSearchParams({
+    u: credentials.username,
+    t: credentials.token,
+    r: "achievementsets",
+    m: hash,
+  });
+
+  let response: Response;
+  try {
+    response = await fetch(ENDPOINT, {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "user-agent": USER_AGENT,
+      },
+      ...(signal ? { signal } : {}),
+    });
+  } catch (error) {
+    throw new ConnectError(`set list request failed: ${(error as Error).message}`);
+  }
+  if (!response.ok) throw new ConnectError(`set list request: HTTP ${response.status}`);
+
+  const parsed = achievementSetsSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new ConnectError(
+      "set list response did not match the expected shape: " +
+        parsed.error.issues.map((issue) => issue.path.join(".")).join(", "),
+    );
+  }
+  if (parsed.data.Success === false) throw new ConnectError("set list request was refused");
+
+  return parsed.data.Sets.filter((set) => set.Type !== "core").map((set) => ({
+    gameId: set.GameId,
+    title: set.Title || `Set ${set.AchievementSetId}`,
+    type: set.Type,
+    achievements: set.Achievements,
+    leaderboards: set.Leaderboards,
+  }));
+}
+
+/**
+ * A week, like the code notes. Unlike the core logic, a new subset leaves no
+ * trace in anything else the daemon reads -- the core set's web list does not
+ * move -- so the revision check cannot catch it, and an expiry has to.
+ */
+const SUBSETS_TTL_MS = 7 * 24 * 60 * 60_000;
+
+const cachedSubsetsSchema = z.object({
+  fetchedAt: z.number(),
+  subsets: z.array(
+    z.object({
+      gameId: z.number(),
+      title: z.string(),
+      type: z.string(),
+      achievements: z.array(achievementSchema),
+      leaderboards: z.array(leaderboardSchema),
+    }),
+  ),
+});
+
+function subsetsFile(directory: string, hash: string): string {
+  return join(directory, "sets", `${hash}.json`);
+}
+
+/**
+ * The cached subsets of a hash, with whether they are within their week. A
+ * stale entry is still returned: when RA cannot be reached, last week's subsets
+ * beat none. Null when nothing usable is cached.
+ */
+export async function readCachedSubsets(
+  directory: string,
+  hash: string,
+  now = Date.now(),
+): Promise<{ subsets: Subset[]; fresh: boolean } | null> {
+  try {
+    const parsed = cachedSubsetsSchema.safeParse(JSON.parse(await readFile(subsetsFile(directory, hash), "utf8")));
+    if (!parsed.success) return null;
+    return { subsets: parsed.data.subsets, fresh: now - parsed.data.fetchedAt <= SUBSETS_TTL_MS };
+  } catch {
+    return null;
+  }
+}
+
+/** Throws and lets the caller log, like `writeCachedPatch`. An empty list is cached too. */
+export async function writeCachedSubsets(
+  directory: string,
+  hash: string,
+  subsets: Subset[],
+  now = Date.now(),
+): Promise<void> {
+  await mkdir(join(directory, "sets"), { recursive: true });
+  await writeFile(subsetsFile(directory, hash), JSON.stringify({ fetchedAt: now, subsets }), "utf8");
+}

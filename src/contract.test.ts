@@ -73,6 +73,7 @@ const FULL: HudState = {
   recap: null,
   onThisGame: null,
   boards: [],
+  subsets: [{ gameId: 2, title: "Low%", earned: 0, total: 14, url: "" }],
 };
 
 test("every field the panel reads from the state files is one the daemon writes", () => {

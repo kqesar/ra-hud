@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 
 export type HudAchievement = {
   id: number | null;
@@ -69,6 +69,25 @@ export type HudGameAchievement = {
    * not appear at all. See `placesOf` in `src/here.ts`.
    */
   places: string[];
+  /**
+   * The subset it belongs to, by its title ("Low%"), or null for the core set.
+   * A subset's rows sit after the core's in display order. See `src/subsets.ts`.
+   */
+  set: string | null;
+};
+
+/**
+ * One bonus set the loaded content runs beside its core set, with where you
+ * stand on it in the mode played. Its achievements are in the main list, each
+ * carrying the subset's title in `set`. See `src/subsets.ts`.
+ */
+export type HudSubset = {
+  /** The web API's id for the subset, which is also its page. */
+  gameId: number;
+  title: string;
+  earned: number;
+  total: number;
+  url: string;
 };
 
 /**
@@ -374,6 +393,12 @@ export type HudState = {
    * request. Empty until the set's logic and the standings are loaded.
    */
   boards: HudBoard[];
+  /**
+   * The bonus sets the loaded content runs beside its core set, each with its
+   * own count. `progress` stays the core set's alone, like RA's own game page.
+   * Empty without the log tap, which is what names the content's hash.
+   */
+  subsets: HudSubset[];
 };
 
 export type HudBoard = {
@@ -563,6 +588,7 @@ export function toSlowState(
     recap: state.recap,
     onThisGame: state.onThisGame,
     boards: state.boards,
+    subsets: state.subsets,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -737,6 +763,7 @@ export function toHudState(
     recap: null,
     onThisGame: null,
     boards: [],
+    subsets: [],
     consoles: [],
   };
 }
@@ -892,6 +919,8 @@ export function toHudAchievements(progress: GameProgress): HudGameAchievement[] 
         // Filled in by the daemon once the set's logic is loaded; the web API
         // knows nothing about rooms.
         places: [],
+        // The core set's; `Subsets.fetched` labels a subset's own rows.
+        set: null,
       };
     })
     .sort((a, b) => a.displayOrder - b.displayOrder);
@@ -914,6 +943,8 @@ export type PendingUnlock = {
   /** RA's own timestamp shape, so it sorts against server values. */
   at: string;
   hardcore: boolean;
+  /** The subset it belongs to, or null for the core set: only a core unlock moves `progress`. */
+  set: string | null;
 };
 
 /** RA sends "YYYY-MM-DD HH:MM:SS" in UTC; match it so string sorts stay valid. */
@@ -935,6 +966,7 @@ export function pendingUnlockFrom(
     badgeUrl: achievement.badgeUrl,
     at: raTimestamp(at),
     hardcore,
+    set: achievement.set,
   };
 }
 
@@ -993,11 +1025,14 @@ export function applyPendingUnlocks(
     .sort((a, b) => (b.unlockedAt ?? "").localeCompare(a.unlockedAt ?? ""))
     .slice(0, recentCount);
 
-  const points = unconfirmed.reduce((sum, entry) => sum + entry.points, 0);
-  const hardcorePoints = unconfirmed
+  // `progress` is the core set's: a subset unlock is in the list and the recent
+  // rows, but counting it here would put 75/109 on screen for 74 core unlocks.
+  const core = unconfirmed.filter((entry) => entry.set === null);
+  const points = core.reduce((sum, entry) => sum + entry.points, 0);
+  const hardcorePoints = core
     .filter((entry) => entry.hardcore)
     .reduce((sum, entry) => sum + entry.points, 0);
-  const hardcoreCount = unconfirmed.filter((entry) => entry.hardcore).length;
+  const hardcoreCount = core.filter((entry) => entry.hardcore).length;
 
   return {
     achievements: mergedAchievements,
@@ -1007,7 +1042,7 @@ export function applyPendingUnlocks(
     progress: progress
       ? {
           ...progress,
-          earned: progress.earned + unconfirmed.length,
+          earned: progress.earned + core.length,
           points: progress.points + points,
           earnedHardcore: progress.earnedHardcore + hardcoreCount,
           pointsHardcore: progress.pointsHardcore + hardcorePoints,
@@ -1084,6 +1119,7 @@ export function slowFingerprint(state: HudState): string {
     // Every figure in it moves a few times an evening at most.
     onThisGame: state.onThisGame,
     boards: state.boards.map((b) => `${b.id}:${b.rank}:${b.best}:${b.top}`),
+    subsets: state.subsets.map((x) => `${x.gameId}:${x.earned}/${x.total}`),
   });
 }
 

@@ -36,6 +36,11 @@ export type Session = {
    * had not registered yet described the previous one, flashing "syncing".
    */
   identifiedId: number | null;
+  /**
+   * The content's RA hash from the same log line, latched with it. It is what
+   * names the content's subsets (`fetchSubsets`); null without the log tap.
+   */
+  identifiedHash: string | null;
   /** The RA game the live layer was set up for, once known. */
   liveGameId: number | null;
   /**
@@ -76,6 +81,7 @@ export function newSession(key: string, startedAt: Date, gameIdBefore: number | 
     startedAt,
     gameIdBefore,
     identifiedId: null,
+    identifiedHash: null,
     liveGameId: null,
     setIsEmpty: false,
     suppression: null,

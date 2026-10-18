@@ -11,7 +11,8 @@ import "logic/achievements.mjs" as A
  * HudState the bars do and reuses their rows; nothing here is computed that the
  * daemon did not publish.
  *
- *   - the whole list with every description, grouped by place in play order;
+ *   - the whole list with every description, grouped by place in play order,
+ *     then by subset;
  *   - what is within reach, without the bar's row cap;
  *   - every leaderboard with where you stand, not only the one running;
  *   - the game evening by evening, from the session log.
@@ -34,9 +35,10 @@ FloatingWindow {
 
   /**
    * Missing achievements grouped by their first place, places in the order the
-   * set first reaches them -- the same rule as the bar's "Lieu" sort.
+   * set first reaches them -- the same rule as the bar's "Lieu" sort -- then
+   * each subset as a group of its own.
    */
-  readonly property var groups: A.groupByPlace(HudState.achievements, HudState.hardcore)
+  readonly property var groups: A.groupForDashboard(HudState.achievements, HudState.hardcore)
 
   /** Everything the set ties to the room you are in, unearned, uncapped. */
   readonly property var hereAll: HudState.currentPlace === "" ? []
@@ -112,7 +114,8 @@ FloatingWindow {
 
               Text {
                 width: parent.width
-                text: (modelData.place === "" ? "SANS LIEU" : modelData.place.toUpperCase())
+                text: (modelData.set !== null ? modelData.set.toUpperCase()
+                       : modelData.place === "" ? "SANS LIEU" : modelData.place.toUpperCase())
                   + " · " + modelData.rows.length + " sur " + modelData.total
                 color: Theme.textDim
                 font.pixelSize: Theme.fontTiny

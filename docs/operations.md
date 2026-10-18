@@ -134,6 +134,10 @@ minutes instead of two seconds. `RA_RP_FRESHNESS_MS` tunes that trade-off.
   which of the two is on screen.
 - **The panel needs network.** Offline, it shows the last known state marked
   `stale`.
+- **Subsets need the log tap.** The content's hash, which names its bonus sets,
+  comes only from RetroArch's log; without it the core set runs alone. A
+  subset's leaderboards get no standings, and a newly created subset shows up
+  within a week. See [subsets](subsets.md#limits).
 - **Hardcore lags a mid-session toggle.** The mode comes from `retroarch.cfg`,
   which RetroArch only rewrites on exit; see *Hardcore vs softcore*. Without a
   readable config the daemon falls back to inferring it from unlock counts, which

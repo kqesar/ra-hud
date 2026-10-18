@@ -1,10 +1,10 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { earnedInMode, groupByPlace, placeOrder, placeTally, rarityOf, sortAchievements } from "./achievements.mjs";
+import { earnedInMode, groupForDashboard, placeOrder, placeTally, rarityOf, sortAchievements } from "./achievements.mjs";
 
 /** A minimal achievement: only what this module reads. */
 function ach(id, displayOrder, extra = {}) {
-  return { id, displayOrder, places: [], unlocked: false, hardcore: false, points: 5, ...extra };
+  return { id, displayOrder, places: [], unlocked: false, hardcore: false, points: 5, set: null, ...extra };
 }
 
 const ids = rows => rows.map(a => a.id);
@@ -110,12 +110,28 @@ test("the dashboard groups what is missing by place, in play order, unplaced las
     ach(4, 5, { places: ["Hyrule"] }),
     ach(5, 4, { places: ["Hyrule"], unlocked: true, hardcore: false }),
   ];
-  const groups = groupByPlace(set, true);
+  const groups = groupForDashboard(set, true);
   deepStrictEqual(groups.map(g => [g.place, ids(g.rows), g.total]), [
     ["Hyrule", [5, 4], 3],
     ["Palais de l'Est", [3], 1],
     ["", [2], 1],
   ]);
-  deepStrictEqual(groupByPlace(set, false).map(g => ids(g.rows)), [[4], [3], [2]],
+  deepStrictEqual(groupForDashboard(set, false).map(g => ids(g.rows)), [[4], [3], [2]],
                   "in softcore the softcore unlock is earned");
+});
+
+test("each subset follows the core's places as a group of its own", () => {
+  const set = [
+    ach(1, 1, { places: ["Hyrule"] }),
+    ach(2, 2),
+    ach(611485, 100_000, { set: "Low%" }),
+    ach(611486, 100_001, { set: "Low%", places: ["Hyrule"], unlocked: true, hardcore: true }),
+    ach(611487, 100_002, { set: "Low%" }),
+    ach(9, 200_000, { set: "Bonus", unlocked: true, hardcore: true }),
+  ];
+  deepStrictEqual(groupForDashboard(set, true).map(g => [g.set, g.place, ids(g.rows), g.total]), [
+    [null, "Hyrule", [1], 1],
+    [null, "", [2], 1],
+    ["Low%", "", [611485, 611487], 3],
+  ], "a subset's place does not pull it into the core's groups; a finished subset drops out");
 });

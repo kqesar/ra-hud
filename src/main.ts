@@ -9,7 +9,7 @@ import {
   fetchGameProgression,
   fetchUserGameLeaderboards,
   fetchAchievementDistribution,
-  fetchUserGameProgress,
+  fetchUserProgress,
   fetchUserGameRank,
   fetchUserSummary,
   parseRaDate,
@@ -39,6 +39,7 @@ import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
 import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
 import { runOwed, type OwedContext, type OwedJob } from "./owed.ts";
+import { Subsets } from "./subsets.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
 import { remainingToMaster, shareAtLeast } from "./placement.ts";
@@ -46,6 +47,7 @@ import {
   ApiSchedule,
   CONSOLE_ICONS_POLL_MS,
   CONSOLES_POLL_MS,
+  THROTTLED_BACKOFF_MS,
 } from "./api-schedule.ts";
 import { IDENTIFY_GRACE_MS, suppressionFor, type Suppression } from "./suppression.ts";
 import { openMediaCache, type MediaCache } from "./media-cache.ts";
@@ -111,6 +113,7 @@ const LOG_PATH_RECHECK_MS = 30_000;
 const SYNCING_POLL_MS = 3_000;
 
 let lastSummary: UserSummary | null = null;
+/** The core set's web list; a subset's rows live in `subsets`. See `allAchievements`. */
 let lastAchievements: HudGameAchievement[] = [];
 let lastAchievementsGameId: number | null = null;
 /** The payload `lastAchievements` came from: the game's header, before the summary has it. */
@@ -156,6 +159,10 @@ let gameSetWanted = false;
  * and the log tap still delivers instant unlocks. `beginSession` resets them.
  */
 let lastCounters: GameCounters | null = null;
+/** The loaded content's subsets: their web lists and schedule. */
+const subsets = new Subsets();
+/** The sentinel's last counters per subset game id. */
+let lastSubsetCounters = new Map<number, GameCounters>();
 let warnedAboutCommandInterface = false;
 
 /** Presence is checked on its own cadence, so the answer has to survive ticks. */
@@ -339,7 +346,18 @@ function emptyState(retroarchRunning: boolean): HudState {
     recap: null,
     onThisGame: null,
     boards: [],
+    subsets: [],
   };
+}
+
+/**
+ * The game's whole list: the core set's rows, then each subset's, when the
+ * subsets in hand belong to the game the core list describes.
+ */
+function allAchievements(): HudGameAchievement[] {
+  if (subsets.parent() !== lastAchievementsGameId) return lastAchievements;
+  const extra = subsets.achievements();
+  return extra.length === 0 ? lastAchievements : [...lastAchievements, ...extra];
 }
 
 /** This game across sittings and players; see `HudOnThisGame`. */
@@ -351,7 +369,9 @@ function onThisGame(
 ): HudOnThisGame {
   const totals = history?.gameTotals() ?? null;
   const here = placement && placement.gameId === gameId ? placement : null;
-  const earned = achievements.filter((a) => a.unlocked && (!hardcore || a.hardcore)).length;
+  // The core set's figures: RA's distribution and median clock know nothing of subsets.
+  const core = achievements.filter((a) => a.set === null);
+  const earned = core.filter((a) => a.unlocked && (!hardcore || a.hardcore)).length;
   return {
     evenings: totals?.evenings ?? null,
     pastMs: totals?.pastMs ?? null,
@@ -361,7 +381,7 @@ function onThisGame(
     remainingSeconds: remainingToMaster(
       lastProgression?.MedianTimeToMaster ?? null,
       missables.positionSeconds,
-      achievements.length - earned,
+      core.length - earned,
     ),
     byEvening: history?.gameEvenings() ?? [],
   };
@@ -570,7 +590,7 @@ function buildState(status: RetroArchStatus): HudState {
   // Only attach the achievement list when it belongs to the game on screen,
   // otherwise a game change would briefly show the previous game's list.
   const listIsCurrent = state.game !== null && state.game.id === lastAchievementsGameId;
-  const achievements = listIsCurrent ? lastAchievements : [];
+  const achievements = listIsCurrent ? allAchievements() : [];
 
   // Overlay the unlocks RetroArch has announced but RA has not confirmed. The
   // pending entries describe the game whose list we are holding, so they only
@@ -599,8 +619,10 @@ function buildState(status: RetroArchStatus): HudState {
   // exactly the behaviour that existed before this layer.
   const reading = live.reading(placed, state.hardcore);
 
+  // The core set's medians: a subset's rows have none and would only count as
+  // missables the radar can never place.
   const missables = listIsCurrent
-    ? toHudMissables(placed, lastProgression, state.hardcore)
+    ? toHudMissables(placed.filter((a) => a.set === null), lastProgression, state.hardcore)
     : NO_MISSABLES;
 
   const withList: HudState = {
@@ -622,6 +644,7 @@ function buildState(status: RetroArchStatus): HudState {
         : null,
     // The live layer's boards, only when it describes the game on screen.
     boards: session?.liveGameId != null && session.liveGameId === state.game?.id ? live.boardsTable() : [],
+    subsets: listIsCurrent ? subsets.summary(placed, state.hardcore) : [],
     memory: reading.memory,
     paused: status.kind === "playing" && status.paused,
     richPresenceFallback: reading.richPresenceFallback,
@@ -715,8 +738,9 @@ async function drainLogTail(): Promise<void> {
   if (events.unlocks.length === 0) return;
 
   let detected = false;
+  const list = allAchievements();
   for (const event of events.unlocks) {
-    const known = lastAchievements.find((a) => a.id === event.achievementId);
+    const known = list.find((a) => a.id === event.achievementId);
     if (!known) {
       // An id we do not hold: a different game, or a set we have yet to fetch.
       gameSetWanted = true;
@@ -731,8 +755,12 @@ async function drainLogTail(): Promise<void> {
       points: known.points,
       hardcore: hardcoreMode ?? false,
     });
-    detected = true;
-    log(`local unlock: ${known.title} (#${known.id}, ${known.points} pts)`);
+    log(`local unlock: ${known.title} (#${known.id}, ${known.points} pts${known.set ? `, ${known.set}` : ""})`);
+    // A subset unlock is confirmed on the subset's own list; refetching the core
+    // set for it would spend the heavy request on a list that cannot move.
+    const subset = subsets.subsetOf(known.id);
+    if (subset !== null) subsets.want(subset, Date.now());
+    else detected = true;
   }
 
   if (detected) {
@@ -747,8 +775,9 @@ function reconcilePending(): void {
   if (pendingUnlocks.length === 0) return;
   const deadline = Date.now() - PENDING_TTL_MS;
 
+  const list = allAchievements();
   pendingUnlocks = pendingUnlocks.filter((entry) => {
-    const confirmed = lastAchievements.some((a) => a.id === entry.id && a.unlocked);
+    const confirmed = list.some((a) => a.id === entry.id && a.unlocked);
     if (confirmed) return false;
     if (Date.parse(`${entry.at.replace(" ", "T")}Z`) < deadline) {
       log(`dropping unconfirmed local unlock #${entry.id} after ${PENDING_TTL_MS} ms`);
@@ -775,6 +804,7 @@ function identifiedGameId(status: RetroArchStatus): number | null {
   const verdict = logTail.verdict();
   if (verdict.kind === "identified" && verdictMatchesContent(verdict, status.game)) {
     session.identifiedId = verdict.gameId;
+    session.identifiedHash = verdict.hash;
   }
   return session.identifiedId;
 }
@@ -802,7 +832,14 @@ async function refreshLive(
   if (gameId !== null && gameId !== session.liveGameId) {
     session.liveGameId = gameId;
     history?.noteSessionGame(gameId);
-    await live.setGame(gameId, connectCredentials, signal);
+    // The hash is the log's, so only for the game the log identified.
+    const hash = session.identifiedId === gameId ? session.identifiedHash : null;
+    await live.setGame(gameId, connectCredentials, signal, hash);
+    subsets.reset(gameId, live.subsets(), now);
+    lastSubsetCounters = new Map();
+    if (live.subsets().length > 0) {
+      log(`subsets: ${live.subsets().map((x) => `${x.title} (${x.gameId})`).join(", ")}`);
+    }
     session.standingsDue = { gameId, at: now + STANDINGS_DELAY_MS, attempt: 0 };
     session.placementDue = { gameId, at: now + PLACEMENT_DELAY_MS, attempt: 0 };
     // The web set usually arrives first, at the same game change.
@@ -848,7 +885,7 @@ function recordServerUnlocks(): void {
   // and the previous session's rows live under a different session id.
   const floor = session.startedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS;
 
-  for (const achievement of lastAchievements) {
+  for (const achievement of allAchievements()) {
     if (!achievement.unlocked) continue;
     const at = parseRaDate(achievement.unlockedAt);
     // Earned in an earlier sitting: not this session's doing.
@@ -918,9 +955,25 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
   const playing = status.kind === "playing" && !status.paused;
   if (playing && Date.now() >= api.sentinelAt) {
     try {
-      const counters = await fetchUserGameProgress(config, gameId, signal);
+      // The subsets ride on the same request: the endpoint takes a list.
+      const subsetIds = subsets.parent() === gameId ? subsets.ids() : [];
+      const all = await fetchUserProgress(config, [gameId, ...subsetIds], signal);
+      const counters = all.get(gameId) ?? null;
       api.succeeded();
       api.sentinelAt = Date.now() + api.sentinelInterval(Date.now());
+
+      for (const id of subsetIds) {
+        const current = all.get(id);
+        const before = lastSubsetCounters.get(id);
+        if (
+          current &&
+          before &&
+          (current.NumAchieved !== before.NumAchieved || current.NumAchievedHardcore !== before.NumAchievedHardcore)
+        ) {
+          subsets.want(id, Date.now());
+        }
+        if (current) lastSubsetCounters.set(id, current);
+      }
 
       const moved =
         counters !== null &&
@@ -959,6 +1012,8 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
     }
   }
 
+  await refreshSubset(gameId, signal);
+
   await refreshProgression(gameId, signal);
 }
 
@@ -968,10 +1023,36 @@ async function runApiTasks(status: RetroArchStatus, signal: AbortSignal): Promis
  * are already in hand. See src/set-revision.ts.
  */
 async function checkSetRevision(gameId: number, signal: AbortSignal): Promise<void> {
-  const reloaded = await live.checkRevision(gameId, lastAchievements.map((a) => a.id), connectCredentials, signal);
+  if (lastAchievementsGameId !== gameId) return;
+  const web = new Map([[gameId, lastAchievements.map((a) => a.id)]]);
+  if (subsets.parent() === gameId) for (const [id, ids] of subsets.webIds()) web.set(id, ids);
+  const reloaded = await live.checkRevision(gameId, web, connectCredentials, signal);
   // Reloading dropped the standings; owe them again rather than wait for a submission.
   if (reloaded && session && session.liveGameId === gameId) {
     session.standingsDue = { gameId, at: Date.now() + STANDINGS_DELAY_MS, attempt: 0 };
+  }
+}
+
+/**
+ * One subset's web list, when its turn has come (see `Subsets`). Outside the
+ * shared backoff, like the medians: a subset decorates the panel, and its
+ * failure must not slow the polls the rest of the panel depends on.
+ */
+async function refreshSubset(gameId: number, signal: AbortSignal): Promise<void> {
+  if (subsets.parent() !== gameId) return;
+  const due = subsets.due(Date.now());
+  if (due === null) return;
+  try {
+    const progress = await fetchGameProgress(config, due, signal);
+    if (subsets.parent() !== gameId) return;
+    subsets.fetched(due, toHudAchievements(progress), Date.now());
+    recordServerUnlocks();
+    reconcilePending();
+    await checkSetRevision(gameId, signal);
+  } catch (error) {
+    const throttled = error instanceof RaApiError && error.status === 429;
+    subsets.failed(due, throttled ? THROTTLED_BACKOFF_MS : 0, Date.now());
+    log(`subset ${due} list unavailable: ${(error as Error).message}`);
   }
 }
 
@@ -1112,7 +1193,8 @@ function recapOf(ended: Session, now: number): HudRecap | null {
     startedAt: ended.startedAt.getTime(),
     endedAt: now,
     unlocks: log.sessionUnlocks(),
-    achievements: lastAchievements,
+    // A subset unlock is one of the evening's too.
+    achievements: allAchievements(),
     boards,
   });
 }
@@ -1128,6 +1210,7 @@ function endSession(): void {
   recap = recapOf(session, Date.now());
   history?.endSession();
   if (session.liveGameId !== null) live.clear();
+  subsets.reset(null, [], Date.now());
   session = null;
 }
 
