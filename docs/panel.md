@@ -202,7 +202,10 @@ and an unlock can follow by another route. A low share is still the signal that
 matters -- suggestions nobody follows are noise on a 291-pixel bar. The pins it
 ranks first are read from the panel's `panel-prefs.json`, validated with Zod
 (`src/panel-prefs.ts`): the file is another process's output, editable by
-hand, and a malformed one must cost the pins, not a crash on every tick.
+hand, and a malformed one must cost the pins, not a crash on every tick. A
+file written by a panel older than pins has no `pinned` key at all, which means
+none pinned: the real file was one, and the first schema called it invalid
+until the deploy's own journal said so (`prefs.invalid`, fixed the same hour).
 
 Every visual capture of the bars stayed identical to the pixel when the
 decision moved: the scenarios compute `next` with the daemon's own code.

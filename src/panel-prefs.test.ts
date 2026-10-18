@@ -45,3 +45,12 @@ test("no file yet pins nothing", async () => {
   await prefs.refresh();
   deepStrictEqual(prefs.pinnedFor(355), []);
 });
+
+test("a file from a panel older than pins pins nothing, and is not a fault", async () => {
+  // The real file on 2026-10-18, written before pins existed.
+  const path = await prefsFile(JSON.stringify({ ascending: false, filter: "missing", sortKey: "rarity", typeFilter: "" }));
+  const reports: string[] = [];
+  const prefs = new PanelPrefs(path, (message) => reports.push(message));
+  await prefs.refresh();
+  deepStrictEqual([prefs.pinnedFor(355), reports], [[], []]);
+});

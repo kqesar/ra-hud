@@ -14,7 +14,9 @@ import { z } from "zod";
  * until it changes; the suggestion then simply ranks without them.
  */
 
-const prefsSchema = z.object({ pinned: z.array(z.string()) });
+// A file written by a panel older than pins has no `pinned` at all: nothing
+// pinned, not a fault (seen on the real file, 2026-10-18).
+const prefsSchema = z.object({ pinned: z.array(z.string()).default([]) });
 
 export class PanelPrefs {
   private readonly path: string;
