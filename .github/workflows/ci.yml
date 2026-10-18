@@ -45,5 +45,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       # The real daemon against a fake RetroAchievements and a fake RetroArch,
-      # on loopback only (src/e2e/). About ten seconds.
+      # on loopback only (src/e2e/): one evening, then the failure paths.
+      # About thirty seconds.
       - run: pnpm test:e2e

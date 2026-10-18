@@ -73,7 +73,10 @@ Six proposals, all agreed; plan in `~/.claude/plans/generic-doodling-kettle.md`.
   updates enabled and read back through the API; CI runs `pnpm audit --audit-level
   high` and `pnpm audit signatures` (68 packages signed). See *Supply chain* in
   `docs/deployment.md`.
-- [ ] **4. e2e failure paths** — RA down, 429, RetroArch relaunched.
+- [x] **4. e2e failure paths.** Shared `src/e2e/harness.ts`; RA 500 (stale,
+  values kept, next try 60 s), RA 429 (next try 300 s, no retry in 12 s),
+  RetroArch relaunched (new log followed). Failure lines now log the delay
+  chosen; a mutation of the 429 floor was caught.
 - [ ] **5. Structured JSON logs** — `src/log.ts`, `pnpm logs`.
 - [ ] **6. "À faire maintenant"** — facts only, silent otherwise, 3 s stability.
 

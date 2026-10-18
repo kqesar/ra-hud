@@ -38,12 +38,15 @@ export type FakeRa = {
   /** Every request, as "/API/API_GetUserSummary.php" or "dorequest:patch", with its game id if any. */
   requests: { path: string; game: string | null }[];
   count(path: string, game?: string): number;
+  /** Answer `path` with this HTTP status from now on; null to answer normally again. */
+  fail(path: string, status: number | null): void;
   close(): Promise<void>;
 };
 
 export async function startFakeRa(): Promise<FakeRa> {
   const earned = new Set([9001]);
   const requests: FakeRa["requests"] = [];
+  const failures = new Map<string, number>();
 
   function achievements(rows: Row[]) {
     return Object.fromEntries(
@@ -141,6 +144,12 @@ export async function startFakeRa(): Promise<FakeRa> {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
+      const failing = failures.get(url.pathname);
+      if (failing !== undefined) {
+        requests.push({ path: url.pathname, game: url.searchParams.get("g") ?? url.searchParams.get("i") });
+        res.writeHead(failing).end();
+        return;
+      }
       let answer: unknown;
       if (url.pathname === "/dorequest.php") {
         const form = new URLSearchParams(body);
@@ -164,6 +173,10 @@ export async function startFakeRa(): Promise<FakeRa> {
     url: `http://127.0.0.1:${port}`,
     requests,
     count: (path, game) => requests.filter((r) => r.path === path && (game === undefined || r.game === game)).length,
+    fail: (path, status) => {
+      if (status === null) failures.delete(path);
+      else failures.set(path, status);
+    },
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }

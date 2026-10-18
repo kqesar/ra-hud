@@ -152,9 +152,12 @@ export class ApiTasks {
   /** Push every polled RA call out by the shared backoff; see `ApiSchedule.failed`. */
   private backOff(error: unknown, what: string): void {
     const throttled = error instanceof RaApiError && error.status === 429;
-    this.schedule.failed(throttled, Date.now());
+    const delay = this.schedule.failed(throttled, Date.now());
     const reason = error instanceof RaApiError ? error.message : String(error);
-    this.deps.log(`${what} failed (${this.schedule.consecutiveFailures}): ${reason}`);
+    // The delay chosen, so a throttle's floor is visible next to its cause.
+    this.deps.log(
+      `${what} failed (${this.schedule.consecutiveFailures}): ${reason}; next try in ${Math.round(delay / 1000)} s`,
+    );
   }
 
   /**

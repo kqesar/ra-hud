@@ -17,14 +17,24 @@ its own, runs beside the service.
 
 ## Integration tests
 
-`pnpm test:e2e` runs the real `src/main.ts` as a child process against a fake
+`pnpm test:e2e                 # ~30 s, the two files in parallel` runs the real `src/main.ts` as a child process against a fake
 RetroAchievements (`src/e2e/fake-ra.ts`, an HTTP server on 127.0.0.1 serving a
 made-up game and a subset) and a fake RetroArch (`src/e2e/fake-retroarch.ts`,
 UDP), with a `retroarch.cfg` and a log the test writes, in a temporary
 directory. One evening, in order: the game identified from the log's backlog,
 its set and subset published; a core unlock, then a subset unlock (which must
 refetch the subset's list and not the core's); hardcore paused; the game
-closed; an unknown ROM hidden and not recorded in the session log.
+closed; an unknown ROM hidden, and a short sitting of it not recorded.
+
+`src/e2e/failures.e2e.ts` covers the paths that broke before, each with a daemon
+of its own: RA answering 500 (the state turns `stale`, the game and its list stay
+on screen, the next try 60 s out); RA answering 429 (the next try 300 s out, and
+not one retry in the twelve seconds the 5 s sentinel would otherwise have used);
+RetroArch relaunched (a new `retroarch.log`, a new inode, a seed RA does not
+know: the tail follows the new file and its verdict). The failure lines now say
+the delay the daemon chose (`… failed (1): HTTP 429 …; next try in 300 s`): it is
+what tells the throttle floor from the ordinary backoff, in the tests and in the
+journal. A mutation treating a 429 as an ordinary failure made the test fail.
 
 Black box on purpose: it imports nothing of the daemon's, so it holds while the
 daemon is restructured. `RA_SERVER` points the daemon at the fake server; it
