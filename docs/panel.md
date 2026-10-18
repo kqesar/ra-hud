@@ -430,5 +430,8 @@ the tracker's `?view=obs` grid in an overlay surface of 320×280 logical pixels 
 the top-left, scaled by `zoomFactor = 320 / 512`. The surface *is* the area
 drawn on, so nothing can reach past it: the same guarantee the bars have. Its
 cost while running: about **450 MB** (PSS: 266 MB for the `qml` process, the
-rest for Chromium's helpers). Nothing in this repo uses it yet: the stream view
-also needs to track on its own, which is alltp-tracker's decision to make.
+rest for Chromium's helpers). The feature was **abandoned** the same day: on
+top of that process, the stream view would have had to track the game on its
+own, which alltp-tracker deliberately leaves to its main view. Kept here for
+whoever wants web content near the panel again: start from the separate
+process, not from Quickshell.
