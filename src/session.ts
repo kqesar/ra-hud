@@ -58,14 +58,17 @@ export type Session = {
    * each at a session start. Nothing needs them that early: they decorate a
    * leaderboard clock, and an attempt rarely starts in a game's first seconds.
    */
-  standingsDue: { gameId: number; at: number; attempt: number } | null;
+  standingsDue: Owed | null;
   /**
    * Your rank and the distribution of achievements on this game: owed once per
    * game, later still than the standings, for the same reason -- RA answers a
    * burst of requests at a game load with 429.
    */
-  placementDue: { gameId: number; at: number; attempt: number } | null;
+  placementDue: Owed | null;
 };
+
+/** A per-game fetch owed for later: which game, when, and how many tries in. See src/owed.ts. */
+export type Owed = { gameId: number; at: number; attempt: number };
 
 export function newSession(key: string, startedAt: Date, gameIdBefore: number | null): Session {
   return {

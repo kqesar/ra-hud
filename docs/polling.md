@@ -59,8 +59,16 @@ calls. The standings, last in that burst, drew a 429 three times in one week,
 each at a session start; they now wait 10 s (see *Standings*), which spreads the
 load over two moments without delaying anything the panel shows first. The
 placement calls (`API_GetUserGameRankAndScore`, `API_GetAchievementDistribution`,
-for the "SUR CE JEU" block) wait 20 s for the same reason, run once per game
-load, and follow the standings' retry and 429 policy.
+for the "SUR CE JEU" block) wait 20 s for the same reason and run once per game
+load.
+
+Both are *owed* fetches (`src/owed.ts`): the session records which game they
+are owed for and when, and one `runOwed` runs any of them with the same policy
+-- applied only if the same session still has the same game loaded, retried
+after 30 s then 2 min, a 429 no sooner than the five-minute floor, and never
+retried over a fresh request made in the meantime (a leaderboard submission
+re-owes the standings at once). Anything else that decorates the panel and
+can wait belongs there rather than in the game-load burst.
 
 The practical consequence for anything added from here: **caching is mandatory,
 not an optimisation.** Both on-disk caches (the Connect patch, the progression

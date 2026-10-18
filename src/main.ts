@@ -38,6 +38,7 @@ import { LiveLayer } from "./live.ts";
 import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
 import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
+import { runOwed, type OwedContext, type OwedJob } from "./owed.ts";
 import { listCaptures, pickCapture } from "./captures.ts";
 import { assembleRecap } from "./recap.ts";
 import { remainingToMaster, shareAtLeast } from "./placement.ts";
@@ -45,7 +46,6 @@ import {
   ApiSchedule,
   CONSOLE_ICONS_POLL_MS,
   CONSOLES_POLL_MS,
-  THROTTLED_BACKOFF_MS,
 } from "./api-schedule.ts";
 import { IDENTIFY_GRACE_MS, suppressionFor, type Suppression } from "./suppression.ts";
 import { openMediaCache, type MediaCache } from "./media-cache.ts";
@@ -223,54 +223,6 @@ let session: Session | null = null;
 
 /** How long after the live layer loads a game its standings are fetched. See `Session`. */
 const STANDINGS_DELAY_MS = 10_000;
-/** One entry per retry after a failure; past the last, the game goes without. */
-const STANDINGS_RETRY_MS = [30_000, 120_000];
-
-/**
- * Fetch RA's view of this game's leaderboards: the #1 on each, and the player's
- * own best and rank.
- *
- * Two calls, once per game and again after a submission. Standings move on other
- * people's schedules rather than the player's, so putting them on a poll would
- * be spending requests to watch paint dry.
- *
- * Never fatal: the timers worked before this existed and work without it. A
- * failure is retried a bounded number of times, a 429 no sooner than the
- * throttle floor the rest of the daemon observes. A game with no leaderboards at
- * all costs two small requests, once.
- */
-async function refreshStandings(
-  owner: Session,
-  due: { gameId: number; attempt: number },
-  signal?: AbortSignal,
-): Promise<void> {
-  if (!config.leaderboards) return;
-  const { gameId, attempt } = due;
-  // The requests are out for a while; the session or its game may change meanwhile.
-  const stillWanted = () => session === owner && owner.liveGameId === gameId;
-  try {
-    const [game, user] = await Promise.all([
-      fetchGameLeaderboards(config, gameId, signal),
-      fetchUserGameLeaderboards(config, gameId, signal),
-    ]);
-    if (!stillWanted()) return;
-    const standings = mergeStandings(game, user);
-    live.setStandings(standings);
-    if (standings.size > 0) log(`leaderboard standings: ${standings.size} board(s) for game ${gameId}`);
-  } catch (error) {
-    const throttled = error instanceof RaApiError && error.status === 429;
-    const retryIn = STANDINGS_RETRY_MS[attempt];
-    // Not when a submission has asked for a fresh fetch in the meantime.
-    const retry = retryIn !== undefined && stillWanted() && owner.standingsDue === null;
-    const delay = Math.max(retryIn ?? 0, throttled ? THROTTLED_BACKOFF_MS : 0);
-    if (retry) owner.standingsDue = { gameId, at: Date.now() + delay, attempt: attempt + 1 };
-    log(
-      `leaderboard standings unavailable for game ${gameId}: ${(error as Error).message}` +
-        (retry ? `; retrying in ${delay / 1000} s` : ""),
-    );
-  }
-}
-
 /** Placement is owed after the standings, so the two never share a burst. */
 const PLACEMENT_DELAY_MS = 20_000;
 
@@ -278,37 +230,47 @@ const PLACEMENT_DELAY_MS = 20_000;
  * Your rank on this game and how its players' unlock counts are spread, for
  * the game it was fetched for. Near-static, so fetched once per game load.
  */
-let placement: {
-  gameId: number;
-  rank: UserGameRank | null;
-  distribution: Map<number, number>;
-} | null = null;
+type Placement = { gameId: number; rank: UserGameRank | null; distribution: Map<number, number> };
+let placement: Placement | null = null;
 
-/** Same shape and same retry policy as `refreshStandings`. */
-async function refreshPlacement(
-  owner: Session,
-  due: { gameId: number; attempt: number },
-  signal?: AbortSignal,
-): Promise<void> {
-  const { gameId, attempt } = due;
-  const stillWanted = () => session === owner && owner.liveGameId === gameId;
-  try {
+const owedContext: OwedContext = { current: () => session, clock: Date.now, log };
+
+/**
+ * RA's view of this game's leaderboards: the #1 on each, and the player's own
+ * best and rank. Owed once per game and again after a submission. Standings
+ * move on other people's schedules rather than the player's, so putting them
+ * on a poll would be spending requests to watch paint dry. A game with no
+ * leaderboards at all costs two small requests, once.
+ */
+const standingsJob: OwedJob<ReturnType<typeof mergeStandings>> = {
+  key: "standingsDue",
+  label: "leaderboard standings",
+  fetch: async (gameId, signal) => {
+    const [game, user] = await Promise.all([
+      fetchGameLeaderboards(config, gameId, signal),
+      fetchUserGameLeaderboards(config, gameId, signal),
+    ]);
+    return mergeStandings(game, user);
+  },
+  apply: (standings, gameId) => {
+    live.setStandings(standings);
+    if (standings.size > 0) log(`leaderboard standings: ${standings.size} board(s) for game ${gameId}`);
+  },
+};
+
+/** Your rank and the spread of unlock counts, for "SUR CE JEU". */
+const placementJob: OwedJob<Placement> = {
+  key: "placementDue",
+  label: "placement",
+  fetch: async (gameId, signal) => {
     const rank = await fetchUserGameRank(config, gameId, signal);
     const distribution = await fetchAchievementDistribution(config, gameId, effectiveHardcore(), signal);
-    if (!stillWanted()) return;
-    placement = { gameId, rank, distribution };
-  } catch (error) {
-    const throttled = error instanceof RaApiError && error.status === 429;
-    const retryIn = STANDINGS_RETRY_MS[attempt];
-    const retry = retryIn !== undefined && stillWanted() && owner.placementDue === null;
-    const delay = Math.max(retryIn ?? 0, throttled ? THROTTLED_BACKOFF_MS : 0);
-    if (retry) owner.placementDue = { gameId, at: Date.now() + delay, attempt: attempt + 1 };
-    log(
-      `placement unavailable for game ${gameId}: ${(error as Error).message}` +
-        (retry ? `; retrying in ${delay / 1000} s` : ""),
-    );
-  }
-}
+    return { gameId, rank, distribution };
+  },
+  apply: (result) => {
+    placement = result;
+  },
+};
 
 function log(message: string): void {
   console.log(`${new Date().toISOString()} ${message}`);
@@ -845,19 +807,10 @@ async function refreshLive(
     session.placementDue = { gameId, at: now + PLACEMENT_DELAY_MS, attempt: 0 };
   }
 
-  const owed = session.placementDue;
-  if (owed !== null && owed.gameId === session.liveGameId && now >= owed.at) {
-    session.placementDue = null;
-    void refreshPlacement(session, owed, signal);
-  }
-
-  const due = session.standingsDue;
-  if (due !== null && due.gameId === session.liveGameId && now >= due.at) {
-    session.standingsDue = null;
-    // Not awaited: the timers must start the instant the log says so, and a
-    // standing that lands a second later simply appears on the next publish.
-    void refreshStandings(session, due, signal);
-  }
+  // Not awaited: the timers must start the instant the log says so, and a
+  // standing that lands a second later simply appears on the next publish.
+  void runOwed(session, placementJob, now, signal, owedContext);
+  if (config.leaderboards) void runOwed(session, standingsJob, now, signal, owedContext);
 
   if (status.paused !== lastPausedState) {
     lastPausedState = status.paused;

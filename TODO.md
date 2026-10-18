@@ -67,7 +67,10 @@ Order: foundations first, so every later contract change is checked.
   bugs on the way: unknown rarities floated to the top of a descending sort, and
   a running clock printed `0:60.00`. Quickshell 0.3.2 does not hot-reload an
   `.mjs`; `shell.qml` now watches them. See `docs/panel.md#logic-outside-qml`.
-- [ ] **2. Deferred fetches factored** (#8) — `runOwed` for standings and placement.
+- [x] **2. Deferred fetches factored** (#8). `src/owed.ts`: one `runOwed` with the
+  shared policy (still wanted, bounded retries, 429 floor, no retry over a fresh
+  request), tested on its own; standings and placement are two jobs. Behaviour
+  unchanged.
 - [ ] **3. Set revision detection** (#2).
 - [ ] **4. Subsets** (#1) — `r=achievementsets`, bonus sets on the panel.
 - [ ] **5. Hardcore followed live from the log** (#3).
