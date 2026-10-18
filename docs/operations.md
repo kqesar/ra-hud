@@ -283,6 +283,11 @@ systemctl --user enable --now ra-hud.service ra-hud-panel.service
 pnpm dev                      # tsx watch on the daemon
 qs -p shell/shell.qml         # Quickshell reloads QML on save
 
+# the panel in a given situation, on a made-up game, beside the running daemon
+pnpm scenario                 # list: reach, places, degraded, pinned, rare, recap, ...
+pnpm scenario record --panel  # write it and run a panel on it; Ctrl+C stops
+pnpm scenario recap           # with that panel running: switch it in place
+
 # inspect
 systemctl --user status ra-hud.service
 journalctl --user -u ra-hud.service -f

@@ -1,0 +1,11 @@
+{
+  "description": "The latest unlock is a rare one: under 5 % of hardcore players have it.",
+  "achievementPatch": {
+    "9007": { "unlocked": true, "hardcore": true, "unlockedAt": "2026-10-18 11:58:00" }
+  },
+  "state": {
+    "recent": [
+      { "id": 9007, "title": "No Fall Damage", "description": "Climb the tower without falling once.", "points": 25, "badgeUrl": null, "unlockedAt": "2026-10-18 11:58:00", "hardcore": true }
+    ]
+  }
+}

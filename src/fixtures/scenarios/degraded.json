@@ -1,0 +1,15 @@
+{
+  "description": "Everything running below par at once: server rich presence, no log, slow detection.",
+  "state": {
+    "logTap": false,
+    "detection": "rich-presence-freshness",
+    "richPresenceFallback": "no-memory",
+    "memory": { "available": false, "reason": "the core does not answer READ_CORE_RAM" },
+    "trackers": [],
+    "game": {
+      "id": 900, "title": "Vault Quest", "console": "SNES/Super Famicom", "boxArtUrl": null, "iconUrl": null,
+      "richPresence": "In the Cellar", "richPresenceAt": null, "richPresenceSource": "server",
+      "url": "https://retroachievements.org/game/900"
+    }
+  }
+}

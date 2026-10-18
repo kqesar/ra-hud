@@ -1,0 +1,14 @@
+{
+  "description": "Standing in the cellar: two achievements tied to it, one elsewhere a condition away.",
+  "state": {
+    "here": {
+      "place": "In the Cellar",
+      "remaining": 2,
+      "achievements": [
+        { "id": 9003, "title": "Sealed Door", "description": "Open the sealed door without a key.", "badgeUrl": null, "url": "https://retroachievements.org/achievement/9003", "type": "missable", "points": 10, "rarityPct": 6.4, "local": true, "imminent": [] },
+        { "id": 9004, "title": "Vault Plunderer", "description": "Take every coin from the cellar vault.", "badgeUrl": null, "url": "https://retroachievements.org/achievement/9004", "type": "", "points": 10, "rarityPct": 9.8, "local": true, "imminent": ["Coins taken ↑"] },
+        { "id": 9010, "title": "Sigil Collector", "description": "Collect all six sigils.", "badgeUrl": null, "url": "https://retroachievements.org/achievement/9010", "type": "", "points": 10, "rarityPct": 8.2, "local": false, "imminent": ["Sigils held ↑"] }
+      ]
+    }
+  }
+}

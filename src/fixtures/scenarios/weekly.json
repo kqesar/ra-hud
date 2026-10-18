@@ -1,0 +1,11 @@
+{
+  "description": "The site's achievement of the week is on this game and still to earn.",
+  "state": {
+    "weekly": {
+      "achievementId": 9006, "title": "Bell Ringer", "description": "Ring the tower bell three times.", "points": 5,
+      "badgeUrl": null, "url": "https://retroachievements.org/achievement/9006",
+      "gameId": 900, "gameTitle": "Vault Quest", "console": "SNES/Super Famicom",
+      "startAt": "2026-10-12T00:00:00.000Z", "earned": null
+    }
+  }
+}

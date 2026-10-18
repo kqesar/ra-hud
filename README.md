@@ -134,10 +134,15 @@ pnpm test               # unit tests: parsers, triggers, aggregates, state contr
 CI (`.github/workflows/ci.yml`) runs the typecheck and the unit tests on every
 push, on the Node version `.nvmrc` pins and the pnpm version `package.json` pins.
 
-The panel reads two JSON files, so it can be developed with no network and
-no credentials by hand-editing `~/.local/state/ra-hud/state.json` and
-`live.json` (daemon stopped, or it rewrites them). Worth driving the edge cases
-that way: no missable flagged, a sparkline with a single point, an empty `here`.
+The panel reads two JSON files, so it can be developed with no network, no
+credentials and no RetroArch. `pnpm scenario` lists situations on a made-up game
+-- within reach, places, degraded, pinned, a rare unlock, the recap, a record,
+large numbers, subsets, the achievement of the week -- and `pnpm scenario <name>
+--panel` shows one. It writes to a directory of its own (`$XDG_RUNTIME_DIR/ra-hud-scenario`)
+and points the panel's `XDG_STATE_HOME` there, so the daemon keeps running and
+your filters and pins are left alone. A new situation is a JSON file in
+`src/fixtures/scenarios/`, laid over the base in `src/scenario.ts`;
+`src/scenario.test.ts` rejects a misspelt field.
 
 The panel's own rules -- typography, sorts, grouping -- live in
 `shell/logic/*.mjs` and are faster to work on through their tests:

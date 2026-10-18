@@ -1,0 +1,18 @@
+{
+  "description": "The game has just closed: the sitting's recap holds the panel up.",
+  "state": {
+    "contentLoaded": false,
+    "trackers": [],
+    "recap": {
+      "game": "Vault Quest",
+      "elapsedMs": 4980000,
+      "points": 35,
+      "unlocks": [
+        { "id": 9008, "title": "Crypt Keeper", "badgeUrl": null, "points": 10, "hardcore": true, "capture": null },
+        { "id": 9007, "title": "No Fall Damage", "badgeUrl": null, "points": 25, "hardcore": true, "capture": null }
+      ],
+      "boards": [ { "id": 7101, "title": "Cellar Speedrun", "attempts": 6, "bestMs": 39850 } ],
+      "until": "set by the harness"
+    }
+  }
+}

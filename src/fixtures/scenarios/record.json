@@ -1,0 +1,21 @@
+{
+  "description": "A leaderboard attempt just beat your best: a new record, with tonight's tries beside it.",
+  "state": {
+    "leaderboards": [
+      {
+        "id": 7101, "title": "Cellar Speedrun", "description": "Clear the cellar without stopping.", "format": "TIME",
+        "anchorAt": null, "running": false, "elapsedMs": 39850, "value": "0:39.85", "exact": true,
+        "attempts": 6, "bestMs": 39850, "medianMs": 43200, "recent": [45100, 43200, 44800, 41950, 42700, 39850], "bestAllMs": 40120,
+        "standing": { "best": "0:41.20", "rank": 37, "bestMs": 41200, "top": "0:29.85", "topUser": "ace", "rankAsc": true },
+        "newRecord": true
+      },
+      {
+        "id": 7102, "title": "Tower Climb", "description": "Reach the bell as fast as you can.", "format": "TIME",
+        "anchorAt": null, "running": true, "elapsedMs": 12000, "value": null, "exact": false,
+        "attempts": 1, "bestMs": null, "medianMs": null, "recent": [], "bestAllMs": null,
+        "standing": { "best": null, "rank": null, "bestMs": null, "top": "1:02.10", "topUser": "climber", "rankAsc": true },
+        "newRecord": false
+      }
+    ]
+  }
+}

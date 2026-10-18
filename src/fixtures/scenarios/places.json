@@ -1,0 +1,7 @@
+{
+  "description": "The list sorted by place in play order, every row shown, standing in the tower.",
+  "state": {
+    "here": { "place": "In the Tower", "remaining": 2, "achievements": [] }
+  },
+  "prefs": { "sortKey": "place", "filter": "all" }
+}

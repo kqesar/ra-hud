@@ -1,0 +1,17 @@
+{
+  "description": "Large figures everywhere, to check French number typography: spaces, commas, percent signs.",
+  "state": {
+    "profile": {
+      "user": "player", "totalPoints": 153970, "rank": 118378, "rankTotal": 169075, "topPct": 70.02,
+      "avatarUrl": null, "url": "https://retroachievements.org/user/player"
+    },
+    "onThisGame": {
+      "evenings": 21, "pastMs": 151200000, "rank": 4358, "players": 48916,
+      "share": { "atLeast": 74, "pct": 10.2 }, "remainingSeconds": 137400,
+      "byEvening": [ { "day": "2026-10-18", "sessions": 3, "ms": 9000000, "unlocks": 4, "points": 1250 } ]
+    },
+    "boards": [
+      { "id": 7101, "title": "Cellar Speedrun", "description": "Clear the cellar without stopping.", "best": "0:41.20", "rank": 12345, "top": "0:29.85", "topUser": "ace" }
+    ]
+  }
+}

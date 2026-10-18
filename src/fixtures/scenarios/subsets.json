@@ -1,0 +1,12 @@
+{
+  "description": "The game runs a bonus subset beside its core set: a line under the progress, tagged rows, set chips.",
+  "extraAchievements": [
+    { "id": 9101, "title": "Bare Hands", "description": "Clear the cellar with no weapon.", "points": 10, "trueRatio": 14, "type": "", "badgeUrl": null, "url": "https://retroachievements.org/achievement/9101", "unlocked": true, "unlockedAt": "2026-10-08 21:30:00", "hardcore": true, "rarityPct": 3.1, "rarityHardcorePct": 1.8, "displayOrder": 100000, "places": ["In the Cellar"], "set": "No Weapons" },
+    { "id": 9102, "title": "Pacifist Tower", "description": "Climb the tower with no weapon.", "points": 25, "trueRatio": 40, "type": "", "badgeUrl": null, "url": "https://retroachievements.org/achievement/9102", "unlocked": false, "unlockedAt": null, "hardcore": false, "rarityPct": 1.4, "rarityHardcorePct": 0.9, "displayOrder": 100001, "places": ["In the Tower"], "set": "No Weapons" },
+    { "id": 9103, "title": "Empty Handed", "description": "Finish the game with no weapon.", "points": 50, "trueRatio": 90, "type": "", "badgeUrl": null, "url": "https://retroachievements.org/achievement/9103", "unlocked": false, "unlockedAt": null, "hardcore": false, "rarityPct": 0.6, "rarityHardcorePct": 0.4, "displayOrder": 100002, "places": [], "set": "No Weapons" }
+  ],
+  "state": {
+    "subsets": [ { "gameId": 901, "title": "No Weapons", "earned": 1, "total": 3, "url": "https://retroachievements.org/game/901" } ]
+  },
+  "prefs": { "filter": "all" }
+}

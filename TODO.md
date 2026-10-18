@@ -96,7 +96,11 @@ Order: foundations first, so every later contract change is checked.
 - [x] **7. French console legend** (#5). Terminés / Maîtrisés in RA's colours,
   "manquables restants", and "présence enrichie" (RetroArch's own French) in the
   degraded line. Every other panel string was already French.
-- [ ] **8. Scenario harness** (#9) — `scripts/scenario.ts`, synthetic fixtures.
+- [x] **8. Scenario harness** (#9). `pnpm scenario [<name> [--panel]]`: ten
+  situations on a made-up game, validated against the contract by a test. Better
+  than planned: it writes to its own `XDG_STATE_HOME`, so the daemon keeps
+  running and the user's prefs are never touched -- no need to refuse when the
+  service is active.
 - [ ] **9. KDE shortcut for the dashboard** (#10). `qs ipc -p <shell.qml> call
   dashboard toggle` verified on 2026-10-18.
 

@@ -9,7 +9,7 @@
  *
  * Reads the same files the daemon and `install-service.sh` read, asks systemd and
  * RetroArch what they are doing, and makes one RA API call. Changes nothing. The
- * verdicts live in `src/doctor.ts`, where they are tested; this file only looks.
+ * verdicts live in `src/checkup.ts`, where they are tested; this file only looks.
  */
 
 import { execFileSync } from "node:child_process";
