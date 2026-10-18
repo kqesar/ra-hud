@@ -480,9 +480,10 @@ Item {
             accent: Theme.warn
             // The median, not a countdown: it says when players usually have it,
             // which is the only thing the underlying statistic supports.
-            figure: "~" + Fmt.playtime(modelData.medianSeconds)
+            figure: Fmt.playtime(modelData.medianSeconds)
             // A figure resting on a few dozen players is an approximation, and the
-            // row already has a vocabulary for that.
+            // row already has a vocabulary for that: `exact: false` prints the
+            // "~" itself. Writing one here as well printed "~~10 h 08".
             exact: false
             fraction: -1
           }
