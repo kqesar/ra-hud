@@ -188,11 +188,45 @@ nothing the daemon did not publish:
 A `LazyLoader` builds the window on demand and tears it down on close, so it
 costs nothing until opened. It opens from **"tableau de bord ⤢"** at the top of
 the right bar, or over IPC for a keyboard shortcut bound in the desktop's own
-settings — the panel never grabs one:
+settings — the panel never grabs one. `-p` names the instance by its config
+path, which stays the same across restarts where the instance id does not:
 
 ```bash
-qs ipc --pid "$(qs list --all | awk '/Process ID/ {print $3}')" call dashboard toggle
+qs ipc -p ~/Projets/ra-hud/shell/shell.qml call dashboard toggle
 ```
+
+### The KDE shortcut
+
+On Plasma 6 the shortcut is a launcher with an `X-KDE-Shortcuts` key, which
+the shortcut daemon picks up when the application cache is rebuilt. Its
+configuration (`kglobalshortcutsrc`) is not written by hand: KWin hosts the
+daemon and rewrites the file. Restarting it would also take down the Wayland
+session.
+
+```ini
+# ~/.local/share/applications/ra-hud-dashboard.desktop
+[Desktop Entry]
+Type=Application
+Name=ra-hud — tableau de bord
+Comment=Ouvre ou ferme le tableau de bord de ra-hud
+Exec=/usr/bin/qs ipc -p /home/<you>/Projets/ra-hud/shell/shell.qml call dashboard toggle
+Icon=games-highscores
+Categories=Game;
+Terminal=false
+X-KDE-Shortcuts=Meta+Shift+R
+```
+
+```bash
+kbuildsycoca6        # the daemon registers ra_hud_dashboard_desktop
+qdbus6 org.kde.kglobalaccel /component/ra_hud_dashboard_desktop \
+  org.kde.kglobalaccel.Component.invokeShortcut _launch   # fires it, as the keys would
+```
+
+Verified on Plasma 6.8 (2026-10-18): the component registered with
+`Meta+Shift+R` (`0x12000052`) without a restart, and firing it opened then
+closed the dashboard. It is also an entry in the application menu, under Games.
+To change the keys: System Settings > Keyboard > Shortcuts > *ra-hud — tableau
+de bord*. This is desktop configuration, outside the repository.
 
 An `IpcHandler` added to a running panel is not registered by a hot reload:
 restart `ra-hud-panel.service` once after pulling it in (observed with

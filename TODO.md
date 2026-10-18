@@ -101,8 +101,11 @@ Order: foundations first, so every later contract change is checked.
   than planned: it writes to its own `XDG_STATE_HOME`, so the daemon keeps
   running and the user's prefs are never touched -- no need to refuse when the
   service is active.
-- [ ] **9. KDE shortcut for the dashboard** (#10). `qs ipc -p <shell.qml> call
-  dashboard toggle` verified on 2026-10-18.
+- [x] **9. KDE shortcut for the dashboard** (#10). `Meta+Shift+R`, through a
+  launcher with `X-KDE-Shortcuts` and `kbuildsycoca6` rather than editing
+  `kglobalshortcutsrc` (KWin owns it). Fired over D-Bus: it opens then closes
+  the dashboard. Desktop config, outside the repo; recipe in
+  `docs/panel.md#the-kde-shortcut`.
 
 ## Open — 2026-10-18
 
