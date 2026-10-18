@@ -530,6 +530,13 @@ export async function fetchUserSummary(
   return parseOrThrow(userSummarySchema, body, "user summary");
 }
 
+/** RA sends "YYYY-MM-DD HH:MM:SS" in UTC, with no timezone marker. */
+export function parseRaDate(raw: string | null | undefined): Date | null {
+  if (!raw) return null;
+  const parsed = Date.parse(`${raw.replace(" ", "T")}Z`);
+  return Number.isNaN(parsed) ? null : new Date(parsed);
+}
+
 /** Public RA pages, for the panel's click targets. */
 export function gamePageUrl(gameId: number): string {
   return `https://retroachievements.org/game/${gameId}`;

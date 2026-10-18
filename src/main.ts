@@ -8,6 +8,7 @@ import {
   fetchUserGameLeaderboards,
   fetchUserGameProgress,
   fetchUserSummary,
+  parseRaDate,
   RaApiError,
   type GameCounters,
   type GameProgress,
@@ -297,13 +298,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
       resolve();
     }, { once: true });
   });
-}
-
-/** RA sends "YYYY-MM-DD HH:MM:SS" in UTC, with no timezone marker. */
-function parseRaDate(raw: string | null | undefined): Date | null {
-  if (!raw) return null;
-  const parsed = Date.parse(`${raw.replace(" ", "T")}Z`);
-  return Number.isNaN(parsed) ? null : new Date(parsed);
 }
 
 /**
