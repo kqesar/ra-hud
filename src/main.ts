@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.ts";
 import {
   fetchCompletionProgress,
@@ -33,6 +35,7 @@ import { LiveLayer } from "./live.ts";
 import { mergeStandings } from "./leaderboards.ts";
 import { History, NO_SESSION_STATS } from "./history.ts";
 import { caughtUpGameId, newSession, syncVerdict, type Session } from "./session.ts";
+import { listCaptures, pickCapture } from "./captures.ts";
 import {
   ApiSchedule,
   CONSOLE_ICONS_POLL_MS,
@@ -324,12 +327,46 @@ function emptyState(retroarchRunning: boolean): HudState {
     paused: false,
     richPresenceFallback: null,
     logTap: logTapActive(),
+    latestCapture: null,
   };
 }
 
 /** RetroArch's log is being followed; see `HudState.logTap`. */
 function logTapActive(): boolean {
   return config.logTail && logPath !== null;
+}
+
+/**
+ * RetroArch's picture of the latest unlock, looked up by achievement id; see
+ * `src/captures.ts`. RetroArch writes the file at the moment of the unlock, a
+ * beat after the log line, so a miss is retried briefly before giving up. The
+ * directory is only read while a lookup is pending.
+ */
+let capture: { achievementId: number; url: string | null; nextCheckAt: number; giveUpAt: number } | null =
+  null;
+const CAPTURE_RETRY_MS = 2_000;
+const CAPTURE_PATIENCE_MS = 15_000;
+
+async function refreshCapture(latestId: number | null, now: number): Promise<void> {
+  const settings = retroarchSettings;
+  if (latestId === null || !settings?.autoScreenshot || !settings.screenshotDir) {
+    capture = null;
+    return;
+  }
+  if (!capture || capture.achievementId !== latestId) {
+    capture = { achievementId: latestId, url: null, nextCheckAt: 0, giveUpAt: now + CAPTURE_PATIENCE_MS };
+  }
+  if (capture.url !== null || now < capture.nextCheckAt || now > capture.giveUpAt) return;
+  capture.nextCheckAt = now + CAPTURE_RETRY_MS;
+
+  const files = await listCaptures(settings.screenshotDir, settings.screenshotsByContent);
+  const content = lastStatus.kind === "playing" ? lastStatus.game : null;
+  const found = pickCapture(files, latestId, content);
+  if (!found) return;
+  const path = join(settings.screenshotDir, found);
+  capture.url = pathToFileURL(path).href;
+  // Kept for the end-of-session recap; a no-op when the unlock is not this session's.
+  history?.noteScreenshot(latestId, path);
 }
 
 function hiddenState(retroarchRunning: boolean): HudState {
@@ -541,6 +578,8 @@ function buildState(status: RetroArchStatus): HudState {
     paused: status.kind === "playing" && status.paused,
     richPresenceFallback: reading.richPresenceFallback,
     logTap: logTapActive(),
+    latestCapture:
+      capture?.url != null ? { achievementId: capture.achievementId, url: capture.url } : null,
     game:
       state.game && reading.richPresence !== null
         ? {
@@ -1084,6 +1123,9 @@ async function tick(signal: AbortSignal): Promise<void> {
   await runApiTasks(status, signal);
 
   await refreshLive(status, now, signal);
+
+  // Off the last publish: the latest unlock it showed is at most one tick old.
+  await refreshCapture(lastPublished?.recent[0]?.id ?? null, now);
 
   const state = buildState(status);
 

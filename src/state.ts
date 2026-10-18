@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export type HudAchievement = {
   id: number | null;
@@ -345,6 +345,12 @@ export type HudState = {
    * an unknown ROM keeps the panel on its placeholder; the panel says so.
    */
   logTap: boolean;
+  /**
+   * RetroArch's own picture of the latest unlock, as a `file://` URL, when it
+   * took one (`cheevos_auto_screenshot`). Keyed by achievement so the panel
+   * never shows one unlock's picture under another's title.
+   */
+  latestCapture: { achievementId: number; url: string } | null;
 };
 
 /**
@@ -482,6 +488,7 @@ export function toSlowState(
     suppressed: state.suppressed,
     stale: state.stale,
     logTap: state.logTap,
+    latestCapture: state.latestCapture,
     hardcore: state.hardcore,
     hardcoreSource: state.hardcoreSource,
     profile:
@@ -652,6 +659,7 @@ export function toHudState(
     paused: false,
     richPresenceFallback: null,
     logTap: false,
+    latestCapture: null,
     consoles: [],
   };
 }
@@ -994,6 +1002,7 @@ export function slowFingerprint(state: HudState): string {
     stale: state.stale,
     hardcore: state.hardcore,
     logTap: state.logTap,
+    capture: state.latestCapture?.url ?? null,
   });
 }
 

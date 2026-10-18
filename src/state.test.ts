@@ -225,6 +225,7 @@ function hudState(overrides: Partial<HudState> = {}): HudState {
     paused: false,
     richPresenceFallback: null,
     logTap: true,
+    latestCapture: null,
     ...overrides,
   };
 }

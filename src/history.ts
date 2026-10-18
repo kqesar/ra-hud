@@ -121,6 +121,11 @@ const MIGRATIONS: string[] = [
 
   CREATE INDEX attempt_by_board ON attempt (session_id, leaderboard_id, started_at);
   `,
+  // 2: RetroArch's own capture of the unlock, when it took one -- a path under
+  // its screenshot directory, never image data. See `src/captures.ts`.
+  `
+  ALTER TABLE unlock ADD COLUMN screenshot TEXT;
+  `,
 ];
 
 type SessionInfo = {
@@ -145,6 +150,7 @@ export class History {
     setSessionGame: StatementSync;
     endDangling: StatementSync;
     insertUnlock: StatementSync;
+    setScreenshot: StatementSync;
     insertAttempt: StatementSync;
     closeAttempt: StatementSync;
     countAttempts: StatementSync;
@@ -190,6 +196,9 @@ export class History {
       insertUnlock: db.prepare(
         `INSERT OR IGNORE INTO unlock (session_id, achievement_id, at, points, hardcore)
          VALUES (?, ?, ?, ?, ?)`,
+      ),
+      setScreenshot: db.prepare(
+        `UPDATE unlock SET screenshot = ? WHERE session_id = ? AND achievement_id = ?`,
       ),
       insertAttempt: db.prepare(
         `INSERT INTO attempt (session_id, leaderboard_id, started_at, outcome)
@@ -293,6 +302,16 @@ export class History {
    * minutes apart; the primary key makes the second one a no-op rather than a
    * duplicate that would double the session's point total.
    */
+  /**
+   * Remember where RetroArch saved the picture of an unlock in this session. A
+   * no-op for an unlock this session did not record -- an achievement earned
+   * in an earlier sitting keeps no picture here.
+   */
+  noteScreenshot(achievementId: number, path: string): void {
+    if (this.sessionId === null) return;
+    this.statements.setScreenshot.run(path, this.sessionId, achievementId);
+  }
+
   recordUnlock(
     unlock: { achievementId: number; points: number; hardcore: boolean },
     at = Date.now(),

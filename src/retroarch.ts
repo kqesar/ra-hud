@@ -274,6 +274,11 @@ const WANTED_KEYS = [
   // It is a credential: it must never be logged, echoed or written to state.
   "cheevos_username",
   "cheevos_token",
+  // RetroArch's own capture of every unlock, named after the achievement. See
+  // `src/captures.ts`.
+  "cheevos_auto_screenshot",
+  "screenshot_directory",
+  "sort_screenshots_by_content_enable",
 ] as const;
 
 export type RetroarchSettings = {
@@ -289,6 +294,12 @@ export type RetroarchSettings = {
   logDir: string | null;
   /** RetroArch's RA account name, when it is logged in. */
   cheevosUsername: string | null;
+  /** RetroArch saves a capture of every unlock (`cheevos_auto_screenshot`). */
+  autoScreenshot: boolean;
+  /** Where screenshots land, `~` expanded. Null when RetroArch uses its default. */
+  screenshotDir: string | null;
+  /** Screenshots sorted into one subdirectory per content. */
+  screenshotsByContent: boolean;
   /**
    * RetroArch's Connect token. SECRET -- never log it, never publish it in
    * `state.json`, never put it in a URL. See `src/ra-connect.ts`.
@@ -304,6 +315,9 @@ const UNKNOWN_SETTINGS: RetroarchSettings = {
   logDir: null,
   cheevosUsername: null,
   cheevosToken: null,
+  autoScreenshot: false,
+  screenshotDir: null,
+  screenshotsByContent: false,
 };
 
 let resolvedConfigPath: string | null = null;
@@ -354,19 +368,19 @@ function parseSettings(content: string, configPath: string): RetroarchSettings {
 
   const home = retroarchHome(configPath, homedir());
   const configDir = dirname(configPath);
+  /** A directory as RetroArch resolves it: `~` is its own home, relative is the config's. */
+  const expand = (raw: string): string => {
+    if (raw.startsWith("~/")) return join(home, raw.slice(2));
+    if (isAbsolute(raw)) return raw;
+    return join(configDir, raw);
+  };
   const rawLogDir = values.get("log_dir")?.trim();
-
-  let logDir: string;
-  if (!rawLogDir) {
-    // RetroArch's own default when the key is empty.
-    logDir = join(configDir, "logs");
-  } else if (rawLogDir.startsWith("~/")) {
-    logDir = join(home, rawLogDir.slice(2));
-  } else if (isAbsolute(rawLogDir)) {
-    logDir = rawLogDir;
-  } else {
-    logDir = join(configDir, rawLogDir);
-  }
+  // RetroArch's own default when the key is empty.
+  const logDir = rawLogDir ? expand(rawLogDir) : join(configDir, "logs");
+  // "default" puts screenshots next to the content, which is not a place this
+  // daemon can know; no directory then means no capture to look up.
+  const rawShots = values.get("screenshot_directory")?.trim();
+  const screenshotDir = rawShots && rawShots !== "default" ? expand(rawShots) : null;
 
   return {
     hardcore: asOptionalBool(values.get(HARDCORE_KEY)),
@@ -376,6 +390,9 @@ function parseSettings(content: string, configPath: string): RetroarchSettings {
     logDir,
     cheevosUsername: values.get("cheevos_username")?.trim() || null,
     cheevosToken: values.get("cheevos_token")?.trim() || null,
+    autoScreenshot: asBool(values.get("cheevos_auto_screenshot")),
+    screenshotDir,
+    screenshotsByContent: asBool(values.get("sort_screenshots_by_content_enable")),
   };
 }
 

@@ -188,3 +188,51 @@ test("restarting an attempt without cancelling closes only the newest", () => {
   assert.deepEqual(stats.recent, [966], "one submit, one result");
   history.close();
 });
+
+/**
+ * Every real database already exists at revision 1. Upgrading it must keep its
+ * rows and add the column, in place, once.
+ */
+test("a revision-1 database upgrades in place and keeps its unlocks", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const path = join(await mkdtemp(join(tmpdir(), "ra-hud-history-")), "history.db");
+
+  // Revision 1 as the first release created it, with one unlock in it.
+  const v1 = new DatabaseSync(path);
+  v1.exec(`
+    CREATE TABLE schema_version (version INTEGER NOT NULL);
+    INSERT INTO schema_version (version) VALUES (1);
+    CREATE TABLE session (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER NOT NULL,
+      ended_at INTEGER, game_id INTEGER, system TEXT NOT NULL, game TEXT NOT NULL,
+      hardcore INTEGER NOT NULL);
+    CREATE TABLE unlock (session_id INTEGER NOT NULL REFERENCES session(id),
+      achievement_id INTEGER NOT NULL, at INTEGER NOT NULL, points INTEGER NOT NULL,
+      hardcore INTEGER NOT NULL, PRIMARY KEY (session_id, achievement_id)) WITHOUT ROWID;
+    CREATE TABLE attempt (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL,
+      leaderboard_id INTEGER NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER,
+      outcome TEXT NOT NULL, value REAL, value_ms INTEGER, formatted TEXT);
+    INSERT INTO session (started_at, ended_at, game_id, system, game, hardcore)
+      VALUES (1, 2, 355, 'super_nes', 'Old', 1);
+    INSERT INTO unlock VALUES (1, 2192, 1, 10, 1);
+  `);
+  v1.close();
+
+  const history = History.open(path);
+  history.startSession(SESSION, 5000);
+  history.recordUnlock({ achievementId: 2282, points: 5, hardcore: true }, 5100);
+  history.noteScreenshot(2282, "/shots/Zelda-cheevo-2282.png");
+  history.close(6000);
+
+  const check = new DatabaseSync(path);
+  const rows = check.prepare(`SELECT achievement_id, screenshot FROM unlock ORDER BY at`).all();
+  const version = check.prepare(`SELECT MAX(version) AS v FROM schema_version`).get() as { v: number };
+  check.close();
+  assert.deepEqual(rows.map((r) => ({ ...r })), [
+    { achievement_id: 2192, screenshot: null },
+    { achievement_id: 2282, screenshot: "/shots/Zelda-cheevo-2282.png" },
+  ]);
+  assert.equal(version.v, 2);
+});

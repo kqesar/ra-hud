@@ -147,6 +147,8 @@ Singleton {
    */
   readonly property string richPresence: live ? live.richPresence : ""
   readonly property string richPresenceSource: live ? live.richPresenceSource : "server"
+  /** RetroArch's picture of the latest unlock, by achievement id. Null without one. */
+  readonly property var latestCapture: hasData && data.latestCapture ? data.latestCapture : null
 
   /**
    * Frames are not advancing. The player is reading the bar rather than playing,
@@ -241,7 +243,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 13) return parsed;
+      if (parsed && parsed.schemaVersion === 14) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

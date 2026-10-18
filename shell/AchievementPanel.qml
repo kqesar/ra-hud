@@ -282,7 +282,7 @@ Item {
     Item {
       id: celebration
       width: parent.width
-      height: unlockRow.implicitHeight
+      height: Math.max(unlockRow.implicitHeight, shot.visible ? shot.height : 0)
       visible: root.latestUnlock !== null && !HudState.syncing
       clip: true
 
@@ -312,9 +312,31 @@ Item {
 
       AchievementRow {
         id: unlockRow
-        width: parent.width
+        width: parent.width - (shot.visible ? shot.width + 8 : 0)
         achievement: root.latestUnlock
         showRarity: false
+      }
+
+      // RetroArch's own picture of the unlock, when it took one -- the moment
+      // itself, which the toast forgets. Small, because the list below needs the
+      // height; a click opens it full size.
+      Image {
+        id: shot
+        readonly property var capture: HudState.latestCapture
+        anchors { right: parent.right; top: parent.top }
+        height: 56
+        width: Math.round(height * 256 / 224)
+        fillMode: Image.PreserveAspectFit
+        smooth: false   // native-resolution pixel art: keep the pixels square
+        source: capture && root.latestUnlock && capture.achievementId === root.latestUnlock.id
+          ? capture.url : ""
+        visible: source != "" && status === Image.Ready
+
+        MouseArea {
+          anchors.fill: parent
+          cursorShape: Qt.PointingHandCursor
+          onClicked: Links.open(shot.source.toString())
+        }
       }
 
       Rectangle {
