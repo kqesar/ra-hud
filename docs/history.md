@@ -35,7 +35,8 @@ report a no-op instead of doubling the evening's point total.
 ### Schema
 
 ```sql
-session(id, started_at, ended_at, game_id, system, game, hardcore)
+session(id, started_at, ended_at, game_id, system, game, hardcore,
+        last_presence, game_title)                          -- revision 3
 unlock (session_id, achievement_id, at, points, hardcore,  -- PK on the pair
         screenshot)                                         -- revision 2
 attempt(id, session_id, leaderboard_id, started_at, ended_at,
@@ -61,6 +62,18 @@ a score board contributes attempt counts and a sparkline, but no "record".
 unlock, when it took one — never image data. It is what the end-of-session
 recap's gallery reads; see *The moment of the unlock* in `panel.md`. The upgrade
 from revision 1 is tested against a file database holding rows, which it keeps.
+
+`session.last_presence` and `session.game_title` (revision 3) say where a
+sitting ended and which game it was, in RA's words. The presence is the last
+rich presence published, written when the sitting closes -- and only when that
+state described the session's own game, since a session that never got past
+syncing still shows the previous one. The title is written once, as soon as the
+state names the session's game; the `game` column only has the content's file
+name. Together they give the next sitting its first line, "La dernière fois, il
+y a 3 j : In Turtle Rock" (`History.lastTime`: the latest *finished* sitting of
+the game that has a presence), and the overview across games its names.
+Migrated on a copy of the real log first (33 sessions, 16 unlocks, 17 attempts
+before and after).
 
 ### Migration discipline
 

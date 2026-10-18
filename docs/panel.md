@@ -151,6 +151,17 @@ hides them. Loading other content clears it at once, so the next game never
 shows the last one's recap, and a sitting that produced nothing in under a
 minute gets none.
 
+## The last time
+
+As a game loads, the question is "where was I?". For the first quarter of an
+hour of a sitting, a line under the rich presence answers it with where the
+previous sitting of that game ended -- the rich presence it last showed -- and
+how long ago: « La dernière fois, il y a 3 j : In Turtle Rock · 7 ❤️ ». After
+that, today's own presence has answered it, and the line moves down into SUR CE
+JEU. The dashboard always shows it above the evenings. Elapsed time rather than
+calendar days ("il y a 20 h", never a wrong "hier"); see `ago` in
+`shell/logic/format.mjs`. `pnpm scenario lasttime --panel` shows it.
+
 ## Beaten, mastered
 
 The game's award sits beside the HARDCORE badge in RA's colours: **TERMINÉ** in

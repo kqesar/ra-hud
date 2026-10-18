@@ -80,7 +80,11 @@ Order: data safety, then the test net, then the refactor, then features.
   shows at the deciding unlock with no request: TERMINÉ / MAÎTRISÉ (COMPLÉTÉ in
   softcore) beside the mode badge, and JEU TERMINÉ in the latest-unlock header
   for 20 s when it steps up. Schema 21. Seen through the scenario harness.
-- [ ] **6. "Last time"** (#1).
+- [x] **6. "Last time"** (#1). History revision 3 (`last_presence`,
+  `game_title`), migrated on a copy of the real log first with nothing lost.
+  The presence is recorded only when the last state described the session's
+  own game. First 15 min: a line under the rich presence; then in SUR CE JEU;
+  always in the dashboard. Schema 22; checked end to end.
 - [ ] **7. Overview across games** (#3).
 - [ ] **8. RA request budget** (#6).
 

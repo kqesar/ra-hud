@@ -23,7 +23,7 @@ import type { Config } from "./config.ts";
  * files -- see `toSlowState` / `toLiveState` for why, and which field goes
  * where. Both carry this same version.
  */
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 export type HudAchievement = {
   id: number | null;
@@ -466,6 +466,12 @@ export type HudOnThisGame = {
   remainingSeconds: number | null;
   /** Evening by evening, newest first, finished sittings only; see `History.gameEvenings`. */
   byEvening: { day: string; sessions: number; ms: number; unlocks: number; points: number }[];
+  /**
+   * Where the latest finished sitting of this game ended, by the rich presence
+   * it last showed, and when: "the last time, 3 days ago: In Turtle Rock".
+   * Null on a first sitting or without a session log. See `History.lastTime`.
+   */
+  lastTime: { presence: string; endedAt: string } | null;
 };
 
 export type HudRecap = {

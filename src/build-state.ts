@@ -47,7 +47,7 @@ export type StateInputs = {
   /** The session's mode and where it was read; see `sessionMode` in main.ts. */
   mode: { hardcore: boolean | null; source: "log" | "retroarch-config" };
   game: GameData;
-  history: Pick<History, "sessionStats" | "gameTotals" | "gameEvenings"> | null;
+  history: Pick<History, "sessionStats" | "gameTotals" | "gameEvenings" | "lastTime"> | null;
   live: LiveView;
   consoles: HudConsole[];
   weekly: HudWeekly | null;
@@ -120,6 +120,10 @@ export function emptyState(i: StateInputs, retroarchRunning: boolean): HudState 
   };
 }
 
+function lastTimeOf(last: { presence: string; endedAt: number } | null): HudOnThisGame["lastTime"] {
+  return last ? { presence: last.presence, endedAt: new Date(last.endedAt).toISOString() } : null;
+}
+
 /** This game across sittings and players; see `HudOnThisGame`. */
 function onThisGame(
   i: StateInputs,
@@ -146,6 +150,7 @@ function onThisGame(
       core.length - earned,
     ),
     byEvening: history?.gameEvenings() ?? [],
+    lastTime: lastTimeOf(history?.lastTime() ?? null),
   };
 }
 

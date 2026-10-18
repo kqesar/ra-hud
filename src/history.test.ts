@@ -235,7 +235,7 @@ test("a revision-1 database upgrades in place and keeps its unlocks", async () =
     { achievement_id: 2192, screenshot: null },
     { achievement_id: 2282, screenshot: "/shots/Zelda-cheevo-2282.png" },
   ]);
-  assert.equal(version.v, 2);
+  assert.equal(version.v, 3);
 });
 
 test("the session's unlocks and attempted boards are there for the recap", () => {
@@ -338,4 +338,49 @@ test("a discarded session leaves no row, and the sessions around it stay", async
   check.close();
   assert.deepEqual(sessions, ["Vault Quest", "Vault Quest"]);
   assert.equal(attempts.n, 0);
+});
+
+test("the last time is where the latest finished sitting of this game ended", () => {
+  const history = open();
+  history.startSession(SESSION, 0);
+  history.endSession(60_000, "In the Cellar · 3 ❤️");
+  history.startSession({ ...SESSION, gameId: 1, game: "Other Quest" }, 70_000);
+  history.endSession(80_000, "Somewhere else entirely");
+  history.startSession(SESSION, 100_000);
+  history.endSession(160_000, null); // the daemon could not vouch for it
+  history.startSession(SESSION, 200_000);
+  assert.deepEqual(history.lastTime(), { presence: "In the Cellar · 3 ❤️", endedAt: 60_000 });
+
+  // The open session never counts as its own "last time".
+  history.endSession(260_000, "In the Tower · 5 ❤️");
+  history.startSession(SESSION, 300_000);
+  assert.deepEqual(history.lastTime(), { presence: "In the Tower · 5 ❤️", endedAt: 260_000 });
+  history.close();
+});
+
+test("no last time before the game is known, or on a first sitting", () => {
+  const history = open();
+  history.startSession({ ...SESSION, gameId: null }, 0);
+  assert.equal(history.lastTime(), null);
+  history.noteSessionGame(355);
+  assert.equal(history.lastTime(), null, "first sitting of this game");
+  history.close();
+});
+
+test("the RA title is written once per session", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const path = join(await mkdtemp(join(tmpdir(), "ra-hud-history-")), "history.db");
+  const history = History.open(path);
+  history.startSession(SESSION, 0);
+  history.noteSessionTitle("The Legend of Zelda: A Link to the Past");
+  history.noteSessionTitle("Something that must not overwrite it");
+  history.close(1000, "Light World");
+  const check = new DatabaseSync(path, { readOnly: true });
+  const row = check.prepare("SELECT game_title, last_presence FROM session").get() as { game_title: string; last_presence: string };
+  check.close();
+  assert.equal(row.game_title, "The Legend of Zelda: A Link to the Past");
+  assert.equal(row.last_presence, "Light World", "closing the daemon records it too");
 });

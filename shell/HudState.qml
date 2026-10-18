@@ -80,6 +80,8 @@ Singleton {
   readonly property var recap: hasData && data.recap ? data.recap : null
   /** This game across sittings and players. Null until its list has arrived. */
   readonly property var onThisGame: hasData && data.onThisGame ? data.onThisGame : null
+  /** Where the latest finished sitting of this game ended, and when; null on a first one. */
+  readonly property var lastTime: onThisGame && onThisGame.lastTime ? onThisGame.lastTime : null
   /** Every leaderboard of the game with where you stand; for the dashboard. */
   readonly property var boards: hasData && data.boards ? data.boards : []
   /**
@@ -237,7 +239,7 @@ Singleton {
   function parsePayload(txt, label) {
     try {
       const parsed = JSON.parse(txt);
-      if (parsed && parsed.schemaVersion === 21) return parsed;
+      if (parsed && parsed.schemaVersion === 22) return parsed;
       console.warn("ra-hud: unsupported " + label + " schemaVersion, ignoring");
     } catch (e) {
       console.warn("ra-hud: " + label + " file is not valid JSON:", e);

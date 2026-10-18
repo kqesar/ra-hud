@@ -18,6 +18,7 @@ Singleton {
   function clock(milliseconds) { return F.clock(milliseconds); }
   function approximate(figure, exact) { return F.approximate(figure, exact); }
   function placeLabel(places) { return F.placeLabel(places); }
+  function ago(milliseconds) { return F.ago(milliseconds); }
   function attemptNote(attempts, bestMs, medianMs, bestAllMs) { return F.attemptNote(attempts, bestMs, medianMs, bestAllMs); }
   function standing(s) { return F.standing(s); }
 }

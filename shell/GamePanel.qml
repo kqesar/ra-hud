@@ -232,6 +232,23 @@ Item {
         }
       }
 
+      // ---- where the last sitting ended ---------------------------------------
+      // What you ask yourself as a game loads: where was I? The rich presence the
+      // last sitting of this game showed as it ended, for the first quarter of an
+      // hour -- after that, today's own presence above has answered it.
+      Text {
+        width: parent.width
+        visible: !HudState.syncing && !HudState.ended && HudState.lastTime !== null
+          && HudState.session !== null && sessionLine.elapsedMs < 15 * 60000
+        text: HudState.lastTime
+          ? "La dernière fois, " + Fmt.ago(sessionLine.now - Date.parse(HudState.lastTime.endedAt))
+            + " : " + HudState.lastTime.presence
+          : ""
+        color: Theme.textDim
+        font.pixelSize: Theme.fontTiny
+        wrapMode: Text.WordWrap
+      }
+
       // ---- the sitting that just ended ----------------------------------------
       // Held for a few seconds after the game closes -- the moment the evening's
       // tally becomes interesting, and the moment the panel used to vanish. The
@@ -767,6 +784,10 @@ Item {
           out.push(Fmt.percent(g.share.pct) + " des joueurs ont " + g.share.atLeast + " succès ou plus");
         if (g.remainingSeconds !== null)
           out.push("~" + Fmt.playtime(g.remainingSeconds) + " restantes au rythme médian");
+        // Once the line at the top has gone: where the last sitting ended.
+        const tonightMs = HudState.session ? gameBlock.now - Date.parse(HudState.session.startedAt) : 0;
+        if (g.lastTime && tonightMs >= 15 * 60000)
+          out.push("dernière fois " + Fmt.ago(gameBlock.now - Date.parse(g.lastTime.endedAt)) + " : " + g.lastTime.presence);
         return out;
       }
 

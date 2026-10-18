@@ -76,6 +76,9 @@ export const NO_LEADERBOARD_STATS: LeaderboardStats = {
 };
 
 /** One calendar day of a game, finished sittings only. See `History.gameEvenings`. */
+/** Where the latest finished sitting of a game ended. See `History.lastTime`. */
+export type LastTime = { presence: string; endedAt: number };
+
 export type GameEvening = {
   /** Local date, YYYY-MM-DD. */
   day: string;
@@ -160,6 +163,13 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE unlock ADD COLUMN screenshot TEXT;
   `,
+  // 3: where the sitting ended, as the rich presence said it last, and the
+  // game's RA title -- for "the last time" at the next load, and for the
+  // overview across games, where a ROM file name reads poorly.
+  `
+  ALTER TABLE session ADD COLUMN last_presence TEXT;
+  ALTER TABLE session ADD COLUMN game_title TEXT;
+  `,
 ];
 
 type SessionInfo = {
@@ -181,6 +191,9 @@ export class History {
   private readonly statements: {
     insertSession: StatementSync;
     endSession: StatementSync;
+    setLastPresence: StatementSync;
+    setSessionTitle: StatementSync;
+    lastTime: StatementSync;
     deleteSession: StatementSync;
     deleteSessionUnlocks: StatementSync;
     deleteSessionAttempts: StatementSync;
@@ -208,6 +221,10 @@ export class History {
   private totalsByGame: GameTotals | null = null;
   /** Same lifetime as `totalsByGame`. */
   private eveningsByGame: GameEvening[] | null = null;
+  /** Same lifetime as `totalsByGame`; `undefined` until asked. */
+  private lastTimeByGame: LastTime | null | undefined = undefined;
+  /** Whether the open session has its RA title yet; see `noteSessionTitle`. */
+  private sessionTitled = false;
   private sessionStartedAt = 0;
   /**
    * Aggregates are recomputed only when an attempt closes or an unlock lands,
@@ -227,6 +244,15 @@ export class History {
          VALUES (?, ?, ?, ?, ?)`,
       ),
       endSession: db.prepare(`UPDATE session SET ended_at = ? WHERE id = ?`),
+      setLastPresence: db.prepare(`UPDATE session SET last_presence = ? WHERE id = ?`),
+      setSessionTitle: db.prepare(`UPDATE session SET game_title = ? WHERE id = ? AND game_title IS NULL`),
+      // The latest *finished* sitting of this game that said where it was.
+      lastTime: db.prepare(
+        `SELECT last_presence AS presence, ended_at AS endedAt FROM session
+          WHERE game_id = ? AND id != ? AND ended_at IS NOT NULL
+            AND last_presence IS NOT NULL AND last_presence != ''
+          ORDER BY ended_at DESC LIMIT 1`,
+      ),
       deleteSession: db.prepare(`DELETE FROM session WHERE id = ?`),
       deleteSessionUnlocks: db.prepare(`DELETE FROM unlock WHERE session_id = ?`),
       deleteSessionAttempts: db.prepare(`DELETE FROM attempt WHERE session_id = ?`),
@@ -355,10 +381,12 @@ export class History {
     this.sessionId = Number(result.lastInsertRowid);
     this.sessionStartedAt = now;
     this.sessionGameId = info.gameId;
+    this.sessionTitled = false;
     this.boardCache.clear();
     this.totalsCache = null;
     this.totalsByGame = null;
     this.eveningsByGame = null;
+    this.lastTimeByGame = undefined;
   }
 
   /**
@@ -375,8 +403,35 @@ export class History {
     this.sessionGameId = gameId;
     this.totalsByGame = null;
     this.eveningsByGame = null;
+    this.lastTimeByGame = undefined;
     this.boardCache.clear();
   }
+  /**
+   * Record the game's RA title for the open session, once. The session row
+   * only has the content's file name, which reads poorly in an overview.
+   */
+  noteSessionTitle(title: string): void {
+    if (this.sessionId === null || this.sessionTitled || title === "") return;
+    this.statements.setSessionTitle.run(title, this.sessionId);
+    this.sessionTitled = true;
+  }
+
+  /**
+   * Where the latest finished sitting of the open session's game ended, by the
+   * rich presence it last showed: "you were in Turtle Rock, 3 days ago".
+   * Memoised like `gameTotals`. Null without one, or before the game is known.
+   */
+  lastTime(): LastTime | null {
+    if (this.sessionId === null || this.sessionGameId === null) return null;
+    if (this.lastTimeByGame === undefined) {
+      const row = this.statements.lastTime.get(this.sessionGameId, this.sessionId) as
+        | { presence: string; endedAt: number }
+        | undefined;
+      this.lastTimeByGame = row ? { presence: row.presence, endedAt: Number(row.endedAt) } : null;
+    }
+    return this.lastTimeByGame;
+  }
+
 
   /**
    * This game across every sitting: how many evenings, and how long in total.
@@ -395,15 +450,22 @@ export class History {
     return this.totalsByGame;
   }
 
-  endSession(now = Date.now()): void {
+  /**
+   * Close the open session. `presence` is the rich presence it last showed --
+   * where the player stopped -- for the next sitting's "last time"; null when
+   * the daemon cannot vouch it describes this session's game.
+   */
+  endSession(now = Date.now(), presence: string | null = null): void {
     if (this.sessionId === null) return;
     this.statements.endSession.run(now, this.sessionId);
+    if (presence) this.statements.setLastPresence.run(presence, this.sessionId);
     this.sessionId = null;
     this.sessionGameId = null;
     this.boardCache.clear();
     this.totalsCache = null;
     this.totalsByGame = null;
     this.eveningsByGame = null;
+    this.lastTimeByGame = undefined;
   }
 
   /**
@@ -435,6 +497,7 @@ export class History {
     this.totalsCache = null;
     this.totalsByGame = null;
     this.eveningsByGame = null;
+    this.lastTimeByGame = undefined;
   }
 
   /**
@@ -640,8 +703,8 @@ export class History {
     this.db.prepare("VACUUM INTO ?").run(path);
   }
 
-  close(now = Date.now()): void {
-    this.endSession(now);
+  close(now = Date.now(), presence: string | null = null): void {
+    this.endSession(now, presence);
     this.db.close();
   }
 }

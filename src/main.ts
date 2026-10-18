@@ -604,11 +604,22 @@ function recapOf(ended: Session, now: number): HudRecap | null {
  * leaving for the menu and loading different content both come through here, so
  * what a session held cannot outlive it by being forgotten in one of two lists.
  */
+/**
+ * The rich presence the session last showed, for the next sitting's "last
+ * time" -- only when the last state published describes this session's game,
+ * since a session that never got past syncing still shows the previous one.
+ */
+function lastPresence(ended: Session): string | null {
+  const shown = lastPublished?.game;
+  if (!shown || ended.liveGameId === null || shown.id !== ended.liveGameId) return null;
+  return shown.richPresence || null;
+}
+
 function endSession(): void {
   if (!session) return;
   // Before the log closes the session: it is what the recap reads.
   recap = recapOf(session, Date.now());
-  history?.endSession();
+  history?.endSession(Date.now(), lastPresence(session));
   if (session.liveGameId !== null) live.clear();
   game.endSession(Date.now());
   session = null;
@@ -723,6 +734,9 @@ async function tick(signal: AbortSignal): Promise<void> {
   await refreshCapture(lastPublished?.recent[0]?.id ?? null, now);
 
   const state = buildState(stateInputs(status));
+  // The RA title, once the state describes the session's game: the session row
+  // only has the content's file name.
+  if (session && state.game && state.game.id === session.liveGameId) history?.noteSessionTitle(state.game.title);
 
   if (status.kind === "playing" && session && !session.setIsEmpty && setKnownEmpty(state)) {
     session.setIsEmpty = true;
@@ -811,7 +825,7 @@ async function main(): Promise<void> {
   }
 
   live.close();
-  history?.close();
+  history?.close(Date.now(), session ? lastPresence(session) : null);
   releaseLock();
   log("stopped");
 }

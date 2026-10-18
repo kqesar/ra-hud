@@ -196,9 +196,13 @@ test("a ROM RetroAchievements does not know is hidden and not recorded", async (
   daemon.kill("SIGTERM");
   await new Promise((resolve) => daemon.once("exit", resolve));
   const db = new DatabaseSync(join(dir, "history.db"), { readOnly: true });
-  const sessions = db.prepare("SELECT game_id, game FROM session ORDER BY id").all().map((r) => ({ ...r }));
+  const sessions = db
+    .prepare("SELECT game_id, game, game_title, last_presence FROM session ORDER BY id")
+    .all()
+    .map((r) => ({ ...r }));
   const unlocks = db.prepare("SELECT achievement_id FROM unlock ORDER BY achievement_id").all().map((r) => r.achievement_id);
   db.close();
-  assert.deepEqual(sessions, [{ game_id: GAME_ID, game: CONTENT }]);
+  // Where it ended, for the next sitting's "last time", and RA's title.
+  assert.deepEqual(sessions, [{ game_id: GAME_ID, game: CONTENT, game_title: "Vault Quest", last_presence: "In the cellar" }]);
   assert.deepEqual(unlocks, [9002, 9101], "both unlocks of the evening, the subset's included");
 });

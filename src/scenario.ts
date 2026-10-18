@@ -36,6 +36,8 @@ export type Scenario = {
   extraAchievements?: HudGameAchievement[];
   /** Saved panel choices that differ from the defaults. */
   prefs?: Partial<Prefs>;
+  /** How long ago the sitting began, in minutes (the base says 45). */
+  sessionMinutes?: number;
 };
 
 const MINUTE = 60_000;
@@ -183,6 +185,7 @@ export function baseState(now: number): HudState {
         { day: "2026-10-08", sessions: 2, ms: 2 * 60 * MINUTE, unlocks: 1, points: 5 },
         { day: "2026-10-01", sessions: 1, ms: 3 * 60 * MINUTE, unlocks: 2, points: 10 },
       ],
+      lastTime: { presence: "In the Tower · 2 ❤️ · 1 key", endedAt: new Date(now - 3 * 24 * 60 * MINUTE).toISOString() },
     },
     boards: [
       { id: 7101, title: "Cellar Speedrun", description: "Clear the cellar without stopping.", best: "0:41.20", rank: 37, top: "0:29.85", topUser: "ace" },
@@ -216,6 +219,14 @@ export function applyScenario(base: HudState, scenario: Scenario, now: number): 
   };
   const state: HudState = { ...base, achievements, progress, ...(scenario.state ?? {}) };
   if (state.recap) state.recap = { ...state.recap, until: new Date(now + 10 * MINUTE).toISOString() };
+  if (scenario.sessionMinutes !== undefined && state.session) {
+    const elapsedMs = scenario.sessionMinutes * MINUTE;
+    state.session = {
+      ...state.session,
+      startedAt: new Date(now - elapsedMs).toISOString(),
+      stats: { ...state.session.stats, elapsedMs },
+    };
+  }
   state.leaderboards = state.leaderboards.map((b) =>
     b.running ? { ...b, anchorAt: new Date(now - b.elapsedMs).toISOString() } : b,
   );

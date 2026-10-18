@@ -8,7 +8,8 @@
     "onThisGame": {
       "evenings": 21, "pastMs": 151200000, "rank": 4358, "players": 48916,
       "share": { "atLeast": 74, "pct": 10.2 }, "remainingSeconds": 137400,
-      "byEvening": [ { "day": "2026-10-18", "sessions": 3, "ms": 9000000, "unlocks": 4, "points": 1250 } ]
+      "byEvening": [ { "day": "2026-10-18", "sessions": 3, "ms": 9000000, "unlocks": 4, "points": 1250 } ],
+      "lastTime": null
     },
     "boards": [
       { "id": 7101, "title": "Cellar Speedrun", "description": "Clear the cellar without stopping.", "best": "0:41.20", "rank": 12345, "top": "0:29.85", "topUser": "ace" }

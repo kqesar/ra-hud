@@ -1,6 +1,6 @@
 import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { approximate, attemptNote, clock, decimal, percent, placeLabel, playtime, standing, thousands } from "./format.mjs";
+import { ago, approximate, attemptNote, clock, decimal, percent, placeLabel, playtime, standing, thousands } from "./format.mjs";
 
 const T = " ";
 
@@ -75,4 +75,14 @@ test("a standing passes RA's figures through and groups the rank", () => {
               `record 0:16.10 · #1${T}234   #1 0:12.00 (ace)`);
   strictEqual(standing({ best: null, rank: null, top: "0:12.00", topUser: null }), "#1 0:12.00");
   strictEqual(standing(null), "");
+});
+
+test("how long ago, coarsely, by elapsed time", () => {
+  strictEqual(ago(30_000), "à l'instant");
+  strictEqual(ago(12 * 60_000), "il y a 12 min");
+  strictEqual(ago(3 * 3600_000 + 59 * 60_000), "il y a 3 h");
+  strictEqual(ago(20 * 3600_000), "il y a 20 h", "not 'hier': elapsed, not calendar");
+  strictEqual(ago(3 * 86_400_000), "il y a 3 j");
+  strictEqual(ago(65 * 86_400_000), "il y a 2 mois");
+  strictEqual(ago(-5000), "à l'instant", "a clock slightly behind the daemon's");
 });

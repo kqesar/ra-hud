@@ -30,7 +30,7 @@ test("every scenario names only fields the contract has", () => {
   const problems: string[] = [];
   for (const [file, s] of scenarios()) {
     for (const key of Object.keys(s)) {
-      if (!["description", "state", "achievementPatch", "extraAchievements", "prefs"].includes(key)) problems.push(`${file}: ${key}`);
+      if (!["description", "state", "achievementPatch", "extraAchievements", "prefs", "sessionMinutes"].includes(key)) problems.push(`${file}: ${key}`);
     }
     if (typeof s.description !== "string" || s.description === "") problems.push(`${file}: no description`);
     for (const [key, value] of Object.entries(s.state ?? {})) {

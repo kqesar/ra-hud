@@ -260,7 +260,19 @@ FloatingWindow {
             color: Theme.accent
             font.pixelSize: Theme.fontTiny
             font.letterSpacing: 1.2
-            visible: evenings.count > 0
+            visible: evenings.count > 0 || HudState.lastTime !== null
+          }
+
+          Text {
+            width: parent.width
+            visible: HudState.lastTime !== null
+            text: HudState.lastTime
+              ? "La dernière fois, " + Fmt.ago(Date.now() - Date.parse(HudState.lastTime.endedAt))
+                + " : " + HudState.lastTime.presence
+              : ""
+            color: Theme.text
+            font.pixelSize: Theme.fontSmall
+            wrapMode: Text.WordWrap
           }
 
           Repeater {

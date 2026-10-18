@@ -71,7 +71,10 @@ const FULL: HudState = {
   logTap: true,
   latestCapture: null,
   recap: null,
-  onThisGame: null,
+  onThisGame: {
+    evenings: 1, pastMs: 0, rank: null, players: null, share: null, remainingSeconds: null, byEvening: [],
+    lastTime: { presence: "In the Cellar", endedAt: "2026-10-15T21:00:00.000Z" },
+  },
   boards: [],
   subsets: [{ gameId: 2, title: "Low%", earned: 0, total: 14, url: "" }],
   weekly: {

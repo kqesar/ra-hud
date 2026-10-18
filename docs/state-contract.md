@@ -47,7 +47,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 21,
+  "schemaVersion": 22,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   "retroarchRunning": true,
   "contentLoaded": true,      // drives panel visibility -- NOT retroarchRunning
@@ -72,7 +72,10 @@ than a tick of *wrong* ones.
                   "share": { "atLeast": 74, "pct": 10.2 }, "remainingSeconds": 37440,
                   // Evening by evening, newest first, finished sittings only.
                   "byEvening": [ { "day": "2026-08-20", "sessions": 18, "ms": 18628057,
-                                   "unlocks": 16, "points": 119 } ] },
+                                   "unlocks": 16, "points": 119 } ],
+                  // Where the latest finished sitting ended; null on a first one.
+                  "lastTime": { "presence": "In Turtle Rock · 7 ❤️",
+                                "endedAt": "2026-10-15T21:40:00.000Z" } },
   // Every leaderboard with where you stand -- the dashboard's table. RA's own
   // FormattedScore strings; null where you have no entry.
   "boards": [ { "id": 65174, "title": "Moldorm Speedrun", "description": "…",
@@ -143,7 +146,7 @@ than a tick of *wrong* ones.
 
 ```jsonc
 {
-  "schemaVersion": 21,
+  "schemaVersion": 22,
   "updatedAt": "2026-08-18T15:29:05.190Z",
   // Which game these rows describe. A mismatch against state.json means the
   // pair was caught mid-swap; the panel drops this payload for that tick.
