@@ -71,6 +71,8 @@ polls the rest of the panel depends on.
 
 ## What is playable here
 
+<img src="media/here.png" alt="Standing in the cellar: what to do now, and the room achievements within reach" width="260" align="right">
+
 The missable radar above is retrospective by construction: it compares your
 position on RA's median clock against when most players unlocked a one-shot
 achievement, so the strongest thing it can ever say is *"you have probably walked

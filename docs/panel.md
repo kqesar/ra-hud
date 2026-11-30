@@ -34,6 +34,8 @@ unchanged; only the window type differs.
 
 ## Interaction
 
+<img src="media/missing-list.png" alt="The right bar: progress, latest unlock, filter and sort chips, and the missing list" width="260" align="right">
+
 The panel is clickable, and deliberately **pointer-only**:
 `WlrKeyboardFocus.None` means keyboard and controller input always reach the
 game, never the HUD. Layer-shell keyboard interactivity is independent of
@@ -124,6 +126,8 @@ badges of visible rows are ever downloaded — the list is routinely 100+ entrie
 
 ## The moment of the unlock
 
+<img src="media/rare.png" alt="A rare unlock: the latest-unlock heading names its rarity" width="260" align="right">
+
 **The picture.** With `cheevos_auto_screenshot` on, RetroArch saves a capture of
 every unlock, named `<content>-cheevo-<achievementId>.png`. The daemon looks the
 latest unlock's file up by that id (`src/captures.ts`) and the panel shows it
@@ -152,6 +156,8 @@ shows the last one's recap, and a sitting that produced nothing in under a
 minute gets none.
 
 ## What to do now
+
+<img src="media/next-step.png" alt="À faire maintenant: the pinned goal, one named condition away, heads the bar" width="260" align="right">
 
 One achievement heads the within-reach block when there is something worth
 doing right now -- and nothing when it cannot be said as fact. The rule
@@ -212,6 +218,8 @@ decision moved: the scenarios compute `next` with the daemon's own code.
 
 ## The last time
 
+<img src="media/last-time.png" alt="A line under the rich presence: where the last sitting ended, three days ago" width="260" align="right">
+
 As a game loads, the question is "where was I?". For the first quarter of an
 hour of a sitting, a line under the rich presence answers it with where the
 previous sitting of that game ended -- the rich presence it last showed -- and
@@ -222,6 +230,8 @@ calendar days ("il y a 20 h", never a wrong "hier"); see `ago` in
 `shell/logic/format.mjs`. `pnpm scenario lasttime --panel` shows it.
 
 ## Beaten, mastered
+
+<img src="media/recap.png" alt="The recap of a sitting that just ended" width="260" align="right">
 
 The game's award sits beside the HARDCORE badge in RA's colours: **TERMINÉ** in
 silver once beaten, **MAÎTRISÉ** in gold once mastered -- **COMPLÉTÉ** in a
@@ -241,6 +251,8 @@ then `pnpm scenario award` shows it.
 
 ## The achievement of the week
 
+<img src="media/weekly.png" alt="The achievement of the week, on the loaded game and still to earn" width="260" align="right">
+
 RA's weekly event is shown where it can be acted on. When it belongs to the
 loaded game -- or one of its subsets -- and is still to earn, a **SUCCÈS DE LA
 SEMAINE** row heads the within-reach block, and its row in the list carries a
@@ -252,6 +264,8 @@ name proves nothing and the panel then says nothing (`weeklyEarned` in
 `shell/logic/achievements.mjs`).
 
 ## The dashboard
+
+![The dashboard over A Link to the Past: missing achievements by place, the achievement of the week, every leaderboard with your rank](media/dashboard-live.jpg)
 
 The bars have 291 logical pixels of width, and everything competes for them:
 descriptions on hover, capped lists, blocks that give way. The dashboard is

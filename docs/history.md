@@ -4,6 +4,8 @@ Part of the [architecture docs](README.md): the SQLite session log.
 
 ## Local session memory
 
+<img src="media/record.png" alt="A leaderboard attempt beating the personal best, with tonight's tries as a sparkline next to the running clock" width="260" align="right">
+
 The state files are a snapshot: they say what is true now and forget it a moment
 later. RetroAchievements keeps lifetime totals and a personal best. Neither can
 answer the questions a player actually asks in the middle of an evening — how
@@ -143,6 +145,8 @@ their file name. Content RA does not know is grouped by family, "alttpr · hors
 RA" (see *Content RetroAchievements does not know*).
 
 ### Across evenings
+
+<img src="media/game-facts.png" alt="SUR CE JEU: evenings on this game, rank, share of players and time left at the median pace, where you left off" width="260" align="right">
 
 Every session row carries its `game_id`, so the log answers questions about a
 game rather than an evening, and the "SUR CE JEU" block reads them:

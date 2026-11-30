@@ -20,6 +20,7 @@ One file per subject; this page is the overview.
 | [`panel.md`](panel.md) | rendering, interaction, bar geometry |
 | [`deployment.md`](deployment.md) | how a commit becomes what the services run: releases, atomic switch, rollback, dev state |
 | [`operations.md`](operations.md) | configuration, security, failure handling, known limits, day-to-day commands |
+| [`media/`](media/README.md) | the screenshots and GIFs, and how they are made |
 
 ## Why this exists
 

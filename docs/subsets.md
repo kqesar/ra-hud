@@ -86,6 +86,8 @@ addresses the core set already reads.
 
 ## On the panel
 
+<img src="media/subsets.png" alt="A bonus subset: a progress line under the core set, tagged rows and set chips" width="260" align="right">
+
 - one line per subset under the core set's bar, `LOW% · 0/14`, earned in the mode
   played; clicking opens the subset's page;
 - a `LOW%` tag on each of its rows, in the neutral grey of context rather than
