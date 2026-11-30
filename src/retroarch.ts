@@ -133,8 +133,12 @@ export function queryCommandInterface(
       finish(parseStatusReply(message.toString("utf8")));
     });
 
-    socket.send("GET_STATUS", port, "127.0.0.1", (error) => {
-      if (error) finish(null);
+    // Bound to loopback before sending, as in core-memory.ts: an implicit bind
+    // would listen on every interface for the reply.
+    socket.bind(0, "127.0.0.1", () => {
+      socket.send("GET_STATUS", port, "127.0.0.1", (error) => {
+        if (error) finish(null);
+      });
     });
   });
 }

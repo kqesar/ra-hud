@@ -220,7 +220,9 @@ export function createMemoryReader(
     // One `message` listener per in-flight request. Node warns past ten, and the
     // warning would be noise rather than a leak: they are removed on settle.
     socket.setMaxListeners(concurrency * 2 + 8);
-    bound = new Promise<void>((resolve) => socket!.bind(0, resolve));
+    // Loopback only: replies come from RetroArch on 127.0.0.1, and a socket bound
+    // to every interface would take forged "replies" from the network as well.
+    bound = new Promise<void>((resolve) => socket!.bind(0, "127.0.0.1", resolve));
     return bound;
   }
 
